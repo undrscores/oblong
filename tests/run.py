@@ -4,10 +4,11 @@ read px from the screen and the state of both programs.
 
     cargo build && python3 tests/run.py [SECTION...]
 
-Needs Xvfb, xdotool, python3-pil, fontconfig, and a uwc: UWC=PATH, or `uwc` in the PATH. Sections have an X screen, a uwc
+Needs Xvfb, xdotool, python3-pil, fontconfig, for `controls` pulseaudio and
+pactl, and a uwc: UWC=PATH, or `uwc` in the PATH. Sections have an X screen, a uwc
 and temporary directories of their own, and run at the same time. Never sleep for something to happen: `check` polls.
 """
-import atexit, json, os, shutil, socket, struct, subprocess, sys, tempfile, time
+import atexit, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
 
@@ -63,7 +64,7 @@ def clean():
 
 def start(config="", before=lambda: None):
     """An X screen, uwc in it, and oblong."""
-    global DIR, env, ipc, lines, log
+    global DIR, env, log
     DIR = tempfile.mkdtemp(prefix="oblong-test-")
     log = open(DIR + "/log", "a")
     atexit.register(clean)
@@ -80,13 +81,7 @@ def start(config="", before=lambda: None):
     env.pop("WAYLAND_DISPLAY", None)
     write("uwc.kdl", "options { open-ms 0; view-ms 0; root-color \"#406040\"; }\n")
     spawn([UWC, "-c", DIR + "/uwc.kdl"])
-    find = lambda: next((f for f in os.listdir(DIR + "/run") if f.startswith("uwc-") and f.endswith(".sock")), None)
-    name = poll(find) or sys.exit("uwc did not start\n" + open(DIR + "/log").read())
-    env.update(UWC_SOCKET=f"{DIR}/run/{name}", WAYLAND_DISPLAY=name[4:-5])
-    ipc = socket.socket(socket.AF_UNIX)
-    ipc.settimeout(TIMEOUT)
-    poll(lambda: ipc.connect_ex(env["UWC_SOCKET"]) == 0)
-    lines = ipc.makefile()
+    connect()
     poll(lambda: px(640, 400) == (0x40, 0x60, 0x40))
     if config is not None:
         write("config/oblong/config.kdl", config)
@@ -94,6 +89,18 @@ def start(config="", before=lambda: None):
     # (Without Xvfb's display, which a session does not have: a program has uwc's or none.)
     spawn([OBLONG], env={k: v for k, v in env.items() if k != "DISPLAY"})
     poll(lambda: oblong("state").returncode == 0) or sys.exit("oblong did not start\n" + open(DIR + "/log").read())
+
+
+def connect():
+    """To the uwc that has just been started."""
+    global ipc, lines
+    find = lambda: next((f for f in os.listdir(DIR + "/run") if f.startswith("uwc-") and f.endswith(".sock")), None)
+    name = poll(find) or sys.exit("uwc did not start\n" + open(DIR + "/log").read())
+    env.update(UWC_SOCKET=f"{DIR}/run/{name}", WAYLAND_DISPLAY=name[4:-5])
+    ipc = socket.socket(socket.AF_UNIX)
+    ipc.settimeout(TIMEOUT)
+    poll(lambda: ipc.connect_ex(env["UWC_SOCKET"]) == 0)
+    lines = ipc.makefile()
 
 
 def write(name, text):
@@ -361,6 +368,142 @@ def launcher():
     check("only its own file was written", lambda: os.listdir(DIR + "/state/oblong"), ["launched"])
 
 
+def pactl(*args):
+    return subprocess.run(["pactl", *args], env=env, capture_output=True, text=True, timeout=TIMEOUT).stdout
+
+
+def levels():
+    return json.loads(oblong("state").stdout)["levels"]
+
+
+def controls():
+    """Volume, speakers and a microphone in a real PulseAudio: keys, sliders, and what others change. (PipeWire is in
+    nix/test.nix.)"""
+    def server():
+        env.pop("PULSE_SERVER", None)
+        env.update(DBUS_SESSION_BUS_ADDRESS="disabled:")
+        spawn(["pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--use-pid-file=no", "-L", "module-native-protocol-unix",
+               *(a for n in ("One", "Two") for a in ("-L", f"module-null-sink sink_name={n} sink_properties=device.description={n}")),
+               "-L", "module-null-source source_name=mic description=Mic"])
+        poll(lambda: "Server Name" in pactl("info"))
+        pactl("set-default-sink", "One"), pactl("set-default-source", "mic")
+        check("the server", lambda: pactl("get-default-sink").strip(), "One")
+    start("bar { right \"volume\"; }")
+    check("without a sound server there is no volume", lambda: ("vol" in " ".join(bar()), levels()["output"]) == (False, None))
+    check("and a command says so", lambda: "no sound server" in oblong("volume", "+5").stderr)
+    server()
+    pactl("set-sink-volume", "One", "40%")
+    check("one that starts later is found", lambda: levels()["output"], {"volume": 40, "muted": False})
+    check("in the bar", lambda: "vol 40%" in bar())
+    server_says = lambda: re.findall(r"(\d+)%", pactl("get-sink-volume", "One"))[:2]
+    oblong("volume", "+5")
+    check("the slider", lambda: (panels("level") or [{}])[0].get("level", {}).get("text"), "45%")
+    picture("level")
+    check("the server has it", server_says, ["45", "45"])
+    for _ in range(4):
+        subprocess.Popen([OBLONG, "volume", "+5"], env=env)
+    check("quickly after each other: all count", server_says, ["65", "65"])
+    check("the slider goes away", lambda: panels("level"), [])
+    oblong("volume", "300")
+    check("not louder than 100%", server_says, ["100", "100"])
+    pactl("set-sink-volume", "One", "30%")
+    check("what another program changes", lambda: "vol 30%" in bar())
+    click(cell("vol"), 14, 3)
+    check("a right click: no sound", lambda: "yes" in pactl("get-sink-mute", "One"))
+    check("in the bar", lambda: "muted" in bar())
+    oblong("volume", "+5")
+    check("louder is sound again", lambda: "no" in pactl("get-sink-mute", "One"))
+    oblong("microphone", "mute")
+    check("the microphone", lambda: "yes" in pactl("get-source-mute", "mic"))
+
+    click(cell("vol"), 14)
+    c = lambda: (panels("controls") or [{}])[0]
+    row = lambda label: next((r for r in c().get("rows", []) if r["label"] == label), {})
+    check("a click: the controls", lambda: [r["label"] for r in c().get("rows", [])], ["Volume", "One", "Two", "Microphone", "Night light"])
+    check("which speakers", lambda: (row("One").get("on"), row("Two").get("on")), (True, False))
+    picture("controls")
+    p = c()
+    left, top, high = (W - p["width"]) / 2, 28 + (H - 28 - p["height"]) / 2, (p["height"] - 12) / 5
+    at = lambda i: top + 6 + (i + 0.5) * high
+    end = left + p["width"] - 65
+    move(left + 130, at(0))
+    subprocess.run(["xdotool", "mousedown", "1"], env=env)
+    move(end, at(0))
+    check("pulling the slider", lambda: server_says()[0], "100")
+    subprocess.run(["xdotool", "mouseup", "1"], env=env)
+    move(left + 200, at(0))
+    stays("let go: it stays", lambda: server_says()[0], "100")
+    click(left + 200, at(2))
+    check("a click on other speakers", lambda: pactl("get-default-sink").strip(), "Two")
+    check("and the panel knows", lambda: row("Two").get("on"))
+    focus = lambda: subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
+    focus()
+    for k in ("Up", "Up", "Left"):
+        subprocess.run(["xdotool", "key", k], env=env)
+    check("keys", lambda: row("Volume").get("text"), "95%")
+    subprocess.run(["xdotool", "key", "Escape"], env=env)
+    check("Escape", lambda: panels("controls"), [])
+    started[-1].kill()
+    check("the server ends: no volume", lambda: levels()["output"] is None)
+
+
+def light():
+    """HDR, its brightness and the night light, in a uwc without a screen: only that one can do these here."""
+    start(None)
+    [p.kill() for p in started[1:]], [p.wait() for p in started[1:]]
+    for f in os.listdir(DIR + "/run"):
+        os.remove(f"{DIR}/run/{f}")
+    write("config/oblong/config.kdl", "night { temperature 3000; }")
+    spawn([UWC, "--headless", "1000x600", "-c", DIR + "/uwc.kdl"])
+    connect()
+    spawn([OBLONG])
+    check("it runs", lambda: oblong("state").returncode, 0)
+    monitor = lambda: uwc("state")["monitors"][0]
+    check("a monitor without HDR and without a bus", lambda: "brightness" not in oblong("brightness", "+5").stderr
+          and "does not know" in oblong("brightness", "+5").stderr)
+    oblong("hdr")
+    check("HDR on", lambda: (monitor()["hdr"] or {}).get("white"), 203)
+    poll(lambda: oblong("brightness", "75").returncode, 0)
+    check("brightness is that of white", lambda: monitor()["hdr"]["white"], 300)
+    for _ in range(3):
+        subprocess.Popen([OBLONG, "brightness", "-5"], env=env)
+    check("and darker", lambda: monitor()["hdr"]["white"], 240)
+    check("shown in nits", lambda: (panels("level") or [{}])[0].get("level", {}).get("text"), "240 nits")
+    oblong("brightness", "0")
+    check("never black", lambda: monitor()["hdr"]["white"], 40)
+    oblong("controls")
+    labels = lambda: [(r["label"], r.get("on")) for r in (panels("controls") or [{}])[0].get("rows", [])]
+    check("the controls", labels, [("Brightness", None), ("HDR", True), ("Night light", False)])
+    oblong("hdr", "off")
+    check("HDR off", lambda: monitor()["hdr"] is None)
+
+    blue = lambda: (monitor()["white_point"] or [1, 1, 1])[2]
+    check("day", blue, 1)
+    oblong("night")
+    check("night: less blue", lambda: 0.3 < blue() < 0.7)
+    check("the switch", labels, [("HDR", False), ("Night light", True)])
+    was = blue()
+    oblong("set", "night { temperature 5000; }")
+    check("another temperature", lambda: blue() > was + 0.1)
+    oblong("night", "off")
+    check("day again", blue, 1)
+    now = int(uwc_time())
+    clock = lambda t: f'"{t // 3600 % 24}:{t // 60 % 60:02}"'
+    oblong("set", f"night {{ schedule {clock(now - 7200)} {clock(now + 7200)}; fade \"1s\"; }}")
+    check("on a schedule", lambda: blue() < 0.9)
+    oblong("night")
+    check("off by hand all the same", blue, 1)
+    oblong("night", "on")
+    check("and on", lambda: blue() < 0.9)
+    started[-1].kill()
+    check("oblong ends: the colors are as they were", blue, 1)
+
+
+def uwc_time():
+    """Seconds of the day, as oblong's clock has it (TZ is UTC here)."""
+    return time.time() % 86400
+
+
 def config():
     """Saving the config, mistakes in it, `set`."""
     start(None)
@@ -408,7 +551,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, config, scale]
+ALL = [shows, clicks, canvas, launcher, controls, light, config, scale]
 
 
 def one(name):

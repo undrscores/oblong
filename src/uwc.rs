@@ -30,6 +30,15 @@ pub struct Monitor {
     pub height: f32,
     pub viewport: Viewport,
     pub tags: Vec<Tag>,
+    /// When it is in HDR mode.
+    pub hdr: Option<Hdr>,
+    pub hdr_capable: bool,
+}
+
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Debug)]
+pub struct Hdr {
+    /// How bright white is, in cd/m².
+    pub white: f32,
 }
 
 #[derive(Deserialize, Default, Clone, Copy, PartialEq, Debug)]

@@ -1,0 +1,364 @@
+//! Volume, brightness, HDR and the night light: what keys, sliders and commands do to them.
+
+use super::*;
+use crate::controls::{self, Level, Row, Value, What};
+use crate::ipc::Change;
+use crate::light::{Ask, Found};
+use crate::sound::Side;
+
+/// The panel with everything, while it is there.
+pub(super) struct Controls {
+    pub output: String,
+    pub used: Instant,
+    /// The row that the keys are for.
+    pub at: usize,
+    /// The slider that the pointer holds.
+    drag: Option<Level>,
+}
+
+/// uwc takes nothing darker.
+const DARKEST: f32 = 40.0;
+
+fn side(l: Level) -> Option<Side> {
+    match l {
+        Level::Volume => Some(Side::Output),
+        Level::Microphone => Some(Side::Input),
+        Level::Brightness => None,
+    }
+}
+
+fn percent(v: f32) -> String {
+    format!("{:.0}%", v * 100.0)
+}
+
+impl Shell {
+    // ---- the sound server ----------------------------------------------------------------------
+
+    /// Connect to it, now or when it is there.
+    pub(super) fn listen(&mut self, now: Instant, wake: &mut Wake) {
+        if self.sound.is_some() {
+            return;
+        }
+        if now < self.sound_next {
+            return wake.at(self.sound_next);
+        }
+        self.sound_wait = (self.sound_wait * 2).clamp(Duration::from_secs(1), Duration::from_secs(60));
+        self.sound_next = now + self.sound_wait;
+        wake.at(self.sound_next);
+        let Ok(sound) = Sound::connect() else { return };
+        let Ok(socket) = sound.socket.try_clone() else { return };
+        let source = Generic::new(socket, Interest::READ, Mode::Level);
+        let read = |_: Readiness, _: &mut NoIoDrop<UnixStream>, s: &mut Self| match s.sound.as_mut().map(Sound::read) {
+            Some(Ok(news)) => {
+                s.sound_wait = Duration::ZERO;
+                if news {
+                    s.dirty(Kind::Controls);
+                    s.dirty(Kind::Level);
+                }
+                Ok(PostAction::Continue)
+            }
+            _ => {
+                s.sound = None;
+                s.dirty(Kind::Controls);
+                Ok(PostAction::Remove)
+            }
+        };
+        if self.handle.insert_source(source, read).is_ok() {
+            self.sound = Some(sound);
+        }
+    }
+
+    /// The volume, and whether there is any sound.
+    pub(super) fn volume(&self, side: Side) -> Option<(f32, bool)> {
+        let s = self.sound.as_ref()?;
+        let d = if side == Side::Output { &s.output } else { &s.input };
+        d.used().map(|d| (d.volume(), d.muted))
+    }
+
+    // ---- monitors ------------------------------------------------------------------------------
+
+    /// Ask the monitors how bright they are.
+    pub(super) fn look(&self) {
+        let _ = self.ask_light.send(Ask::Look(self.state.monitors.iter().map(|m| m.name.clone()).collect()));
+    }
+
+    pub fn found(&mut self, (name, light): Found) {
+        // (It failed just now, when somebody wanted something of it.)
+        if let (Some(Ok(_)), Err(e)) = (self.lights.get(&name), &light) {
+            self.say(format!("the brightness of {name}: {e}"));
+        }
+        self.lights.insert(name, light);
+        self.dirty(Kind::Controls);
+    }
+
+    /// In HDR mode, what is white says how bright the desktop is: uwc makes it so. Otherwise the monitor itself.
+    fn brightness(&self, output: &str) -> Result<f32, String> {
+        match self.state.monitor(output).and_then(|m| m.hdr) {
+            Some(h) => Ok(h.white / self.config.controls.hdr_brightest),
+            None => self.lights.get(output).cloned().unwrap_or(Err("the monitor has not answered yet".into())),
+        }
+    }
+
+    fn set_brightness(&mut self, output: &str, to: f32) {
+        let most = self.config.controls.hdr_brightest;
+        let m = self.state.monitors.iter_mut().find(|m| m.name == output);
+        if let Some(hdr) = m.and_then(|m| m.hdr.as_mut()) {
+            hdr.white = (to * most).round().max(DARKEST);
+            self.uwc.send(&format!("hdr-white {output} {}", hdr.white));
+        } else if let Some(Ok(level)) = self.lights.get_mut(output) {
+            *level = to;
+            let _ = self.ask_light.send(Ask::Set(output.into(), to));
+        }
+    }
+
+    // ---- what is asked -------------------------------------------------------------------------
+
+    fn value(&self, l: Level, output: &str) -> Result<f32, String> {
+        match side(l) {
+            Some(s) => self.volume(s).map(|v| v.0).ok_or(match (s, &self.sound) {
+                (_, None) => "there is no sound server (PipeWire with pipewire-pulse)".into(),
+                (Side::Output, _) => "there are no speakers".into(),
+                (Side::Input, _) => "there is no microphone".into(),
+            }),
+            None => self.brightness(output),
+        }
+    }
+
+    fn set_value(&mut self, l: Level, output: &str, to: f32) {
+        match (side(l), &mut self.sound) {
+            (Some(side), Some(s)) => s.set_volume(side, to.clamp(0.0, self.config.controls.loudest)),
+            (None, _) => self.set_brightness(output, to.clamp(0.0, 1.0)),
+            _ => (),
+        }
+        self.dirty(Kind::Controls);
+        self.dirty(Kind::Level);
+    }
+
+    /// A key or a command: do it, and show it for a moment.
+    pub(super) fn change_level(&mut self, l: Level, change: Change) -> Result<(), String> {
+        let output = self.controls.as_ref().map_or(&self.state.selmon, |c| &c.output).clone();
+        let was = self.value(l, &output)?;
+        match (change, side(l)) {
+            (Change::By(by), _) => {
+                let most = if side(l).is_some() { self.config.controls.loudest } else { 1.0 };
+                // (Somebody else may have made it louder than it gets here: louder is not softer.)
+                self.set_value(l, &output, (was + by).min(most.max(was)));
+                // Louder means that you want to hear it.
+                if let (Some(s), Some(side), true) = (&mut self.sound, side(l), by > 0.0) {
+                    s.mute(side, false);
+                }
+            }
+            (Change::To(to), _) => self.set_value(l, &output, to),
+            (Change::Mute(on), Some(side)) => {
+                let muted = self.volume(side).is_some_and(|v| v.1);
+                if let Some(s) = &mut self.sound {
+                    s.mute(side, on.unwrap_or(!muted));
+                }
+            }
+            (Change::Mute(_), None) => return Err("brightness cannot be muted".into()),
+        }
+        self.level = Some((output, l, Instant::now() + self.config.level.linger));
+        self.dirty(Kind::Controls);
+        self.dirty(Kind::Level);
+        Ok(())
+    }
+
+    pub(super) fn set_hdr(&mut self, output: &str, on: Option<bool>) -> Result<(), String> {
+        let m = self.state.monitor(output).ok_or("there is no monitor")?;
+        if !m.hdr_capable && m.hdr.is_none() {
+            return Err(format!("{output} cannot do HDR, or does not say so (`hdr-peak` in uwc's config)"));
+        }
+        let word = if on.unwrap_or(m.hdr.is_none()) { "on" } else { "off" };
+        self.uwc.send(&format!("hdr {output} {word}"));
+        Ok(())
+    }
+
+    pub(super) fn set_night(&mut self, on: Option<bool>) -> Result<(), String> {
+        if self.night.manager.is_none() {
+            return Err("this uwc has no night light".into());
+        }
+        let on = on.unwrap_or(!self.night.on(&self.config.night));
+        self.night.set(&self.config.night, on);
+        self.dirty(Kind::Controls);
+        Ok(())
+    }
+
+    pub(super) fn turn_night(&mut self, qh: &QueueHandle<Self>, wake: &mut Wake) {
+        let name = |o: &WlOutput| self.outputs.info(o).and_then(|i| i.name);
+        let all: Vec<_> = self.outputs.outputs().filter_map(|o| Some((name(&o)?, o))).collect();
+        if let Some(t) = self.night.turn(&self.config.night, &all, qh) {
+            wake.at(Instant::now() + t);
+        }
+    }
+
+    // ---- the panel -----------------------------------------------------------------------------
+
+    pub(super) fn toggle_controls(&mut self, output: &str) {
+        let was = self.controls.take();
+        (self.map, self.search, self.level) = (None, None, None);
+        if was.is_none() {
+            // It may have been changed with the buttons on the monitor.
+            self.look();
+            self.controls = Some(Controls { output: output.into(), used: Instant::now(), at: 0, drag: None });
+        }
+    }
+
+    fn row(&self, l: Level, output: &str) -> Option<Row> {
+        let at = self.value(l, output).ok()?;
+        let hdr = self.state.monitor(output).and_then(|m| m.hdr).filter(|_| l == Level::Brightness);
+        let quiet = side(l).and_then(|s| self.volume(s)).is_some_and(|v| v.1);
+        let text = match hdr {
+            _ if quiet => "off".into(),
+            Some(h) => format!("{:.0} nits", h.white),
+            None => percent(at),
+        };
+        let most = if side(l).is_some() { self.config.controls.loudest } else { 1.0 };
+        let label = format!("{l:?}");
+        Some(Row { what: What::Level(l), label, value: Value::Slider { at: at / most, text, quiet } })
+    }
+
+    /// The one that shows for a moment.
+    pub(super) fn level_row(&self) -> Option<Row> {
+        let (output, l, _) = self.level.as_ref()?;
+        self.row(*l, output)
+    }
+
+    pub(super) fn rows(&self) -> Vec<Row> {
+        let Some(c) = &self.controls else { return Vec::new() };
+        let mut all = Vec::new();
+        for (l, what) in [(Level::Volume, What::Output as fn(String) -> What), (Level::Microphone, What::Input)] {
+            all.extend(self.row(l, &c.output));
+            let Some(s) = &self.sound else { continue };
+            let d = if l == Level::Volume { &s.output } else { &s.input };
+            // One needs no choice, unless none is in use.
+            if d.all.len() > 1 || d.used().is_none() {
+                let used = d.used().map(|d| &d.name);
+                all.extend(d.all.iter().map(|d| Row {
+                    what: what(d.name.clone()),
+                    label: d.label.clone(),
+                    value: Value::Choice(used == Some(&d.name)),
+                }));
+            }
+        }
+        all.extend(self.row(Level::Brightness, &c.output));
+        let switch = |what, label: &str, on| Row { what, label: label.into(), value: Value::Switch(on) };
+        if let Some(m) = self.state.monitor(&c.output).filter(|m| m.hdr_capable || m.hdr.is_some()) {
+            all.push(switch(What::Hdr, "HDR", m.hdr.is_some()));
+        }
+        if self.night.manager.is_some() {
+            all.push(switch(What::Night, "Night light", self.night_on));
+        }
+        all
+    }
+
+    /// Enter, or a click: do what this row is for.
+    fn press(&mut self, r: &Row) {
+        let output = self.controls.as_ref().map(|c| c.output.clone()).unwrap_or_default();
+        let done = match &r.what {
+            What::Level(l) => side(*l).map_or(Ok(()), |_| self.change_level(*l, Change::Mute(None))),
+            What::Output(name) | What::Input(name) => {
+                let side = if matches!(r.what, What::Output(_)) { Side::Output } else { Side::Input };
+                if let Some(s) = &mut self.sound {
+                    s.choose(side, name);
+                }
+                Ok(())
+            }
+            What::Hdr => self.set_hdr(&output, None),
+            What::Night => self.set_night(None),
+        };
+        if let Err(e) = done {
+            self.say(e);
+        }
+        self.dirty(Kind::Controls);
+    }
+
+    pub(super) fn controls_key(&mut self, key: Keysym) {
+        let rows = self.rows();
+        let Some(c) = &mut self.controls else { return };
+        c.used = Instant::now();
+        c.at = c.at.min(rows.len().saturating_sub(1));
+        let row = rows.get(c.at).cloned();
+        let step = self.config.controls.step;
+        match (key, row) {
+            (Keysym::Escape, _) => self.controls = None,
+            (Keysym::Up | Keysym::k | Keysym::ISO_Left_Tab, _) => {
+                c.at = c.at.checked_sub(1).unwrap_or(rows.len().max(1) - 1);
+            }
+            (Keysym::Down | Keysym::j | Keysym::Tab, _) => c.at = (c.at + 1) % rows.len().max(1),
+            (Keysym::Left | Keysym::h, Some(Row { what: What::Level(l), .. })) => {
+                drop(self.change_level(l, Change::By(-step)));
+            }
+            (Keysym::Right | Keysym::l, Some(Row { what: What::Level(l), .. })) => {
+                drop(self.change_level(l, Change::By(step)));
+            }
+            (Keysym::Return | Keysym::KP_Enter | Keysym::space, Some(r)) => self.press(&r),
+            _ => (),
+        }
+        self.dirty(Kind::Controls);
+    }
+
+    pub(super) fn controls_button(&mut self, p: (f32, f32), left: bool, down: bool) {
+        let rows = self.rows();
+        let Some(c) = &mut self.controls else { return };
+        c.used = Instant::now();
+        c.drag = None;
+        let Some(i) = controls::row_at(p.1, rows.len(), &self.config).filter(|_| down) else { return };
+        c.at = i;
+        match (&rows[i].what, left) {
+            (What::Level(l), true) => {
+                c.drag = Some(*l);
+                self.controls_moved(p);
+            }
+            (What::Level(_), false) | (_, true) => self.press(&rows[i]),
+            _ => (),
+        }
+    }
+
+    /// The pointer, with a slider or without one.
+    pub(super) fn controls_moved(&mut self, p: (f32, f32)) {
+        let n = self.rows().len();
+        let Some(c) = &mut self.controls else { return };
+        c.used = Instant::now();
+        let Some(l) = c.drag else {
+            c.at = controls::row_at(p.1, n, &self.config).unwrap_or(c.at);
+            return self.dirty(Kind::Controls);
+        };
+        let output = c.output.clone();
+        let most = if side(l).is_some() { self.config.controls.loudest } else { 1.0 };
+        // (Whole percents.)
+        let to = (controls::value_at(p.0, &self.config) * most * 100.0).round() / 100.0;
+        if self.value(l, &output).is_ok_and(|was| (was - to).abs() > 0.001) {
+            self.set_value(l, &output, to);
+        }
+    }
+
+    pub(super) fn controls_scroll(&mut self, p: (f32, f32), steps: i32) {
+        let rows = self.rows();
+        let Some(i) = controls::row_at(p.1, rows.len(), &self.config) else { return };
+        if let (What::Level(l), Some(c)) = (&rows[i].what, &mut self.controls) {
+            c.used = Instant::now();
+            // Down is less.
+            let _ = self.change_level(*l, Change::By(-steps as f32 * self.config.controls.step));
+        }
+    }
+
+    /// For `oblong state`.
+    pub(super) fn levels_json(&self) -> serde_json::Value {
+        let sound = |side| {
+            self.volume(side).map(|(v, muted)| serde_json::json!({ "volume": (v * 100.0).round(), "muted": muted }))
+        };
+        let lights: HashMap<_, _> =
+            self.lights.iter().map(|(n, l)| (n, l.as_ref().map(|v| (v * 100.0).round()).ok())).collect();
+        serde_json::json!({ "output": sound(Side::Output), "input": sound(Side::Input), "brightness": lights,
+            "night": self.night_on })
+    }
+
+    pub(super) fn row_json(r: &Row) -> serde_json::Value {
+        match &r.value {
+            Value::Slider { at, text, quiet } => {
+                serde_json::json!({ "label": r.label, "at": at, "text": text, "quiet": quiet })
+            }
+            Value::Switch(on) | Value::Choice(on) => serde_json::json!({ "label": r.label, "on": on }),
+        }
+    }
+}

@@ -4,4 +4,13 @@ binds defaults=true {
     Mod+D title="Applications" { spawn "oblong" "launcher"; }
     Mod+Shift+C title="Map of the canvas" { spawn "oblong" "canvas"; }
     Mod+B title="Hide the bar, or have it always there" { spawn "oblong" "bar"; }
+    Mod+Shift+A title="Volume, brightness, HDR, night light" { spawn "oblong" "controls"; }
+
+    // uwc's own do the same with wpctl and brightnessctl, but show nothing, and know no monitor but a laptop's.
+    XF86AudioRaiseVolume title="Volume up" allow-when-locked=true repeat=true { spawn "oblong" "volume" "+5"; }
+    XF86AudioLowerVolume title="Volume down" allow-when-locked=true repeat=true { spawn "oblong" "volume" "-5"; }
+    XF86AudioMute title="Sound off / on" allow-when-locked=true { spawn "oblong" "volume" "mute"; }
+    XF86AudioMicMute title="Microphone off / on" allow-when-locked=true { spawn "oblong" "microphone" "mute"; }
+    XF86MonBrightnessUp title="Screen brighter" allow-when-locked=true repeat=true { spawn "oblong" "brightness" "+5"; }
+    XF86MonBrightnessDown title="Screen darker" allow-when-locked=true repeat=true { spawn "oblong" "brightness" "-5"; }
 }

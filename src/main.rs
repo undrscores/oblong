@@ -4,13 +4,17 @@
 mod apps;
 mod bar;
 mod config;
+mod controls;
 mod draw;
 mod ipc;
 mod kdl;
 mod launcher;
+mod light;
 mod map;
+mod night;
 mod panel;
 mod shell;
+mod sound;
 mod uwc;
 mod watch;
 mod wayland;
@@ -47,7 +51,7 @@ fn start(args: &[String]) -> Result<(), String> {
             "-h" | "--help" => {
                 print!("{HELP}");
                 for (command, what) in ipc::COMMANDS {
-                    println!("  oblong {command:18} {what}");
+                    println!("  oblong {command:26} {what}");
                 }
                 return Ok(());
             }

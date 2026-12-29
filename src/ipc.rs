@@ -5,10 +5,18 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::controls::Level;
+
 /// Every command, for `--help`.
-pub const COMMANDS: [(&str, &str); 7] = [
+pub const COMMANDS: [(&str, &str); 13] = [
     ("bar [show|hide]", "have the bar on the screen always, or not (without a word: the other of the two)"),
     ("launcher", "start an application, or put the launcher away"),
+    ("controls", "volume, speakers, microphone, brightness, HDR and night light, or put them away"),
+    ("volume +5|-5|50|mute", "louder, softer, this much, or silent and back (in %); `mute on` and `mute off` too"),
+    ("microphone +5|-5|50|mute", "the same for the microphone"),
+    ("brightness +5|-5|50", "of the monitor that the pointer is on (in HDR mode: how bright white is)"),
+    ("hdr [on|off]", "HDR mode on the monitor that the pointer is on"),
+    ("night [on|off]", "the night light, until the schedule says something else"),
     ("canvas", "the map of the canvas, or put it away"),
     ("set 'SETTINGS'", "change settings until the config is read again: set 'bar height=40'"),
     ("reload", "read the config again (saving it does that too)"),
@@ -16,12 +24,37 @@ pub const COMMANDS: [(&str, &str); 7] = [
     ("quit", "end oblong"),
 ];
 
-#[derive(PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Change {
+    /// 1 is 100%.
+    By(f32),
+    To(f32),
+    Mute(Option<bool>),
+}
+
+impl Change {
+    fn parse(s: &str) -> Option<Self> {
+        let number = s.trim_end_matches('%').parse::<f32>().ok().filter(|n| n.abs() <= 1000.0).map(|n| n / 100.0);
+        Some(match s {
+            "mute" => Self::Mute(None),
+            "mute on" => Self::Mute(Some(true)),
+            "mute off" => Self::Mute(Some(false)),
+            _ if s.starts_with(['+', '-']) => Self::By(number?),
+            _ => Self::To(number?),
+        })
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
 pub enum Request {
     /// None: the other way around.
     Bar(Option<bool>),
     Launcher,
     Canvas,
+    Controls,
+    Level(Level, Change),
+    Hdr(Option<bool>),
+    Night(Option<bool>),
     Set(String),
     Reload,
     State,
@@ -31,7 +64,20 @@ pub enum Request {
 impl Request {
     pub fn parse(line: &str) -> Result<Self, String> {
         let (word, rest) = line.trim().split_once(char::is_whitespace).unwrap_or((line.trim(), ""));
+        let level = |l| Change::parse(rest.trim()).map(|c| Self::Level(l, c));
+        let wrong =
+            || format!("`{word}` takes +5, -5, 50 or the like{}", if word == "brightness" { "" } else { ", or mute" });
         Ok(match (word, rest.trim()) {
+            ("volume", _) => level(Level::Volume).ok_or_else(wrong)?,
+            ("microphone", _) => level(Level::Microphone).ok_or_else(wrong)?,
+            ("brightness", r) if !r.starts_with("mute") => level(Level::Brightness).ok_or_else(wrong)?,
+            ("controls", "") => Self::Controls,
+            ("hdr", "") => Self::Hdr(None),
+            ("hdr", "on") => Self::Hdr(Some(true)),
+            ("hdr", "off") => Self::Hdr(Some(false)),
+            ("night", "") => Self::Night(None),
+            ("night", "on") => Self::Night(Some(true)),
+            ("night", "off") => Self::Night(Some(false)),
             ("bar", "") => Self::Bar(None),
             ("bar", "show") => Self::Bar(Some(true)),
             ("bar", "hide") => Self::Bar(Some(false)),
@@ -105,12 +151,35 @@ mod tests {
     fn commands() {
         assert_eq!(Request::parse("bar show\n"), Ok(Request::Bar(Some(true))));
         assert_eq!(Request::parse("set bar  height=4"), Ok(Request::Set("bar  height=4".into())));
-        for bad in ["", "bar up", "set", "quit now", "what"] {
+        assert_eq!(Request::parse("volume +5"), Ok(Request::Level(Level::Volume, Change::By(0.05))));
+        assert_eq!(Request::parse("brightness 50%"), Ok(Request::Level(Level::Brightness, Change::To(0.5))));
+        assert_eq!(
+            Request::parse("microphone mute on"),
+            Ok(Request::Level(Level::Microphone, Change::Mute(Some(true))))
+        );
+        for bad in [
+            "volume",
+            "volume +",
+            "volume NaN",
+            "volume 1e9",
+            "brightness mute",
+            "hdr maybe",
+            "",
+            "bar up",
+            "set",
+            "quit now",
+            "what",
+        ] {
             assert!(Request::parse(bad).is_err(), "{bad}");
         }
         for (c, _) in COMMANDS {
             let word = c.split_whitespace().next().unwrap();
-            assert!(Request::parse(&format!("{word}{}", if word == "set" { " x" } else { "" })).is_ok(), "{c}");
+            let value = match word {
+                "set" => " x",
+                "volume" | "microphone" | "brightness" => " 50",
+                _ => "",
+            };
+            assert!(Request::parse(&format!("{word}{value}")).is_ok(), "{c}");
         }
     }
 }

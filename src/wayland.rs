@@ -42,6 +42,7 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     let mut make = maker(CompositorState::bind(&globals, &qh)?, LayerShell::bind(&globals, &qh)?);
     make.viewporter = globals.bind(&qh, 1..=1, ()).ok();
     make.fractional = globals.bind(&qh, 1..=1, ()).ok();
+    let gamma = globals.bind(&qh, 1..=1, ()).ok();
     let shm = Shm::bind(&globals, &qh)?;
     let parts = Parts {
         registry: RegistryState::new(&globals),
@@ -52,8 +53,10 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
         make,
     };
     let (results, printed) = channel::channel();
+    let (to_shell, lights) = channel::channel();
     let socket = Generic::new(uwc.socket.try_clone()?, Interest::READ, Mode::Level);
-    let mut shell = Shell::new(parts, handle.clone(), uwc, file.clone(), results);
+    let mut shell = Shell::new(parts, handle.clone(), uwc, file.clone(), results, crate::light::start(to_shell));
+    shell.night.manager = gamma;
 
     handle.insert_source(socket, |_, _, s: &mut Shell| {
         match s.uwc.read() {
@@ -71,6 +74,11 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     handle.insert_source(printed, |event, (), s: &mut Shell| {
         if let channel::Event::Msg((name, text)) = event {
             s.printed(&name, text);
+        }
+    })?;
+    handle.insert_source(lights, |event, (), s: &mut Shell| {
+        if let channel::Event::Msg(found) = event {
+            s.found(found);
         }
     })?;
     if let (Some(watch), Some(file)) = (crate::watch::new(), file) {

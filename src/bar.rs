@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 
 use crate::config::{Color, Config, Item, Rgba};
+use crate::controls::Level;
 use crate::draw::{Fonts, Paper, Rect};
+use crate::ipc::{Change, Request};
 use crate::uwc::{Monitor, State};
 
 #[derive(Clone, PartialEq, Debug)]
@@ -13,6 +15,7 @@ pub enum Action {
     /// One for a shell.
     Run(String),
     Canvas,
+    Oblong(Request),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -49,6 +52,8 @@ pub struct Facts<'a> {
     /// What the commands of `custom` printed.
     pub custom: &'a HashMap<String, String>,
     pub broken: bool,
+    /// And whether it is off.
+    pub volume: Option<(f32, bool)>,
 }
 
 impl Facts<'_> {
@@ -108,6 +113,17 @@ impl Facts<'_> {
                 let k = &self.state.keyboard_layout;
                 let text = if k.count > 1 { k.name.clone() } else { String::new() };
                 (text, [uwc("layout next"), None, None, None])
+            }
+            "volume" => {
+                let text = match self.volume {
+                    Some((_, true)) => "muted".into(),
+                    Some((v, false)) => format!("vol {:.0}%", v * 100.0),
+                    None => String::new(),
+                };
+                let step = self.config.controls.step;
+                let volume = |c| Some(Action::Oblong(Request::Level(Level::Volume, c)));
+                let panel = Some(Action::Oblong(Request::Controls));
+                (text, [panel, volume(Change::Mute(None)), volume(Change::By(step)), volume(Change::By(-step))])
             }
             _ => (self.custom.get(name).cloned().unwrap_or_default(), [None, None, None, None]),
         };
@@ -216,6 +232,7 @@ mod tests {
             state: &state,
             custom: &HashMap::from([("me".into(), "hi".into())]),
             broken: false,
+            volume: Some((0.4, text.contains("quiet"))),
         };
         f.contents(&state.monitors[0], width, 1.0, &mut Fonts::new()).0
     }
@@ -223,8 +240,9 @@ mod tests {
     #[test]
     fn shows_what_there_is() {
         let texts = |c: &[Cell]| c.iter().map(|c| c.text.clone()).collect::<Vec<_>>();
-        let c = contents(r#"bar { center; right "zoom" "layout" "keyboard" "me"; custom "me" run="x"; }"#, 2000.0);
-        assert_eq!(texts(&c), ["1", "web", "4", c[3].text.as_str(), "50%", "hi"]);
+        let c =
+            contents(r#"bar { center; right "zoom" "layout" "keyboard" "volume" "me"; custom "me" run="x"; }"#, 2000.0);
+        assert_eq!(texts(&c), ["1", "web", "4", c[3].text.as_str(), "50%", "vol 40%", "hi"]);
         assert!(c[3].text.ends_with("on and on"), "without its new line");
         assert_eq!((c[0].background, c[2].background), (Some(Color::Accent), Some(Color::Urgent)));
         assert_eq!(c[1].does[0], Some(Action::Uwc("view 2".into())));
@@ -232,7 +250,7 @@ mod tests {
             texts(&contents("bar { left \"tags\"; center; right; tags show=\"all\"; }", 900.0)),
             ["1", "web", "3", "4"]
         );
-        let own = contents("bar { zoom click=\"mine\"; }", 2000.0);
+        let own = contents("bar { right \"zoom\"; zoom click=\"mine\"; }", 2000.0);
         assert_eq!(
             own.last().unwrap().does[..2],
             [Some(Action::Run("mine".into())), Some(Action::Uwc("zoom 1".into()))]

@@ -29,10 +29,10 @@ bar {
     shift 4                     // against burn-in: while it is always there, its contents move about by this many px
 
     // What is in it: tags, title, clock, zoom (when it is not 100%), layout (on a tiled tag), keyboard (with several
-    // layouts), and your own.
+    // layouts), volume (click it for the controls, scroll on it), and your own.
     left "tags" "title"
     center "clock"
-    right "zoom" "layout" "keyboard"
+    right "zoom" "layout" "keyboard" "volume"
 
     // Anything in the bar can have these: color, background ("#rrggbb", or the name of one of the colors above), size
     // (of its text), padding, and commands for click, right-click, scroll-up and scroll-down.
@@ -59,4 +59,23 @@ launcher {                      // `oblong launcher`
     lines 10                    // how many applications show at once
     terminal "auto"             // for programs without a window: a command, or "auto": $TERMINAL, or one that is there
     timeout "30s"               // it goes away when it is not used for this long
+}
+
+controls {                      // `oblong controls`, or a click on the volume
+    width 460
+    timeout "10s"               // it goes away when it is not used for this long
+    step 5                      // of a wheel or an arrow key, in %
+    loudest 100                 // the most that volume goes to, in %; above 100 it can sound bad
+    hdr-brightest 400           // in HDR mode, brightness is how bright white is: 100% is this, in cd/m² (nits)
+}
+
+level {                         // the slider that shows after a key for volume or brightness
+    width 360
+    linger "1500ms"
+}
+
+night {                         // the night light: `oblong night`
+    temperature 3500            // in kelvin; 6500 is daylight, lower is warmer
+    schedule "never"            // or from when to when: schedule "21:00" "7:00"
+    fade "30m"                  // how slowly it comes and goes on a schedule
 }

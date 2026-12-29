@@ -3,7 +3,7 @@
 A desktop shell for [uwc](https://github.com/undrscores/uwc), made of rectangles: plain untouched, and made to be tinkered
 with. It is black and moves its bar's contents about by a few px, because OLED monitors remember what stays.
 
-It is young. There is a bar, a launcher and a map of the canvas; [docs/PLAN.md](docs/PLAN.md) says what comes next.
+It is young. There is a bar, a launcher, a map of the canvas, and a panel for volume, brightness, HDR and night light; [docs/PLAN.md](docs/PLAN.md) says what comes next.
 
 ## NixOS
 
@@ -34,7 +34,9 @@ It is a systemd service: `systemctl --user restart oblong`, `journalctl --user -
 
 `cargo build --release` needs Rust 1.88 and libxkbcommon (with its headers); `fc-match` (fontconfig) finds your
 system's font. Start `target/release/oblong` from uwc's startup script. uwc has to be from 30 December 2026 or later for
-holding Mod to show the hidden bar.
+holding Mod to show the hidden bar, and for the brightness of HDR.
+
+Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 
 ## Use
 
@@ -43,6 +45,9 @@ holding Mod to show the hidden bar.
 | Mod+B | hide the bar, or have it always there |
 | hold Mod, or the pointer at the top of the screen | the bar, while it is hidden |
 | Mod+D | the launcher: type a part of a name, or of what it does; arrows or Tab choose, Enter starts, Ctrl+W and Ctrl+U take back, Escape closes. What you use most comes first |
+| volume and brightness keys | they show a slider for a moment |
+| Mod+Shift+A, or a click on the volume | the controls: volume, speakers, microphone, brightness, HDR, night light. Pull, scroll or use the arrows; Enter, or a right click on a slider, switches |
+| scroll on the volume, right click | louder and softer, silent |
 | click a tag, right click | show it, show it as well |
 | Mod+Shift+C, or a click on the zoom | the map of the canvas |
 | on the map | click a window or a place to go there, drag to pan, scroll to zoom; arrows or HJKL pan, 1-9 show a tag, Escape closes |
@@ -55,6 +60,18 @@ include "/run/current-system/sw/share/oblong/binds.kdl"
 ```
 
 `oblong --help` has the commands behind them.
+
+## Brightness
+
+- **A laptop's screen**: its backlight, through logind. Nothing to set up.
+- **Any other monitor**: its own brightness, as its buttons do it, over the cable (DDC/CI; some have it off in their menu).
+  That needs access to `/dev/i2c-*`. On NixOS the module gives it to whoever sits at the computer
+  (`programs.oblong.monitorBrightness`); elsewhere, load the module `i2c-dev` and add the udev rule
+  `SUBSYSTEM=="i2c-dev", TAG+="uaccess"` in a file before `73-seat-late.rules`.
+- **In HDR mode** most monitors lock theirs; there it is how bright white is, which uwc does. HDR and its brightness are as
+  uwc's config says again after its next reload or start.
+
+The night light is off unless you turn it on, or give it a schedule: `night { schedule "21:00" "7:00"; }`.
 
 ## Make it yours
 

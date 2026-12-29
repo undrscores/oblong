@@ -10,6 +10,10 @@ testers.runNixOSTest {
       imports = modules;
       programs.uwc.enable = true;
       programs.oblong.enable = true;
+      services.pipewire = {
+        enable = true;
+        pulse.enable = true;
+      };
       users.users.alice = {
         isNormalUser = true;
         password = "secret";
@@ -76,6 +80,22 @@ testers.runNixOSTest {
     machine.screenshot("canvas")
     machine.send_key("esc")
     oblong(".panels == []")
+
+    # The sound of PipeWire (which makes silent speakers when there are none), with the keys of a keyboard.
+    oblong(".levels.output.volume != null")
+    machine.succeed(alice("oblong volume 30"))
+    oblong(".levels.output.volume == 30")
+    machine.send_key("volumeup")
+    oblong('.levels.output.volume == 35 and (.panels | any(.panel == "level" and .level.text == "35%"))')
+    machine.succeed(alice("wpctl get-volume @DEFAULT_AUDIO_SINK@") + " | grep -q 0.35")
+    machine.send_key("audiomute")
+    oblong(".levels.output.muted")
+    machine.send_key("meta_l-shift-a")
+    oblong('.panels | any(.panel == "controls" and .rows[0].label == "Volume")')
+    machine.send_key("esc")
+    # The monitor's own brightness: this one has none, but oblong may ask.
+    machine.succeed(alice("sh -c \"for f in /dev/i2c-*; do test -w \$f || exit 1; done\""))
+    assert "no access" not in machine.fail(alice("oblong brightness 50") + " 2>&1")
 
     # A program from the launcher: foot, which uwc's module installs.
     machine.send_key("meta_l-d")

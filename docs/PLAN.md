@@ -24,7 +24,7 @@ program. It is made to be tinkered with, and looks good untouched.
 | 1 | **Bar**: tags, title, clock, zoom, layout, keyboard, and your own commands; always there, or only while Mod is held, at the edge of the screen and after a tag switch | done |
 | | **Canvas**: a map of the windows on every tag; click, drag, zoom, keys | done |
 | 2 | **Launcher** for applications: by name or what they do, those used most first | done |
-| 3 | **Volume** (and which speakers and microphone), **brightness** (the monitor's own; in HDR uwc's `hdr-white`), **HDR** on and off, **night light** | |
+| 3 | **Volume** (and which speakers and microphone), **brightness** (the monitor's own; in HDR uwc's `hdr-white`), **HDR** on and off, **night light**: a panel with sliders, and one that shows after a key | done |
 | 4 | **Notifications**, a list of the missed ones, do not disturb | |
 | 5 | **Lock screen**, a process of its own: black, with a dim clock that moves. **Idle**: dim, lock, screen off; not during a film or a game | |
 | 6 | **Power menu**: lock, log out, sleep, restart, shut down. **Password prompt** for programs that need more rights | |
@@ -34,4 +34,4 @@ program. It is made to be tinkered with, and looks good untouched.
 
 Not planned, because uwc has them: a window switcher, a wallpaper, a list of the key binds.
 
-Needed in uwc: `mod_held` in its state (done), and changing `hdr-white` while it runs (step 3).
+Needed in uwc: `mod_held` in its state (done), and changing `hdr-white` while it runs (done).

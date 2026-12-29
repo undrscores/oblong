@@ -21,6 +21,8 @@ pub enum Kind {
     Edge,
     Canvas,
     Launcher,
+    Controls,
+    Level,
     Message,
 }
 
@@ -67,6 +69,8 @@ impl Panel {
             Kind::Edge => "oblong-edge",
             Kind::Canvas => "oblong-canvas",
             Kind::Launcher => "oblong-launcher",
+            Kind::Controls => "oblong-controls",
+            Kind::Level => "oblong-level",
             Kind::Message => "oblong-message",
         };
         let surface = make.compositor.create_surface(qh);

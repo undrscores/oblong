@@ -3,16 +3,20 @@
 //! `turn` runs after everything that happened. It works out which panels there should be, makes and drops them, and
 //! draws those that look different. Nothing else decides about that, so nothing can be forgotten.
 
+mod levels;
+
 use std::collections::HashMap;
 use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::compositor::CompositorState;
 use smithay_client_toolkit::output::OutputState;
-use smithay_client_toolkit::reexports::calloop::{channel::Sender, LoopHandle};
+use smithay_client_toolkit::reexports::calloop::generic::{Generic, NoIoDrop};
+use smithay_client_toolkit::reexports::calloop::{channel::Sender, Interest, LoopHandle, Mode, PostAction, Readiness};
 use smithay_client_toolkit::reexports::client::protocol::{wl_keyboard, wl_output::WlOutput, wl_pointer};
 use smithay_client_toolkit::reexports::client::QueueHandle;
 use smithay_client_toolkit::registry::RegistryState;
@@ -24,11 +28,15 @@ use smithay_client_toolkit::shm::{slot::SlotPool, Shm};
 use crate::apps::{self, App};
 use crate::bar::{self, Action, Contents, Facts};
 use crate::config::{Color, Config, Rgba};
+use crate::controls;
 use crate::draw::{Fonts, Rect};
 use crate::ipc::Request;
 use crate::launcher::{self, Launcher, Then};
+use crate::light::Ask;
 use crate::map::{self, Fit, Hit};
+use crate::night::Night;
 use crate::panel::{Kind, Maker, Panel, Place};
+use crate::sound::{Side, Sound};
 use crate::uwc::{News, State, Uwc};
 
 /// How long the bar waits for a pointer that touched the edge, or has just left it.
@@ -113,6 +121,19 @@ pub struct Shell {
     map: Option<Map>,
     search: Option<Search>,
     message: Option<(String, Instant)>,
+    controls: Option<levels::Controls>,
+    /// The slider that shows until then: of which monitor, and of what.
+    level: Option<(String, controls::Level, Instant)>,
+    /// None: there is no sound server, and it is tried again at `sound_next`.
+    sound: Option<Sound>,
+    sound_next: Instant,
+    sound_wait: Duration,
+    ask_light: mpsc::Sender<Ask>,
+    /// How bright every monitor is, or why that is not known.
+    lights: HashMap<String, Result<f32, String>>,
+    pub night: Night,
+    /// It is on: for whom it is drawn.
+    night_on: bool,
     /// What is left of scrolling that was no whole step.
     scrolled: f64,
 }
@@ -134,6 +155,7 @@ impl Shell {
         uwc: Uwc,
         file: Option<PathBuf>,
         results: Sender<(String, String)>,
+        ask_light: mpsc::Sender<Ask>,
     ) -> Self {
         let mut s = Self {
             handle,
@@ -167,6 +189,15 @@ impl Shell {
             map: None,
             search: None,
             message: None,
+            controls: None,
+            level: None,
+            sound: None,
+            sound_next: Instant::now(),
+            sound_wait: Duration::ZERO,
+            ask_light,
+            lights: HashMap::new(),
+            night: Night::default(),
+            night_on: false,
             scrolled: 0.0,
         };
         let _ = s.reload(); // (it shows what is wrong)
@@ -246,8 +277,16 @@ impl Shell {
                     }
                 }
                 if *new != self.state {
+                    let names = |s: &State| s.monitors.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+                    let others = names(&new) != names(&self.state);
                     self.dirty(Kind::Canvas);
+                    self.dirty(Kind::Controls);
+                    self.dirty(Kind::Level);
                     self.state = *new;
+                    if others {
+                        self.lights.clear();
+                        self.look();
+                    }
                 }
             }
         }
@@ -277,6 +316,10 @@ impl Shell {
             }
             Request::Launcher => self.toggle_search(),
             Request::Canvas => self.toggle_map(&self.state.selmon.clone()),
+            Request::Controls => self.toggle_controls(&self.state.selmon.clone()),
+            Request::Level(l, change) => self.change_level(l, change)?,
+            Request::Hdr(on) => self.set_hdr(&self.state.selmon.clone(), on)?,
+            Request::Night(on) => self.set_night(on)?,
             Request::Set(text) => {
                 let c = self.config.with(&text)?;
                 self.change(c);
@@ -298,9 +341,17 @@ impl Shell {
                         v["applications"] = s.it.names(self.config.launcher.lines).into();
                         v["chosen"] = s.it.chosen().map(|a| a.name.clone()).into();
                     }
+                    if p.kind == Kind::Controls {
+                        v["rows"] = self.rows().iter().map(Self::row_json).collect();
+                        v["at"] = self.controls.as_ref().map(|c| c.at).into();
+                    }
+                    if let (Kind::Level, Some(r)) = (p.kind, self.level_row()) {
+                        v["level"] = Self::row_json(&r);
+                    }
                     v
                 });
-                let v = serde_json::json!({ "panels": panels.collect::<Vec<_>>(), "config_error": self.broken });
+                let v = serde_json::json!({ "panels": panels.collect::<Vec<_>>(), "config_error": self.broken,
+                    "levels": self.levels_json() });
                 return Ok(format!("{v}\n"));
             }
         }
@@ -315,6 +366,12 @@ impl Shell {
                 self.spawn(&words, None);
             }
             Action::Canvas => self.toggle_map(output),
+            Action::Oblong(Request::Controls) => self.toggle_controls(output),
+            Action::Oblong(r) => {
+                if let Err(e) = self.request(r) {
+                    self.say(e);
+                }
+            }
         }
     }
 
@@ -357,7 +414,7 @@ impl Shell {
     }
 
     fn toggle_search(&mut self) {
-        self.map = None;
+        (self.map, self.controls) = (None, None);
         self.search = match self.search.take() {
             Some(_) => None,
             None => Some(Search { it: Launcher::new(), output: self.state.selmon.clone(), used: Instant::now() }),
@@ -379,7 +436,7 @@ impl Shell {
     }
 
     fn toggle_map(&mut self, output: &str) {
-        self.search = None;
+        (self.search, self.controls) = (None, None);
         self.map = match self.map.take() {
             Some(_) => None,
             None => Some(Map { output: output.into(), used: Instant::now(), drag: None }),
@@ -397,7 +454,7 @@ impl Shell {
         };
         let same = cell(&was) == cell(&self.at);
         for at in [&was, &self.at].into_iter().flatten() {
-            if !matches!(at.kind, Kind::Edge | Kind::Launcher) && !(at.kind == Kind::Bar && same) {
+            if !matches!(at.kind, Kind::Edge | Kind::Launcher | Kind::Controls) && !(at.kind == Kind::Bar && same) {
                 if let Some(p) = self.panels.iter_mut().find(|p| p.kind == at.kind && p.output == at.output) {
                     p.dirty = true;
                 }
@@ -414,6 +471,11 @@ impl Shell {
             if there && a.p != b.p && s.it.hover(a.p, &self.config) {
                 s.used = Instant::now();
                 self.dirty(Kind::Launcher);
+            }
+        }
+        if let (Some(a), Some(b)) = (&self.at, &was) {
+            if a.kind == Kind::Controls && b.kind == Kind::Controls && a.p != b.p {
+                self.controls_moved(a.p);
             }
         }
         let Some(at) = self.at.clone().filter(|a| a.kind == Kind::Canvas) else { return };
@@ -435,6 +497,7 @@ impl Shell {
         match at.kind {
             Kind::Bar if down && (left || right) => self.on_cell(&at, usize::from(right)),
             Kind::Message if down => self.message = None,
+            Kind::Controls if left || right => self.controls_button(at.p, left, down),
             Kind::Launcher if down && left => {
                 if let Some(then) = self.search.as_mut().map(|s| s.it.click(at.p, &self.config)) {
                     self.searched(then);
@@ -483,6 +546,12 @@ impl Shell {
                 let zoom = (f64::from(m.viewport.zoom) * 1.15f64.powf(-by / NOTCH)).clamp(0.05, 8.0);
                 self.uwc.send(&format!("zoom {zoom}"));
             }
+            Kind::Controls => {
+                let n = steps(&mut self.scrolled, by) as i32;
+                if n > 0 {
+                    self.controls_scroll(at.p, if by < 0.0 { -n } else { n });
+                }
+            }
             Kind::Launcher => {
                 let n = steps(&mut self.scrolled, by) as i32;
                 if let Some(s) = self.search.as_mut().filter(|_| n > 0) {
@@ -513,6 +582,9 @@ impl Shell {
             return self.searched(then);
         }
         let key = e.keysym;
+        if self.controls.is_some() {
+            return self.controls_key(key);
+        }
         let Some(map) = &mut self.map else { return };
         map.used = Instant::now();
         let digit = key.key_char().and_then(|c| c.to_digit(10)).filter(|n| *n > 0);
@@ -613,6 +685,22 @@ impl Shell {
             let p = Place { keyboard: true, ..place(launcher::size(&self.config), Anchor::empty(), Layer::Overlay) };
             all.push((Kind::Launcher, s.output.clone(), p));
         }
+        let timeout = self.config.controls.timeout;
+        self.controls.take_if(|c| now >= c.used + timeout || self.state.monitor(&c.output).is_none());
+        if let Some(c) = &self.controls {
+            wake.at(c.used + timeout);
+            let size = controls::size(self.rows().len(), &self.config);
+            let p = Place { keyboard: true, ..place(size, Anchor::empty(), Layer::Overlay) };
+            all.push((Kind::Controls, c.output.clone(), p));
+        }
+        self.level.take_if(|l| now >= l.2);
+        // (Not when the panel has it already.)
+        if let Some((output, _, until)) = self.level.as_ref().filter(|_| self.controls.is_none()) {
+            wake.at(*until);
+            let size = controls::level_size(&self.config);
+            let p = Place { margin: 80, ..place(size, Anchor::BOTTOM, Layer::Overlay) };
+            all.push((Kind::Level, output.clone(), p));
+        }
         self.message.take_if(|m| now >= m.1);
         if let Some((text, until)) = &self.message {
             wake.at(*until);
@@ -668,10 +756,19 @@ impl Shell {
                 wake.at(t);
             }
         }
+        self.listen(now, &mut wake);
+        self.turn_night(qh, &mut wake);
+        let night = self.night.on(&self.config.night) && !self.night.failed();
+        if std::mem::replace(&mut self.night_on, night) != night {
+            self.dirty(Kind::Controls);
+        }
         let wanted = self.wanted(now, &mut wake);
         let is = |p: &Panel, w: &(Kind, String, Place)| p.kind == w.0 && p.output == w.1;
-        // A message of another length is another panel.
-        let fits = |p: &Panel, w: &(Kind, String, Place)| p.kind != Kind::Message || p.size.0 == w.2.size.0 as f32;
+        // A message of another length is another panel, and so are controls with another row.
+        let fits = |p: &Panel, w: &(Kind, String, Place)| match p.kind {
+            Kind::Message | Kind::Controls => p.size == (w.2.size.0 as f32, w.2.size.1 as f32),
+            _ => true,
+        };
         self.panels.retain(|p| wanted.iter().any(|w| is(p, w) && fits(p, w)));
         for w in &wanted {
             if let Some(p) = self.panels.iter_mut().find(|p| is(p, w)) {
@@ -689,8 +786,14 @@ impl Shell {
 
     fn draw(&mut self, qh: &QueueHandle<Self>, wake: &mut Wake) {
         let shift = self.shift();
-        let facts =
-            Facts { config: &self.config, state: &self.state, custom: &self.printed, broken: self.broken.is_some() };
+        let (rows, row, chosen) = (self.rows(), self.level_row(), self.controls.as_ref().map_or(0, |c| c.at));
+        let facts = Facts {
+            config: &self.config,
+            state: &self.state,
+            custom: &self.printed,
+            broken: self.broken.is_some(),
+            volume: self.volume(Side::Output),
+        };
         let clock = &self.config.bar.items["clock"].format;
         for p in self.panels.iter_mut().filter(|p| p.configured) {
             let monitor = self.state.monitor(&p.output);
@@ -725,6 +828,12 @@ impl Shell {
                 (Kind::Launcher, _) => {
                     if let Some(s) = search {
                         s.it.draw(paper, config, accent, all);
+                    }
+                }
+                (Kind::Controls, _) => controls::draw(paper, &rows, chosen, config, accent, all),
+                (Kind::Level, _) => {
+                    if let Some(r) = &row {
+                        controls::draw_level(paper, r, config, accent, all);
                     }
                 }
                 (Kind::Message, _) => {

@@ -115,6 +115,33 @@ pub struct Launcher {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+pub struct Controls {
+    pub width: f32,
+    pub timeout: Duration,
+    /// Of a key, or of a wheel; 1 is 100%, as in the next.
+    pub step: f32,
+    pub loudest: f32,
+    /// What 100% brightness is in HDR mode, in cd/m².
+    pub hdr_brightest: f32,
+}
+
+/// The slider that shows for a moment after a key.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Level {
+    pub width: f32,
+    pub linger: Duration,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Night {
+    /// In kelvin.
+    pub temperature: u32,
+    /// From when to when, in seconds of the day.
+    pub schedule: Option<(u32, u32)>,
+    pub fade: Duration,
+}
+
+#[derive(Clone, PartialEq, Debug)]
 pub struct Config {
     pub colors: Colors,
     pub font: String,
@@ -124,10 +151,13 @@ pub struct Config {
     pub bar: Bar,
     pub canvas: Canvas,
     pub launcher: Launcher,
+    pub controls: Controls,
+    pub level: Level,
+    pub night: Night,
 }
 
 /// What a bar can have without `custom`.
-pub const ITEMS: [&str; 6] = ["tags", "title", "clock", "zoom", "layout", "keyboard"];
+pub const ITEMS: [&str; 7] = ["tags", "title", "clock", "zoom", "layout", "keyboard", "volume"];
 
 impl Default for Config {
     fn default() -> Self {
@@ -157,11 +187,20 @@ impl Default for Config {
                 shift: 4.0,
                 left: list(&["tags", "title"]),
                 center: list(&["clock"]),
-                right: list(&["zoom", "layout", "keyboard"]),
+                right: list(&["zoom", "layout", "keyboard", "volume"]),
                 items,
             },
             canvas: Canvas { width: 720.0, height: 440.0, titles: true, tags: true, timeout: Duration::from_secs(10) },
             launcher: Launcher { width: 600.0, lines: 10, terminal: "auto".into(), timeout: Duration::from_secs(30) },
+            controls: Controls {
+                width: 460.0,
+                timeout: Duration::from_secs(10),
+                step: 0.05,
+                loudest: 1.0,
+                hdr_brightest: 400.0,
+            },
+            level: Level { width: 360.0, linger: Duration::from_millis(1500) },
+            night: Night { temperature: 3500, schedule: None, fade: Duration::from_secs(1800) },
         }
     }
 }
@@ -231,6 +270,22 @@ impl Setting<'_> {
             .and_then(Val::as_str)
             .and_then(time)
             .map_or_else(|| self.wants("a time, like \"200ms\", \"5s\" or \"2m\""), Ok)
+    }
+
+    /// "21:00" "7:00", or "never".
+    fn schedule(&self) -> R<Option<(u32, u32)>> {
+        let clock = |s: &str| {
+            let (h, m) = s.split_once(':')?;
+            let (h, m) = (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?);
+            (h < 24 && m < 60).then_some((h * 60 + m) * 60)
+        };
+        let words = self.list().unwrap_or_default();
+        let times: Vec<_> = words.iter().filter_map(|w| clock(w)).collect();
+        match (&words[..], &times[..]) {
+            ([never], _) if never == "never" => Ok(None),
+            ([_, _], [from, to]) if from != to => Ok(Some((*from, *to))),
+            _ => self.wants("\"never\", or from when to when, like \"21:00\" \"7:00\""),
+        }
     }
 
     fn rgba(&self) -> R<Rgba> {
@@ -392,6 +447,41 @@ impl Config {
                         "terminal" => l.terminal = s.text()?,
                         "timeout" => l.timeout = s.time()?,
                         _ => return s.unknown("launcher"),
+                    }
+                }
+            }
+            "controls" => {
+                only(0)?;
+                let c = &mut self.controls;
+                for s in settings(n)? {
+                    match s.name {
+                        "width" => c.width = s.number(200.0, 10000.0)?,
+                        "timeout" => c.timeout = s.time()?,
+                        "step" => c.step = s.number(1.0, 100.0)? / 100.0,
+                        "loudest" => c.loudest = s.number(10.0, 200.0)? / 100.0,
+                        "hdr-brightest" => c.hdr_brightest = s.number(80.0, 10000.0)?,
+                        _ => return s.unknown("controls"),
+                    }
+                }
+            }
+            "level" => {
+                only(0)?;
+                for s in settings(n)? {
+                    match s.name {
+                        "width" => self.level.width = s.number(200.0, 10000.0)?,
+                        "linger" => self.level.linger = s.time()?,
+                        _ => return s.unknown("level"),
+                    }
+                }
+            }
+            "night" => {
+                only(0)?;
+                for s in settings(n)? {
+                    match s.name {
+                        "temperature" => self.night.temperature = s.number(1000.0, 6400.0)? as u32,
+                        "schedule" => self.night.schedule = s.schedule()?,
+                        "fade" => self.night.fade = s.time()?,
+                        _ => return s.unknown("night"),
                     }
                 }
             }

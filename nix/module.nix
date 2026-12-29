@@ -28,10 +28,20 @@ in
       default = true;
       description = "Whether to start it with uwc.";
     };
+
+    monitorBrightness = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Whether oblong may change the brightness of monitors that are not a laptop's own: gives whoever sits at the
+        computer access to the i2c buses in their cables (`hardware.i2c.enable`).
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ cfg.package ];
+    hardware.i2c.enable = lib.mkIf cfg.monitorBrightness (lib.mkDefault true);
     environment.pathsToLink = [ "/share/oblong" ]; # binds.kdl
 
     systemd.user.services.oblong = lib.mkIf cfg.autoStart {
