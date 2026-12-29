@@ -91,7 +91,8 @@ def start(config="", before=lambda: None):
     if config is not None:
         write("config/oblong/config.kdl", config)
     before()
-    spawn([OBLONG])
+    # (Without Xvfb's display, which a session does not have: a program has uwc's or none.)
+    spawn([OBLONG], env={k: v for k, v in env.items() if k != "DISPLAY"})
     poll(lambda: oblong("state").returncode == 0) or sys.exit("oblong did not start\n" + open(DIR + "/log").read())
 
 
