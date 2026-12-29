@@ -1,0 +1,46 @@
+{
+  "nodes": {
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1798465808,
+        "narHash": "sha256-R8a1KR9nCLLKNBob20JM3KihzL5r6rT0UgBOqxfIKhw=",
+        "rev": "c4761e97a7a1219b83355ea42658cecc5f6d9b40",
+        "type": "tarball",
+        "url": "https://releases.nixos.org/nixos/unstable/nixos-27.05pre1153835.c4761e97a7a1/nixexprs.tar.xz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://channels.nixos.org/nixos-unstable/nixexprs.tar.xz"
+      }
+    },
+    "root": {
+      "inputs": {
+        "nixpkgs": [
+          "uwc",
+          "nixpkgs"
+        ],
+        "uwc": "uwc"
+      }
+    },
+    "uwc": {
+      "inputs": {
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "lastModified": 1798579310,
+        "narHash": "sha256-cJQ8CzvDyv1/xxvCMjp0lovP+3e7muJyIqiJhx5mf9E=",
+        "owner": "undrscores",
+        "repo": "uwc",
+        "rev": "c074661e5a5559a09acdbdfb1e4da80b7f44f7b7",
+        "type": "github"
+      },
+      "original": {
+        "owner": "undrscores",
+        "repo": "uwc",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

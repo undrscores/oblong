@@ -1,0 +1,145 @@
+//! A rectangle on the screen: a layer surface, and when it has to be drawn.
+
+use smithay_client_toolkit::compositor::CompositorState;
+use smithay_client_toolkit::reexports::client::protocol::{wl_output::WlOutput, wl_shm, wl_surface::WlSurface};
+use smithay_client_toolkit::reexports::client::QueueHandle;
+use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer, LayerShell, LayerSurface};
+use smithay_client_toolkit::shell::WaylandSurface;
+use smithay_client_toolkit::shm::slot::SlotPool;
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
+use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
+
+use crate::draw::{Fonts, Paper};
+use crate::shell::Shell;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    Bar,
+    /// The line of px at the edge of the screen that brings the bar.
+    Edge,
+    Canvas,
+    Message,
+}
+
+/// What makes surfaces.
+pub struct Maker {
+    pub compositor: CompositorState,
+    pub layers: LayerShell,
+    pub viewporter: Option<WpViewporter>,
+    pub fractional: Option<WpFractionalScaleManagerV1>,
+}
+
+/// How a panel lies on the screen.
+pub struct Place {
+    /// 0 is as wide as the screen.
+    pub size: (u32, u32),
+    pub anchor: Anchor,
+    pub margin: i32,
+    pub zone: i32,
+    pub layer: Layer,
+    pub keyboard: bool,
+}
+
+pub struct Panel {
+    pub kind: Kind,
+    /// The name of its monitor.
+    pub output: String,
+    pub layer: LayerSurface,
+    viewport: Option<WpViewport>,
+    fractional: Option<WpFractionalScaleV1>,
+    pub size: (f32, f32),
+    pub scale: f32,
+    pub configured: bool,
+    /// There is something new to draw.
+    pub dirty: bool,
+    /// uwc has not yet asked for the next frame.
+    pub waiting: bool,
+}
+
+impl Panel {
+    pub fn new(make: &Maker, qh: &QueueHandle<Shell>, kind: Kind, output: &str, on: &WlOutput, p: &Place) -> Self {
+        let name = match kind {
+            Kind::Bar => "oblong-bar",
+            Kind::Edge => "oblong-edge",
+            Kind::Canvas => "oblong-canvas",
+            Kind::Message => "oblong-message",
+        };
+        let surface = make.compositor.create_surface(qh);
+        // Without both, it is drawn at a whole scale and uwc makes it fit.
+        let viewport = make.fractional.as_ref().and(make.viewporter.as_ref()).map(|v| v.get_viewport(&surface, qh, ()));
+        let fractional = viewport
+            .as_ref()
+            .and(make.fractional.as_ref())
+            .map(|f| f.get_fractional_scale(&surface, qh, surface.clone()));
+        let layer = make.layers.create_layer_surface(qh, surface, p.layer, Some(name), Some(on));
+        layer.set_anchor(p.anchor);
+        layer.set_margin(p.margin, 0, p.margin, 0);
+        layer.set_exclusive_zone(p.zone);
+        layer.set_size(p.size.0, p.size.1);
+        if p.keyboard {
+            layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+        }
+        layer.commit();
+        let size = (p.size.0 as f32, p.size.1 as f32);
+        let output = output.into();
+        Self {
+            kind,
+            output,
+            layer,
+            viewport,
+            fractional,
+            size,
+            scale: 1.0,
+            configured: false,
+            dirty: true,
+            waiting: false,
+        }
+    }
+
+    pub fn is(&self, s: &WlSurface) -> bool {
+        self.layer.wl_surface() == s
+    }
+
+    /// Whether the scale comes from fractional-scale, not from the surface's outputs.
+    pub fn exact(&self) -> bool {
+        self.fractional.is_some()
+    }
+
+    pub fn draw(
+        &mut self,
+        pool: &mut SlotPool,
+        fonts: &mut Fonts,
+        qh: &QueueHandle<Shell>,
+        draw: impl FnOnce(&mut Paper),
+    ) {
+        let px = |v: f32| (v * self.scale).round().max(1.0) as i32;
+        let (w, h) = (px(self.size.0), px(self.size.1));
+        let Ok((buffer, memory)) = pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else { return };
+        draw(&mut Paper::new(memory, (w, h), self.scale, fonts));
+        let surface = self.layer.wl_surface();
+        match &self.viewport {
+            Some(v) => v.set_destination(self.size.0 as i32, self.size.1 as i32),
+            None => surface.set_buffer_scale(self.scale as i32),
+        }
+        surface.damage_buffer(0, 0, w, h);
+        surface.frame(qh, surface.clone());
+        if buffer.attach_to(surface).is_ok() {
+            surface.commit();
+            (self.dirty, self.waiting) = (false, true);
+        }
+    }
+}
+
+impl Drop for Panel {
+    fn drop(&mut self) {
+        // (Before the surface itself, which goes with `layer`.)
+        if let Some(f) = self.fractional.take() {
+            f.destroy();
+        }
+        if let Some(v) = self.viewport.take() {
+            v.destroy();
+        }
+    }
+}

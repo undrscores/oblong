@@ -1,0 +1,6 @@
+// oblong's keys, for uwc: `include` this file in ~/.config/uwc/config.kdl. They come on top of uwc's own, and a
+// `binds defaults=true { ... }` of yours after that line can still change any of them.
+binds defaults=true {
+    Mod+Shift+C title="Map of the canvas" { spawn "oblong" "canvas"; }
+    Mod+B title="Keep the bar on the screen, or not" { spawn "oblong" "bar"; }
+}

@@ -1,0 +1,518 @@
+//! `~/.config/oblong/config.kdl`: everything that can be changed. What it does not name keeps its default, and
+//! `config.def.kdl` has every option with its default (a test compares the two).
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::kdl::{self, Node, Val};
+
+type R<T> = Result<T, String>;
+
+/// Red, green, blue, alpha.
+pub type Rgba = [u8; 4];
+
+/// A color, or the name of one in `colors { }`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Color {
+    Rgba(Rgba),
+    Background,
+    Text,
+    Dim,
+    Accent,
+    Urgent,
+    Line,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Colors {
+    pub background: Rgba,
+    pub text: Rgba,
+    pub dim: Rgba,
+    /// None: the color uwc gives the focused window.
+    pub accent: Option<Rgba>,
+    pub urgent: Rgba,
+    pub line: Rgba,
+}
+
+impl Colors {
+    pub fn get(&self, c: Color, uwc: Rgba) -> Rgba {
+        match c {
+            Color::Rgba(c) => c,
+            Color::Background => self.background,
+            Color::Text => self.text,
+            Color::Dim => self.dim,
+            Color::Accent => self.accent.unwrap_or(uwc),
+            Color::Urgent => self.urgent,
+            Color::Line => self.line,
+        }
+    }
+}
+
+/// How one part looks, where that differs from the rest.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Look {
+    pub color: Option<Color>,
+    pub background: Option<Color>,
+    pub size: Option<f32>,
+    pub padding: Option<f32>,
+}
+
+/// Something in the bar.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Item {
+    pub look: Look,
+    pub click: Option<String>,
+    pub right_click: Option<String>,
+    pub scroll_up: Option<String>,
+    pub scroll_down: Option<String>,
+    /// The clock's.
+    pub format: String,
+    /// The tags': also those without windows.
+    pub all: bool,
+    /// Of `custom`: a command whose first line it shows, and how often that is asked again.
+    pub run: Option<String>,
+    pub every: Option<Duration>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Show {
+    pub always: bool,
+    pub hold_mod: bool,
+    pub edge: bool,
+    pub tag_switch: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Bar {
+    pub show: Show,
+    pub hold_delay: Duration,
+    pub linger: Duration,
+    pub bottom: bool,
+    pub height: f32,
+    pub shift: f32,
+    pub left: Vec<String>,
+    pub center: Vec<String>,
+    pub right: Vec<String>,
+    pub items: BTreeMap<String, Item>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Canvas {
+    pub width: f32,
+    pub height: f32,
+    pub titles: bool,
+    pub tags: bool,
+    pub timeout: Duration,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Config {
+    pub colors: Colors,
+    pub font: String,
+    pub font_size: f32,
+    pub border: f32,
+    pub padding: f32,
+    pub bar: Bar,
+    pub canvas: Canvas,
+}
+
+/// What a bar can have without `custom`.
+pub const ITEMS: [&str; 6] = ["tags", "title", "clock", "zoom", "layout", "keyboard"];
+
+impl Default for Config {
+    fn default() -> Self {
+        let mut items: BTreeMap<_, _> = ITEMS.iter().map(|n| (n.to_string(), Item::default())).collect();
+        items.get_mut("clock").unwrap().format = "%a %-d %b  %H:%M".into();
+        items.get_mut("title").unwrap().look.color = Some(Color::Dim);
+        let list = |names: &[&str]| names.iter().map(ToString::to_string).collect();
+        Self {
+            colors: Colors {
+                background: [0, 0, 0, 255],
+                text: [0xb8, 0xb8, 0xb8, 255],
+                dim: [0x70, 0x70, 0x70, 255],
+                accent: None,
+                urgent: [0xb0, 0x3a, 0x3a, 255],
+                line: [0x2c, 0x2c, 0x2c, 255],
+            },
+            font: "system".into(),
+            font_size: 13.0,
+            border: 1.0,
+            padding: 10.0,
+            bar: Bar {
+                show: Show { hold_mod: true, edge: true, tag_switch: true, always: false },
+                hold_delay: Duration::from_millis(200),
+                linger: Duration::from_millis(1000),
+                bottom: false,
+                height: 28.0,
+                shift: 4.0,
+                left: list(&["tags", "title"]),
+                center: list(&["clock"]),
+                right: list(&["zoom", "layout", "keyboard"]),
+                items,
+            },
+            canvas: Canvas { width: 720.0, height: 440.0, titles: true, tags: true, timeout: Duration::from_secs(10) },
+        }
+    }
+}
+
+/// One setting, written as `name value` in a block or as `name=value` behind the node's name.
+struct Setting<'a> {
+    name: &'a str,
+    values: Vec<&'a Val>,
+    line: usize,
+}
+
+fn settings(n: &Node) -> R<Vec<Setting<'_>>> {
+    let mut all: Vec<_> = n.props.iter().map(|(name, v)| Setting { name, values: vec![v], line: n.line }).collect();
+    for k in &n.kids {
+        if !k.props.is_empty() || !k.kids.is_empty() {
+            return Err(format!("line {}: `{}` takes only values", k.line, k.name));
+        }
+        all.push(Setting { name: &k.name, values: k.args.iter().collect(), line: k.line });
+    }
+    Ok(all)
+}
+
+impl Setting<'_> {
+    fn wants<T>(&self, what: &str) -> R<T> {
+        Err(format!("line {}: `{}` is {what}", self.line, self.name))
+    }
+
+    fn unknown<T>(&self, of: &str) -> R<T> {
+        Err(format!("line {}: `{of}` has no option `{}`", self.line, self.name))
+    }
+
+    fn one(&self) -> Option<&Val> {
+        if let [v] = self.values[..] {
+            Some(v)
+        } else {
+            None
+        }
+    }
+
+    fn number(&self, min: f64, max: f64) -> R<f32> {
+        match self.one().and_then(Val::as_num) {
+            Some(n) if (min..=max).contains(&n) => Ok(n as f32),
+            _ => self.wants(&format!("a number from {min} to {max}")),
+        }
+    }
+
+    /// `true` may be left out.
+    fn flag(&self) -> R<bool> {
+        match self.values[..] {
+            [] => Ok(true),
+            [Val::Bool(b)] => Ok(*b),
+            _ => self.wants("true or false"),
+        }
+    }
+
+    fn text(&self) -> R<String> {
+        self.one().and_then(Val::as_str).map_or_else(|| self.wants("a text"), |s| Ok(s.into()))
+    }
+
+    fn list(&self) -> R<Vec<String>> {
+        let all: Option<Vec<_>> = self.values.iter().map(|v| v.as_str().map(String::from)).collect();
+        all.map_or_else(|| self.wants("a list of names"), Ok)
+    }
+
+    fn time(&self) -> R<Duration> {
+        self.one()
+            .and_then(Val::as_str)
+            .and_then(time)
+            .map_or_else(|| self.wants("a time, like \"200ms\", \"5s\" or \"2m\""), Ok)
+    }
+
+    fn rgba(&self) -> R<Rgba> {
+        self.one().and_then(Val::as_str).and_then(rgba).map_or_else(|| self.wants("a color, like \"#88aaff\""), Ok)
+    }
+
+    fn color(&self) -> R<Color> {
+        Ok(match self.one().and_then(Val::as_str) {
+            Some("background") => Color::Background,
+            Some("text") => Color::Text,
+            Some("dim") => Color::Dim,
+            Some("accent") => Color::Accent,
+            Some("urgent") => Color::Urgent,
+            Some("line") => Color::Line,
+            Some(s) if rgba(s).is_some() => Color::Rgba(rgba(s).unwrap()),
+            _ => return self.wants("a color, like \"#88aaff\", or text, dim, accent, urgent, line or background"),
+        })
+    }
+}
+
+/// `#rgb`, `#rrggbb` or `#rrggbbaa`.
+pub fn rgba(s: &str) -> Option<Rgba> {
+    let hex = s.strip_prefix('#').filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let hex = match hex.len() {
+        3 => hex.chars().flat_map(|c| [c, c]).collect::<String>() + "ff",
+        6 => hex.to_owned() + "ff",
+        8 => hex.to_owned(),
+        _ => return None,
+    };
+    u32::from_str_radix(&hex, 16).ok().map(u32::to_be_bytes)
+}
+
+fn time(s: &str) -> Option<Duration> {
+    let unit = s.find(|c: char| c.is_ascii_alphabetic())?;
+    let factor = match &s[unit..] {
+        "ms" => 0.001,
+        "s" => 1.0,
+        "m" => 60.0,
+        "h" => 3600.0,
+        _ => return None,
+    };
+    let n = s[..unit].trim().parse::<f64>().ok()? * factor;
+    (0.0..=86400.0).contains(&n).then(|| Duration::from_secs_f64(n))
+}
+
+impl Item {
+    fn set(&mut self, name: &str, custom: bool, s: &Setting) -> R<()> {
+        match s.name {
+            "color" => self.look.color = Some(s.color()?),
+            "background" => self.look.background = Some(s.color()?),
+            "size" => self.look.size = Some(s.number(4.0, 200.0)?),
+            "padding" => self.look.padding = Some(s.number(0.0, 200.0)?),
+            "click" => self.click = Some(s.text()?),
+            "right-click" => self.right_click = Some(s.text()?),
+            "scroll-up" => self.scroll_up = Some(s.text()?),
+            "scroll-down" => self.scroll_down = Some(s.text()?),
+            "format" if name == "clock" => {
+                self.format = s.text()?;
+                if let Err(e) = crate::bar::time(&self.format) {
+                    return s.wants(&format!("no format for a time: {e}"));
+                }
+            }
+            "show" if name == "tags" => {
+                self.all = match s.text()?.as_str() {
+                    "used" => false,
+                    "all" => true,
+                    _ => return s.wants("\"used\" or \"all\""),
+                }
+            }
+            "run" if custom => self.run = Some(s.text()?),
+            "every" if custom => {
+                self.every = Some(s.time()?.max(Duration::from_millis(100)));
+            }
+            _ => return s.unknown(name),
+        }
+        Ok(())
+    }
+}
+
+impl Config {
+    /// These settings on top of the ones there are. The error says in which line it is; nothing is changed then.
+    pub fn with(&self, text: &str) -> R<Self> {
+        let mut c = self.clone();
+        for n in &kdl::parse(text)? {
+            c.node(n)?;
+        }
+        for name in c.bar.left.iter().chain(&c.bar.center).chain(&c.bar.right) {
+            if !c.bar.items.contains_key(name) {
+                return Err(format!(
+                    "the bar has nothing called `{name}`: there are {}, and your own with `custom \"{name}\" {{ run \"...\"; }}`",
+                    ITEMS.join(", ")
+                ));
+            }
+        }
+        Ok(c)
+    }
+
+    fn node(&mut self, n: &Node) -> R<()> {
+        let only = |max: usize| match n.args.len() > max {
+            true => Err(format!("line {}: `{}` has a value too many", n.line, n.name)),
+            false => Ok(()),
+        };
+        // These are settings themselves: `border 1`.
+        let own = Setting { name: &n.name, values: n.args.iter().collect(), line: n.line };
+        match n.name.as_str() {
+            "colors" => {
+                only(0)?;
+                for s in settings(n)? {
+                    match s.name {
+                        "background" => self.colors.background = s.rgba()?,
+                        "text" => self.colors.text = s.rgba()?,
+                        "dim" => self.colors.dim = s.rgba()?,
+                        "accent" if s.one().and_then(Val::as_str) == Some("uwc") => self.colors.accent = None,
+                        "accent" => self.colors.accent = Some(s.rgba()?),
+                        "urgent" => self.colors.urgent = s.rgba()?,
+                        "line" => self.colors.line = s.rgba()?,
+                        _ => return s.unknown("colors"),
+                    }
+                }
+            }
+            "font" => {
+                if !n.args.is_empty() {
+                    self.font = own.text()?;
+                }
+                for s in settings(n)? {
+                    match s.name {
+                        "size" => self.font_size = s.number(4.0, 200.0)?,
+                        _ => return s.unknown("font"),
+                    }
+                }
+            }
+            "border" => self.border = own.number(0.0, 50.0)?,
+            "padding" => self.padding = own.number(0.0, 200.0)?,
+            "bar" => {
+                only(0)?;
+                self.bar.node(n)?;
+            }
+            "canvas" => {
+                only(0)?;
+                let c = &mut self.canvas;
+                for s in settings(n)? {
+                    match s.name {
+                        "width" => c.width = s.number(100.0, 10000.0)?,
+                        "height" => c.height = s.number(100.0, 10000.0)?,
+                        "titles" => c.titles = s.flag()?,
+                        "tags" => c.tags = s.flag()?,
+                        "timeout" => c.timeout = s.time()?,
+                        _ => return s.unknown("canvas"),
+                    }
+                }
+            }
+            _ => return Err(format!("line {}: there is no `{}`", n.line, n.name)),
+        }
+        Ok(())
+    }
+}
+
+impl Bar {
+    fn node(&mut self, n: &Node) -> R<()> {
+        // The blocks of items first: what is left are the bar's own settings.
+        let mut own = n.clone();
+        own.kids.clear();
+        for k in &n.kids {
+            let custom = k.name == "custom";
+            let name = if custom {
+                k.arg_str(0).ok_or(format!("line {}: `custom` needs a name: custom \"gpu\" {{ ... }}", k.line))?
+            } else {
+                &k.name
+            };
+            if custom && ITEMS.contains(&name) {
+                return Err(format!("line {}: `{name}` is there already: write `{name} {{ ... }}`", k.line));
+            }
+            if !custom && !ITEMS.contains(&name) {
+                own.kids.push(k.clone());
+                continue;
+            }
+            if k.args.len() > usize::from(custom) {
+                return Err(format!("line {}: `{name}` has a value too many", k.line));
+            }
+            let item = self.items.entry(name.into()).or_default();
+            for s in settings(k)? {
+                item.set(name, custom, &s)?;
+            }
+            if custom && item.run.is_none() {
+                return Err(format!("line {}: `custom \"{name}\"` needs a command: run \"...\"", k.line));
+            }
+        }
+        for s in settings(&own)? {
+            match s.name {
+                "show" => {
+                    self.show = Show::default();
+                    for w in s.list()? {
+                        match w.as_str() {
+                            "always" => self.show.always = true,
+                            "hold-mod" => self.show.hold_mod = true,
+                            "edge" => self.show.edge = true,
+                            "tag-switch" => self.show.tag_switch = true,
+                            _ => return s.wants("any of \"hold-mod\", \"edge\", \"tag-switch\" and \"always\""),
+                        }
+                    }
+                }
+                "hold-delay" => self.hold_delay = s.time()?,
+                "linger" => self.linger = s.time()?,
+                "position" => {
+                    self.bottom = match s.text()?.as_str() {
+                        "top" => false,
+                        "bottom" => true,
+                        _ => return s.wants("\"top\" or \"bottom\""),
+                    }
+                }
+                "height" => self.height = s.number(8.0, 400.0)?.round(),
+                "shift" => self.shift = s.number(0.0, 100.0)?,
+                "left" => self.left = s.list()?,
+                "center" => self.center = s.list()?,
+                "right" => self.right = s.list()?,
+                _ => return s.unknown("bar"),
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn path() -> Option<PathBuf> {
+    let set = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let dir = set("XDG_CONFIG_HOME").or_else(|| Some(set("HOME")?.join(".config")))?;
+    Some(dir.join("oblong/config.kdl"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EXAMPLE: &str = include_str!("../config.def.kdl");
+
+    #[test]
+    fn the_example_is_the_defaults() {
+        assert_eq!(Config::default().with(EXAMPLE).unwrap(), Config::default());
+    }
+
+    /// Every option is in the example: those that `with` knows are the match arms of this file.
+    #[test]
+    fn the_example_has_every_option() {
+        let source = include_str!("config.rs").split("#[cfg(test)]").next().unwrap();
+        for line in source.lines().map(str::trim).filter(|l| l.starts_with('"') && l.contains("=>")) {
+            let name = line[1..].split('"').next().unwrap();
+            if !["ms", "s", "m", "h"].contains(&name) {
+                assert!(EXAMPLE.contains(name), "{name} is not in config.def.kdl");
+            }
+        }
+    }
+
+    #[test]
+    fn a_setting_is_written_either_way() {
+        let c = Config::default();
+        assert_eq!(c.with("bar height=40").unwrap(), c.with("bar {\n height 40\n}").unwrap());
+        assert_eq!(
+            c.with("bar { clock color=\"accent\"; }").unwrap().bar.items["clock"].look.color,
+            Some(Color::Accent)
+        );
+        assert_eq!(c.with("font size=20").unwrap().font, "system");
+    }
+
+    #[test]
+    fn your_own_items() {
+        let c = Config::default()
+            .with(r##"bar { right "gpu"; custom "gpu" { run "x"; every "5s"; color "#8af" } }"##)
+            .unwrap();
+        let gpu = &c.bar.items["gpu"];
+        assert_eq!(gpu.every, Some(Duration::from_secs(5)));
+        assert_eq!(gpu.look.color, Some(Color::Rgba([0x88, 0xaa, 0xff, 255])));
+        // More about it later, without its command.
+        assert_eq!(c.with(r#"bar { custom "gpu" size=20; }"#).unwrap().bar.items["gpu"].look.size, Some(20.0));
+    }
+
+    #[test]
+    fn mistakes_say_where_they_are() {
+        for (text, want) in [
+            ("\nbar { heigth 3; }", "line 2: `bar` has no option `heigth`"),
+            ("bar { height \"x\"; }", "`height` is a number from 8 to 400"),
+            ("bar { left \"tgas\"; }", "nothing called `tgas`"),
+            ("bar { custom \"a\" { every \"1s\"; } }", "needs a command"),
+            ("bar { custom \"clock\" { run \"x\"; } }", "is there already"),
+            ("bar { clock { format \"%Q%\"; } }", "no format for a time"),
+            ("bar { title { format \"x\"; } }", "`title` has no option `format`"),
+            ("bar { show \"never\"; }", "any of"),
+            ("colors { accent \"blue\"; }", "a color, like"),
+            ("canvas { timeout 5; }", "a time, like"),
+            ("border 1 2", "a number"),
+            ("dock { }", "there is no `dock`"),
+        ] {
+            let e = Config::default().with(text).unwrap_err();
+            assert!(e.contains(want), "{text} -> {e}");
+        }
+    }
+}

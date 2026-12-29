@@ -1,0 +1,189 @@
+//! uwc's control socket: its state after every change, and commands. Only what oblong shows is read.
+
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::net::UnixStream;
+
+use serde::Deserialize;
+
+use crate::config::Rgba;
+
+#[derive(Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct State {
+    /// The monitor that the pointer is on.
+    pub selmon: String,
+    pub config_rev: u32,
+    /// (Missing in a uwc from before 30 December 2026.)
+    pub mod_held: Option<bool>,
+    pub monitors: Vec<Monitor>,
+    pub windows: Vec<Window>,
+    pub keyboard_layout: Keyboard,
+}
+
+#[derive(Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Monitor {
+    pub name: String,
+    pub width: f32,
+    pub height: f32,
+    pub viewport: Viewport,
+    pub tags: Vec<Tag>,
+}
+
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Debug)]
+pub struct Viewport {
+    pub x: f32,
+    pub y: f32,
+    pub zoom: f32,
+}
+
+#[derive(Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Tag {
+    pub n: u32,
+    pub name: Option<String>,
+    pub active: bool,
+    pub occupied: bool,
+    pub urgent: bool,
+    pub tiling: Option<Tiling>,
+}
+
+#[derive(Deserialize, Default, Clone, PartialEq, Debug)]
+pub struct Tiling {
+    pub layout: String,
+}
+
+#[derive(Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Window {
+    pub id: u32,
+    pub title: String,
+    pub app_id: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub scale: f32,
+    pub monitor: String,
+    pub tags: u32,
+    pub focused: bool,
+    pub urgent: bool,
+    pub minimized: bool,
+    pub pinned: bool,
+}
+
+#[derive(Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Keyboard {
+    pub name: String,
+    pub count: u32,
+}
+
+impl Tag {
+    pub fn bit(&self) -> u32 {
+        1u32.checked_shl(self.n.saturating_sub(1)).unwrap_or(0)
+    }
+
+    pub fn label(&self) -> String {
+        self.name.clone().unwrap_or_else(|| self.n.to_string())
+    }
+}
+
+impl Monitor {
+    /// The tags it shows, as bits.
+    pub fn shown(&self) -> u32 {
+        self.tags.iter().filter(|t| t.active).fold(0, |all, t| all | t.bit())
+    }
+}
+
+impl State {
+    pub fn monitor(&self, name: &str) -> Option<&Monitor> {
+        self.monitors.iter().find(|m| m.name == name)
+    }
+
+    /// The windows that lie on the canvas of a monitor, on any of these tags.
+    pub fn windows_on<'a>(&'a self, m: &'a Monitor, tags: u32) -> impl Iterator<Item = &'a Window> {
+        self.windows.iter().filter(move |w| w.monitor == m.name && w.tags & tags != 0 && !w.minimized && !w.pinned)
+    }
+}
+
+pub enum News {
+    State(Box<State>),
+    Accent(Rgba),
+}
+
+pub struct Uwc {
+    pub socket: UnixStream,
+    unread: Vec<u8>,
+}
+
+impl Uwc {
+    pub fn connect() -> std::io::Result<Self> {
+        let path = std::env::var_os("UWC_SOCKET").ok_or(std::io::Error::other("UWC_SOCKET is not set"))?;
+        let mut socket = UnixStream::connect(path)?;
+        socket.write_all(b"subscribe\nget focus-color\n")?;
+        socket.set_nonblocking(true)?;
+        Ok(Self { socket, unread: Vec::new() })
+    }
+
+    pub fn send(&mut self, command: &str) {
+        // (Its answers are read all the time, so there is always room. Without uwc, `read` says so.)
+        let _ = self.socket.write_all(format!("{command}\n").as_bytes());
+    }
+
+    /// What has arrived; `Err` when uwc is gone.
+    pub fn read(&mut self) -> std::io::Result<Vec<News>> {
+        let mut chunk = [0; 16384];
+        loop {
+            match self.socket.read(&mut chunk) {
+                Ok(0) => return Err(ErrorKind::UnexpectedEof.into()),
+                Ok(n) => self.unread.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == ErrorKind::Interrupted => (),
+                Err(e) => return Err(e),
+            }
+        }
+        let Some(end) = self.unread.iter().rposition(|b| *b == b'\n') else { return Ok(Vec::new()) };
+        let news = self.unread[..end].split(|b| *b == b'\n').filter_map(news).collect();
+        self.unread.drain(..=end);
+        Ok(news)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "event", rename_all = "kebab-case")]
+enum Line {
+    State(Box<State>),
+    Option {
+        name: String,
+        value: serde_json::Value,
+    },
+    /// (Answers to commands are lines too.)
+    #[serde(other)]
+    Other,
+}
+
+fn news(line: &[u8]) -> Option<News> {
+    match serde_json::from_slice(line).ok()? {
+        Line::State(s) => Some(News::State(s)),
+        Line::Option { name, value } if name == "focus-color" => {
+            crate::config::rgba(value.as_str()?).map(|[r, g, b, _]| News::Accent([r, g, b, 255]))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_of_uwc() {
+        let state = br#"{"event":"state","selmon":"A","mod_held":true,"new":1,"monitors":[{"name":"A","tags":[{"n":2,"name":null,"active":true}]}]}"#;
+        let Some(News::State(s)) = news(state) else { panic!() };
+        assert_eq!((s.mod_held, s.monitors[0].shown(), s.monitors[0].tags[0].label()), (Some(true), 2, "2".into()));
+        let color = br##"{"event":"option","name":"focus-color","value":"#00557780"}"##;
+        assert!(matches!(news(color), Some(News::Accent([0, 0x55, 0x77, 255]))));
+        assert!(news(b"{\"ok\":true}").is_none() && news(b"what").is_none());
+    }
+}

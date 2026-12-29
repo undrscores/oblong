@@ -1,0 +1,86 @@
+# A virtual machine with NixOS, uwc and oblong, which somebody logs in to.
+#     nix build .#checks.x86_64-linux.session -L
+{ testers, modules }:
+testers.runNixOSTest {
+  name = "oblong";
+
+  nodes.machine =
+    { pkgs, ... }:
+    {
+      imports = modules;
+      programs.uwc.enable = true;
+      programs.oblong.enable = true;
+      users.users.alice = {
+        isNormalUser = true;
+        password = "secret";
+      };
+      systemd.tmpfiles.settings.alice =
+        let
+          mine.user = "alice";
+        in
+        {
+          "/home/alice/.config".d = mine;
+          "/home/alice/.config/uwc".d = mine;
+          "/home/alice/.config/uwc/config.kdl".f = mine // {
+            argument = ''include "/run/current-system/sw/share/oblong/binds.kdl"'';
+          };
+        };
+      services.displayManager = {
+        defaultSession = "uwc";
+        autoLogin = {
+          enable = true;
+          user = "alice";
+        };
+        sddm = {
+          enable = true;
+          wayland.enable = true;
+        };
+      };
+      environment.systemPackages = [
+        pkgs.grim
+        pkgs.jq
+      ];
+      virtualisation = {
+        memorySize = 2048;
+        qemu.options = [ "-vga none -device virtio-gpu-pci" ];
+      };
+    };
+
+  testScript = ''
+    def alice(command):
+        return f"su - alice -c 'XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 {command}'"
+
+    def oblong(what, timeout=60):
+        machine.wait_until_succeeds(alice("oblong state") + f" | jq -e '{what}'", timeout=timeout)
+
+    # It starts with uwc, and shows nothing.
+    machine.wait_for_file("/run/user/1000/uwc-wayland-1.sock")
+    machine.wait_until_succeeds(alice("uwc msg state") + " | jq -e '.config_error == null'", timeout=60)
+    oblong(".config_error == null and .panels == []", 120)
+
+    # uwc's own keys are still there.
+    machine.succeed(alice("uwc msg binds") + " | grep -q close-window")
+
+    # A real keyboard: Mod held is the bar, and its keys work.
+    machine.send_monitor_command("sendkey meta_l 4000")
+    oblong('.panels | any(.panel == "bar" and .contents[0].text == "1")')
+    machine.sleep(1) # (The state is ahead of the screen.)
+    machine.succeed(alice("grim -g \"400,5 1x1\" -t ppm bar.ppm") + " && tail -c 3 ~alice/bar.ppm | cmp - <(printf \"\\0\\0\\0\")")
+    machine.screenshot("bar")
+    oblong(".panels == []")
+    machine.send_key("meta_l-shift-c")
+    oblong('.panels | any(.panel == "canvas")')
+    machine.sleep(1)
+    machine.screenshot("canvas")
+    machine.send_key("esc")
+    oblong(".panels == []")
+
+    # It is a service that ends with uwc's session, and says nothing.
+    print(machine.succeed("ps -eo rss,comm | grep oblong"))
+    machine.succeed(alice("systemctl --user restart oblong"))
+    oblong(".panels == []")
+    journal = machine.succeed(alice("journalctl --user -u oblong -o cat --no-pager"))
+    print(journal)
+    assert "oblong:" not in journal, journal
+  '';
+}

@@ -1,0 +1,37 @@
+# What oblong is
+
+The desktop shell for [uwc](https://github.com/undrscores/uwc), and only for uwc: what a compositor leaves out, in one
+program. It is made to be tinkered with, and looks good untouched.
+
+## Rules
+
+1. **Rectangles and text.** No rounded corners, shadows, blur, gradients, icon fonts or animations, and no options for
+   them: that is its face.
+2. **Nothing stays on the screen.** Everything comes when it is asked for and goes by itself: an OLED monitor remembers
+   what does not move. Black by default, because those pixels are off. What somebody wants to stay (`bar { show
+   "always"; }`) moves about by a few px.
+3. **Everything can be changed** in `~/.config/oblong/config.kdl`, written like uwc's config and read again when it is
+   saved: colors, font, sizes, what is where, and parts of your own. It works without one. A mistake in it says where it
+   is, and what was there before stays.
+4. **Other programs are left alone.** It never writes their files, and changes nothing by itself.
+5. **The system's font, and few dependencies.** It talks to PipeWire, D-Bus and PAM itself instead of calling programs.
+6. **It sleeps** while nothing changes.
+
+## What there is, and what comes
+
+| | | |
+|---|---|---|
+| 1 | **Bar**: tags, title, clock, zoom, layout, keyboard, and your own commands; while Mod is held, at the edge of the screen, after a tag switch | done |
+| | **Canvas**: a map of the windows on every tag; click, drag, zoom, keys | done |
+| 2 | **Launcher** for applications | |
+| 3 | **Volume** (and which speakers and microphone), **brightness** (the monitor's own; in HDR uwc's `hdr-white`), **HDR** on and off, **night light** | |
+| 4 | **Notifications**, a list of the missed ones, do not disturb | |
+| 5 | **Lock screen**, a process of its own: black, with a dim clock that moves. **Idle**: dim, lock, screen off; not during a film or a game | |
+| 6 | **Power menu**: lock, log out, sleep, restart, shut down. **Password prompt** for programs that need more rights | |
+| 7 | **Tray**, **network**, **Bluetooth** | |
+| 8 | **Screenshots** of the screen, a window or an area; **clipboard history** | |
+| 9 | **Greeter**: the lock screen as login screen, with greetd. Last, when the lock screen has proven itself: a mistake there keeps people out | |
+
+Not planned, because uwc has them: a window switcher, a wallpaper, a list of the key binds.
+
+Needed in uwc: `mod_held` in its state (done), and changing `hdr-white` while it runs (step 3).

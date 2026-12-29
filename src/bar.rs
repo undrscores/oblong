@@ -1,0 +1,260 @@
+//! What is in the bar and where: everything in it is a piece of text with, maybe, a color behind it.
+
+use std::collections::HashMap;
+
+use crate::config::{Color, Config, Item, Rgba};
+use crate::draw::{Fonts, Paper, Rect};
+use crate::uwc::{Monitor, State};
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Action {
+    /// A command for uwc.
+    Uwc(String),
+    /// One for a shell.
+    Run(String),
+    Canvas,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Cell {
+    pub text: String,
+    color: Color,
+    background: Option<Color>,
+    size: f32,
+    padding: f32,
+    /// It is as wide as is left: the title.
+    gives: bool,
+    /// Left click, right click, scroll up, scroll down.
+    pub does: [Option<Action>; 4],
+    pub at: Rect,
+}
+
+/// All of a bar, to see whether it has to be drawn again.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Contents(pub Vec<Cell>);
+
+pub fn time(format: &str) -> Result<String, String> {
+    let now = jiff::Zoned::now();
+    jiff::fmt::strtime::format(format, &now).map_err(|e| e.to_string())
+}
+
+/// The clock shows seconds.
+pub fn seconds(format: &str) -> bool {
+    ["%S", "%T", "%c", "%r", "%X", "%s", "%f", "%N"].iter().any(|s| format.contains(s))
+}
+
+pub struct Facts<'a> {
+    pub config: &'a Config,
+    pub state: &'a State,
+    /// What the commands of `custom` printed.
+    pub custom: &'a HashMap<String, String>,
+    pub broken: bool,
+}
+
+impl Facts<'_> {
+    fn cell(&self, item: &Item, text: String, does: [Option<Action>; 4]) -> Cell {
+        let own = [&item.click, &item.right_click, &item.scroll_up, &item.scroll_down];
+        let mut own = own.into_iter().map(|c| c.clone().map(Action::Run));
+        Cell {
+            text,
+            color: item.look.color.unwrap_or(Color::Text),
+            background: item.look.background,
+            size: item.look.size.unwrap_or(self.config.font_size),
+            padding: item.look.padding.unwrap_or(self.config.padding),
+            gives: false,
+            does: does.map(|d| own.next().flatten().or(d)),
+            at: Rect::default(),
+        }
+    }
+
+    fn tags(&self, item: &Item, m: &Monitor) -> Vec<Cell> {
+        let cell = |t: &crate::uwc::Tag| {
+            let uwc = |c: String| Some(Action::Uwc(c));
+            let does = [uwc(format!("view {}", t.n)), uwc(format!("toggleview {}", t.n)), None, None];
+            let mut c = self.cell(item, t.label(), does);
+            if t.urgent || t.active {
+                c.background = Some(if t.active { Color::Accent } else { Color::Urgent });
+            } else if !t.occupied {
+                c.color = Color::Dim;
+            }
+            c
+        };
+        m.tags.iter().filter(|t| item.all || t.active || t.occupied).map(cell).collect()
+    }
+
+    fn cells(&self, name: &str, m: &Monitor) -> Vec<Cell> {
+        let Some(item) = self.config.bar.items.get(name) else { return Vec::new() };
+        let uwc = |c: &str| Some(Action::Uwc(c.into()));
+        let (text, does) = match name {
+            "tags" => return self.tags(item, m),
+            "title" => {
+                let focused = self.state.windows.iter().find(|w| w.focused && w.monitor == m.name);
+                let name = |w: &crate::uwc::Window| if w.title.is_empty() { w.app_id.clone() } else { w.title.clone() };
+                // (A title can have several lines, or other things that do not belong in one.)
+                let text = focused.map(name).unwrap_or_default().replace(|c: char| c.is_control(), " ");
+                (text, [None, None, None, None])
+            }
+            "clock" => (time(&item.format).unwrap_or_default(), [None, None, None, None]),
+            "zoom" => {
+                let percent = (m.viewport.zoom * 100.0).round();
+                let text = if percent == 100.0 { String::new() } else { format!("{percent}%") };
+                (text, [Some(Action::Canvas), uwc("zoom 1"), None, None])
+            }
+            "layout" => {
+                let tiling = m.tags.iter().find(|t| t.active).and_then(|t| t.tiling.as_ref());
+                (tiling.map(|t| t.layout.clone()).unwrap_or_default(), [uwc("tile cycle"), uwc("tile off"), None, None])
+            }
+            "keyboard" => {
+                let k = &self.state.keyboard_layout;
+                let text = if k.count > 1 { k.name.clone() } else { String::new() };
+                (text, [uwc("layout next"), None, None, None])
+            }
+            _ => (self.custom.get(name).cloned().unwrap_or_default(), [None, None, None, None]),
+        };
+        if text.is_empty() {
+            return Vec::new();
+        }
+        vec![Cell { gives: name == "title", ..self.cell(item, text, does) }]
+    }
+
+    pub fn contents(&self, m: &Monitor, width: f32, scale: f32, fonts: &mut Fonts) -> Contents {
+        let bar = &self.config.bar;
+        let all = |names: &[String]| names.iter().flat_map(|n| self.cells(n, m)).collect::<Vec<_>>();
+        let mut parts = [all(&bar.left), all(&bar.center), all(&bar.right)];
+        if self.broken {
+            let mut c = self.cell(&Item::default(), "config error".into(), [None, None, None, None]);
+            c.background = Some(Color::Urgent);
+            parts[0].insert(0, c);
+        }
+        for c in parts.iter_mut().flatten() {
+            c.at = Rect::new(0.0, 0.0, (fonts.width(&c.text, c.size, scale) + 2.0 * c.padding).ceil(), bar.height);
+        }
+        place(&mut parts, width);
+        Contents(parts.into_iter().flatten().filter(|c| c.at.w > 0.0).collect())
+    }
+}
+
+/// Left, right, and what is in the center in the middle of the screen, or next to what is in its way.
+fn place(parts: &mut [Vec<Cell>; 3], width: f32) {
+    let wide = |cells: &[Cell]| cells.iter().map(|c| c.at.w).sum::<f32>();
+    let [left, center, right] = parts;
+    // The middle is only its own as far as the sides, without what gives way, leave it.
+    let fixed = |cells: &[Cell]| cells.iter().filter(|c| !c.gives).map(|c| c.at.w).sum::<f32>();
+    let c = wide(center).min(width);
+    let start = ((width - c) / 2.0).min(width - fixed(right) - c).max(fixed(left)).round();
+    let room = [
+        if center.is_empty() { width - fixed(right) } else { start },
+        c,
+        if center.is_empty() { width - fixed(left) } else { width - start - c },
+    ];
+    for (cells, room) in [&mut *left, &mut *center, &mut *right].into_iter().zip(room) {
+        let mut over = (wide(cells) - room).max(0.0);
+        for c in cells.iter_mut().filter(|c| c.gives) {
+            let less = over.min(c.at.w);
+            c.at.w -= less;
+            over -= less;
+            // Not enough for a letter.
+            if c.at.w < 2.0 * c.padding + c.size {
+                c.at.w = 0.0;
+            }
+        }
+    }
+    let from = [0.0, start, width - wide(right)];
+    for (cells, mut x) in [left, center, right].into_iter().zip(from) {
+        for c in cells {
+            c.at.x = x.floor();
+            x += c.at.w;
+        }
+    }
+}
+
+pub fn draw(
+    p: &mut Paper,
+    contents: &Contents,
+    config: &Config,
+    uwc: Rgba,
+    size: Rect,
+    shift: f32,
+    on: Option<(f32, f32)>,
+) {
+    let color = |c| config.colors.get(c, uwc);
+    p.fill(size, color(Color::Background));
+    let border = config.border.min(size.h);
+    let y = if config.bar.bottom { 0.0 } else { size.h - border };
+    if border > 0.0 {
+        p.fill(Rect::new(0.0, y, size.w, border), color(Color::Line));
+    }
+    for c in &contents.0 {
+        let at = Rect { x: c.at.x + shift, ..c.at };
+        let hover = on.is_some_and(|p| at.has(p)) && c.does.iter().any(Option::is_some);
+        if let Some(b) = c.background.or(hover.then_some(Color::Line)) {
+            p.fill(at, color(b));
+        }
+        p.text(&c.text, Rect::new(at.x + c.padding, at.y, at.w - 2.0 * c.padding, at.h), c.size, color(c.color));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts(text: &str) -> (Config, State) {
+        let config = Config::default().with(text).unwrap();
+        let state = r#"{"selmon": "A", "keyboard_layout": {"name": "English (US)", "count": 1},
+            "monitors": [{"name": "A", "viewport": {"x": 0, "y": 0, "zoom": 0.5}, "tags": [
+                {"n": 1, "active": true, "occupied": true}, {"n": 2, "name": "web", "occupied": true},
+                {"n": 3}, {"n": 4, "occupied": true, "urgent": true}]}],
+            "windows": [{"title": "A very long title that goes on and on and on and on and on and on\nand on",
+                "monitor": "A", "focused": true}]}"#;
+        (config, serde_json::from_str(state).unwrap())
+    }
+
+    fn contents(text: &str, width: f32) -> Vec<Cell> {
+        let (config, state) = facts(text);
+        let f = Facts {
+            config: &config,
+            state: &state,
+            custom: &HashMap::from([("me".into(), "hi".into())]),
+            broken: false,
+        };
+        f.contents(&state.monitors[0], width, 1.0, &mut Fonts::new()).0
+    }
+
+    #[test]
+    fn shows_what_there_is() {
+        let texts = |c: &[Cell]| c.iter().map(|c| c.text.clone()).collect::<Vec<_>>();
+        let c = contents(r#"bar { center; right "zoom" "layout" "keyboard" "me"; custom "me" run="x"; }"#, 2000.0);
+        assert_eq!(texts(&c), ["1", "web", "4", c[3].text.as_str(), "50%", "hi"]);
+        assert!(c[3].text.ends_with("on and on"), "without its new line");
+        assert_eq!((c[0].background, c[2].background), (Some(Color::Accent), Some(Color::Urgent)));
+        assert_eq!(c[1].does[0], Some(Action::Uwc("view 2".into())));
+        assert_eq!(
+            texts(&contents("bar { left \"tags\"; center; right; tags show=\"all\"; }", 900.0)),
+            ["1", "web", "3", "4"]
+        );
+        let own = contents("bar { zoom click=\"mine\"; }", 2000.0);
+        assert_eq!(
+            own.last().unwrap().does[..2],
+            [Some(Action::Run("mine".into())), Some(Action::Uwc("zoom 1".into()))]
+        );
+    }
+
+    #[test]
+    fn nothing_overlaps() {
+        for width in [120.0, 300.0, 500.0, 900.0, 3840.0] {
+            let c = contents("", width);
+            for (a, b) in c.iter().zip(&c[1..]).filter(|_| width >= 500.0) {
+                assert!(a.at.x + a.at.w <= b.at.x + 1.0, "{width}: {a:?} {b:?}");
+            }
+            if width > 800.0 {
+                let clock = c.iter().find(|c| c.text.contains(':')).unwrap();
+                assert!((clock.at.x + clock.at.w / 2.0 - width / 2.0).abs() <= 1.0, "in the middle");
+            }
+        }
+    }
+
+    #[test]
+    fn a_clock_with_seconds() {
+        assert!(seconds("%H:%M:%S") && !seconds("%H:%M"));
+    }
+}

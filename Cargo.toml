@@ -1,0 +1,35 @@
+[package]
+name = "oblong"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+resolver = "3"
+description = "A desktop shell for the uwc Wayland compositor, made of rectangles"
+license = "MIT"
+repository = "https://github.com/undrscores/oblong"
+publish = false
+
+[dependencies]
+smithay-client-toolkit = { version = "0.19.2", default-features = false, features = ["calloop", "xkbcommon"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash", "fontconfig"] }
+rustix = { version = "1", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+jiff = "0.2"
+
+[lints.rust]
+unused_qualifications = "warn"
+
+[lints.clippy]
+dbg_macro = "warn"
+needless_pass_by_value = "warn"
+redundant_clone = "warn"
+redundant_closure_for_method_calls = "warn"
+semicolon_if_nothing_returned = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+lto = "thin"
+strip = true

@@ -1,0 +1,55 @@
+// Every option of oblong with its default. oblong works without a config: put only what you want different in
+// ~/.config/oblong/config.kdl. It is read again when you save it. With a mistake in it, a message says where, and
+// what was there before stays.
+//
+// To try something without the file: oblong set 'bar height=40' (until the file changes, or `oblong reload`).
+
+colors {                        // "#rgb", "#rrggbb" or "#rrggbbaa"
+    background "#000000"        // black: an OLED monitor turns those pixels off
+    text "#b8b8b8"
+    dim "#707070"               // what matters less
+    accent "uwc"                // "uwc": the color of the focused window's border (focus-color in uwc's config)
+    urgent "#b03a3a"
+    line "#2c2c2c"              // borders, and what the pointer is on
+}
+
+font "system" size=13           // "system", "monospace", or the name of a font
+border 1                        // of panels, in px; 0 for none
+padding 10                      // left and right of a text
+
+bar {
+    // When it is on the screen. "hold-mod": while Mod is down. "edge": when the pointer touches the edge of the screen,
+    // until it leaves the bar. "tag-switch": for a moment after another tag is shown. "always": on every monitor, with
+    // windows beside it. `oblong bar` shows and hides it too.
+    show "hold-mod" "edge" "tag-switch"
+    hold-delay "200ms"          // how long Mod has to be down, so that a key bind does not flash it
+    linger "1000ms"             // how long it stays after a tag switch
+    position "top"              // or "bottom"
+    height 28
+    shift 4                     // with "always": its contents move about by this many px, against burn-in
+
+    // What is in it: tags, title, clock, zoom (when it is not 100%), layout (on a tiled tag), keyboard (with several
+    // layouts), and your own.
+    left "tags" "title"
+    center "clock"
+    right "zoom" "layout" "keyboard"
+
+    // Anything in the bar can have these: color, background ("#rrggbb", or the name of one of the colors above), size
+    // (of its text), padding, and commands for click, right-click, scroll-up and scroll-down.
+    title { color "dim"; }
+    tags { show "used"; }       // or "all"
+    clock { format "%a %-d %b  %H:%M"; } // as in `date`; with %S it counts the seconds
+    // clock { click "foot -e cal -y"; }
+
+    // Your own: it shows the first line that a command prints, and nothing while that is empty. Without `every` it runs
+    // once. It only runs while the bar is there to see.
+    // custom "gpu" { run "nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader"; every "5s"; color "accent"; }
+}
+
+canvas {                        // the map: `oblong canvas`, or a click on the zoom
+    width 720
+    height 440
+    titles true                 // of the windows, where they fit
+    tags true                   // the other tags, small, below it
+    timeout "10s"               // it goes away when it is not used for this long
+}

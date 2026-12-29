@@ -1,0 +1,221 @@
+//! Drawing with the CPU, straight into the memory that uwc shows: rectangles and text, and nothing else.
+
+use std::collections::HashMap;
+use std::process::Command;
+
+use cosmic_text::{
+    Attrs, Buffer, Ellipsize, Family, FeatureTag, FontFeatures, FontSystem, Metrics, Shaping, SwashCache,
+};
+
+use crate::config::Rgba;
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    pub fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    pub fn has(&self, (x, y): (f32, f32)) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+
+    pub fn inside(&self, by: f32) -> Self {
+        Self::new(self.x + by, self.y + by, self.w - 2.0 * by, self.h - 2.0 * by)
+    }
+
+    /// What is in both.
+    pub fn cut(&self, to: &Self) -> Self {
+        let (x, y) = (self.x.max(to.x), self.y.max(to.y));
+        let (r, b) = ((self.x + self.w).min(to.x + to.w), (self.y + self.h).min(to.y + to.h));
+        Self::new(x, y, (r - x).max(0.0), (b - y).max(0.0))
+    }
+}
+
+#[derive(Hash, PartialEq, Eq, Clone)]
+struct Line {
+    text: String,
+    size: u32,
+    /// Where it ends with an ellipsis, in px of the screen.
+    room: Option<u32>,
+}
+
+pub struct Fonts {
+    system: FontSystem,
+    glyphs: SwashCache,
+    /// Text that was laid out before, with its width: most of it stays the same from one frame to the next.
+    /// None: there is no font at all, where the library gives up, and with it oblong would.
+    lines: HashMap<Line, (Option<Buffer>, f32)>,
+    asked: String,
+    family: Option<String>,
+}
+
+/// The font that the system uses for this name, as fontconfig says ("sans-serif" is a setting too).
+fn family(name: &str) -> Option<String> {
+    let name = if name == "system" { "sans-serif" } else { name };
+    let out = Command::new("fc-match").args(["-f", "%{family[0]}", name]).output().ok()?;
+    let found = String::from_utf8(out.stdout).ok()?;
+    (!found.is_empty()).then_some(found)
+}
+
+impl Fonts {
+    pub fn new() -> Self {
+        let (glyphs, lines) = (SwashCache::new(), HashMap::new());
+        Self { system: FontSystem::new(), glyphs, lines, asked: String::new(), family: None }
+    }
+
+    pub fn set(&mut self, name: &str) {
+        if self.asked != name {
+            self.asked = name.into();
+            self.family = family(name);
+            self.lines.clear();
+        }
+    }
+
+    fn line(&mut self, text: &str, px: f32, room: Option<f32>) -> (Line, f32) {
+        if self.lines.len() > 500 {
+            self.lines.clear();
+        }
+        let key = Line { text: text.into(), size: (px * 8.0) as u32, room: room.map(|r| r.max(0.0) as u32) };
+        let (_, w) = self.lines.entry(key.clone()).or_insert_with(|| {
+            if self.system.db().is_empty() {
+                return (None, text.chars().count() as f32 * px * 0.6);
+            }
+            let mut b = Buffer::new(&mut self.system, Metrics::new(px, px * 1.25));
+            if let Some(r) = key.room {
+                b.set_wrap(cosmic_text::Wrap::None);
+                b.set_ellipsize(Ellipsize::End(cosmic_text::EllipsizeHeightLimit::Lines(1)));
+                b.set_size(Some(r as f32), None);
+            }
+            // Digits of one width: a clock does not move about.
+            let mut features = FontFeatures::new();
+            features.enable(FeatureTag::new(b"tnum"));
+            let name = match (&self.family, self.asked.as_str()) {
+                (Some(f), _) => Family::Name(f),
+                (None, "system" | "sans-serif") => Family::SansSerif,
+                (None, "monospace") => Family::Monospace,
+                (None, name) => Family::Name(name),
+            };
+            b.set_text(text, &Attrs::new().family(name).font_features(features), Shaping::Advanced, None);
+            b.shape_until_scroll(&mut self.system, false);
+            let w = b.layout_runs().map(|r| r.line_w).fold(0.0, f32::max);
+            (Some(b), w)
+        });
+        let w = *w;
+        (key, w)
+    }
+
+    /// How wide a text is that is drawn at this scale.
+    pub fn width(&mut self, text: &str, size: f32, scale: f32) -> f32 {
+        self.line(text, size * scale, None).1 / scale
+    }
+}
+
+/// `c` over what is in `d`: blue, green, red, alpha, premultiplied, as wl_shm wants it.
+fn over(d: &mut [u8], c: Rgba, cover: u32) {
+    let a = c[3] as u32 * cover / 255;
+    for (d, s) in d.iter_mut().zip([c[2], c[1], c[0], 255]) {
+        *d = ((s as u32 * a + *d as u32 * (255 - a) + 127) / 255) as u8;
+    }
+}
+
+pub struct Paper<'a> {
+    px: &'a mut [u8],
+    size: (i32, i32),
+    scale: f32,
+    pub fonts: &'a mut Fonts,
+}
+
+impl<'a> Paper<'a> {
+    pub fn new(px: &'a mut [u8], size: (i32, i32), scale: f32, fonts: &'a mut Fonts) -> Self {
+        px.fill(0);
+        Self { px, size, scale, fonts }
+    }
+
+    /// The edges are on whole px of the screen, so they are sharp at any scale.
+    pub fn fill(&mut self, r: Rect, c: Rgba) {
+        let at = |v: f32, max: i32| ((v * self.scale).round() as i32).clamp(0, max);
+        let (x0, x1) = (at(r.x, self.size.0), at(r.x + r.w, self.size.0));
+        for y in at(r.y, self.size.1)..at(r.y + r.h, self.size.1) {
+            let row = (y * self.size.0) as usize * 4;
+            for d in self.px[row + x0 as usize * 4..row + (x1.max(x0)) as usize * 4].as_chunks_mut::<4>().0 {
+                over(d, c, 255);
+            }
+        }
+    }
+
+    /// A line of this width inside the edge of the rectangle.
+    pub fn outline(&mut self, r: Rect, width: f32, c: Rgba) {
+        if width <= 0.0 {
+            return;
+        }
+        // (At least 1 px of the screen, and the same on all sides.)
+        let w = ((width * self.scale).round().max(1.0) / self.scale).min(r.w / 2.0).min(r.h / 2.0);
+        self.fill(Rect::new(r.x, r.y, r.w, w), c);
+        self.fill(Rect::new(r.x, r.y + r.h - w, r.w, w), c);
+        self.fill(Rect::new(r.x, r.y + w, w, r.h - 2.0 * w), c);
+        self.fill(Rect::new(r.x + r.w - w, r.y + w, w, r.h - 2.0 * w), c);
+    }
+
+    pub fn width(&mut self, text: &str, size: f32) -> f32 {
+        self.fonts.width(text, size, self.scale)
+    }
+
+    /// Text from the left of `r`, in the middle of its height, and no wider than it.
+    pub fn text(&mut self, text: &str, r: Rect, size: f32, c: Rgba) {
+        let px = size * self.scale;
+        // (Half a px more: text that just fits is not cut because of how its width was rounded.)
+        let fits = self.fonts.width(text, size, self.scale) <= r.w + 0.5;
+        let (key, _) = self.fonts.line(text, px, (!fits).then_some(r.w * self.scale));
+        let Some((Some(buffer), _)) = self.fonts.lines.get_mut(&key) else { return };
+        let (x0, y0) =
+            ((r.x * self.scale).round() as i32, ((r.y + r.h / 2.0) * self.scale - px * 0.625).round() as i32);
+        let color = cosmic_text::Color::rgba(c[0], c[1], c[2], c[3]);
+        let ((w, h), out) = (self.size, &mut *self.px);
+        buffer.draw(&mut self.fonts.system, &mut self.fonts.glyphs, color, |x, y, _, _, c| {
+            let (x, y) = (x + x0, y + y0);
+            if (0..w).contains(&x) && (0..h).contains(&y) {
+                let i = ((y * w + x) * 4) as usize;
+                over(&mut out[i..i + 4], [c.r(), c.g(), c.b(), c.a()], 255);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rectangles_are_sharp_and_stay_on_the_paper() {
+        let (mut px, mut fonts) = (vec![9; 6 * 4 * 4], Fonts::new());
+        let mut p = Paper::new(&mut px, (6, 4), 1.5, &mut fonts);
+        p.fill(Rect::new(1.0, 1.0, 1.0, 1.0), [255, 0, 0, 255]);
+        p.fill(Rect::new(3.0, -5.0, 90.0, 6.0), [0, 0, 255, 128]);
+        let at = |x: usize, y: usize| <[u8; 4]>::try_from(&px[(y * 6 + x) * 4..][..4]).unwrap();
+        assert_eq!((at(1, 1), at(2, 2), at(3, 3)), ([0; 4], [0, 0, 255, 255], [0; 4]));
+        assert_eq!((at(5, 0), at(5, 1), at(5, 2)), ([128, 0, 0, 128], [128, 0, 0, 128], [0; 4]));
+    }
+
+    #[test]
+    fn without_any_font_there_is_no_text() {
+        let (mut px, mut fonts) = (vec![0; 40 * 20 * 4], Fonts::new());
+        fonts.system = FontSystem::new_with_locale_and_db("en".into(), cosmic_text::fontdb::Database::new());
+        Paper::new(&mut px, (40, 20), 1.0, &mut fonts).text("Hi", Rect::new(0.0, 0.0, 40.0, 20.0), 13.0, [255; 4]);
+        assert!(px.iter().all(|p| *p == 0) && fonts.width("Hi", 10.0, 1.0) == 12.0);
+    }
+
+    #[test]
+    fn cut_and_inside() {
+        let r = Rect::new(0.0, 0.0, 10.0, 10.0);
+        assert_eq!(r.cut(&Rect::new(5.0, -5.0, 10.0, 10.0)), Rect::new(5.0, 0.0, 5.0, 5.0));
+        assert_eq!(r.cut(&Rect::new(20.0, 0.0, 1.0, 1.0)).w, 0.0);
+        assert_eq!(r.inside(2.0), Rect::new(2.0, 2.0, 6.0, 6.0));
+    }
+}

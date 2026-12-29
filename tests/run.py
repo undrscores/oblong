@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+"""oblong in a real uwc: uwc runs as a window in Xvfb with software OpenGL, xdotool moves the pointer, and the checks
+read px from the screen and the state of both programs.
+
+    cargo build && python3 tests/run.py [SECTION...]
+
+Needs Xvfb, xdotool, python3-pil, fontconfig, and a uwc: UWC=PATH, or `uwc` in the PATH. Sections have an X screen, a uwc
+and temporary directories of their own, and run at the same time. Never sleep for something to happen: `check` polls.
+"""
+import atexit, json, os, shutil, socket, struct, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OBLONG = os.environ.get("OBLONG", HERE + "/../target/debug/oblong")
+UWC = os.environ.get("UWC") or shutil.which("uwc") or sys.exit("no uwc: set UWC=PATH")
+TIMEOUT = 15
+W, H = 1280, 800   # what uwc makes its window
+SUPER, ESC, K2 = 125, 1, 3   # evdev codes
+BLACK, ACCENT, LINE, URGENT = (0, 0, 0), (0x00, 0x55, 0x77), (0x2c, 0x2c, 0x2c), (0xb0, 0x3a, 0x3a)
+
+DIR = env = ipc = lines = None
+started, failed = [], 0
+
+
+def poll(fn, want=None):
+    end = time.monotonic() + TIMEOUT
+    while True:
+        got = fn()
+        if (got == want if want is not None else got) or time.monotonic() > end:
+            return got
+        time.sleep(0.03)
+
+
+def check(what, fn, want=True):
+    """Whether `fn()` becomes `want`."""
+    global failed
+    got = poll(fn, want)
+    failed += got != want
+    print(f"  {'ok  ' if got == want else 'FAIL'} {what}" + ("" if got == want else f": {got!r}, not {want!r}"), flush=True)
+
+
+def stays(what, fn, want, seconds=0.5):
+    """Whether it is that, and still is after a moment."""
+    time.sleep(seconds)
+    check(what, fn, want)
+
+
+def spawn(args, **kw):
+    p = subprocess.Popen(args, **{"env": env, "stdout": log, "stderr": log, **kw})
+    started.append(p)
+    return p
+
+
+def clean():
+    for p in reversed(started):
+        p.kill()
+        p.wait()
+    if failed:
+        print(open(DIR + "/log").read()[-3000:])
+    shutil.rmtree(DIR, ignore_errors=True)
+
+
+def start(config="", uwc="", screens=None):
+    """An X screen, uwc in it, and oblong."""
+    global DIR, env, ipc, lines, log
+    DIR = tempfile.mkdtemp(prefix="oblong-test-")
+    log = open(DIR + "/log", "a")
+    atexit.register(clean)
+    for d in ("run", "config/oblong", "state", "cache"):
+        os.makedirs(f"{DIR}/{d}", 0o700)
+    r, w = os.pipe()
+    env = dict(os.environ)
+    spawn(["Xvfb", "-displayfd", str(w), "-screen", "0", f"{W}x{H}x24", "-fbdir", DIR], pass_fds=[w])
+    os.close(w)
+    display = os.fdopen(r).readline().strip() or sys.exit("Xvfb did not start")
+    env.update(DISPLAY=":" + display, XDG_RUNTIME_DIR=DIR + "/run", XDG_STATE_HOME=DIR + "/state", HOME=DIR, LC_ALL="C.UTF-8",
+               RUST_LOG="error", XDG_CACHE_HOME=DIR + "/cache", XDG_CONFIG_HOME=DIR + "/config", LIBGL_ALWAYS_SOFTWARE="1",
+               UWC_DEBUG_INPUT="1", LP_NUM_THREADS="1", TZ="UTC")
+    env.pop("WAYLAND_DISPLAY", None)
+    write("uwc.kdl", "options { open-ms 0; view-ms 0; root-color \"#406040\"; }\n" + uwc)
+    spawn([UWC, "-c", DIR + "/uwc.kdl"])
+    find = lambda: next((f for f in os.listdir(DIR + "/run") if f.startswith("uwc-") and f.endswith(".sock")), None)
+    name = poll(find) or sys.exit("uwc did not start\n" + open(DIR + "/log").read())
+    env.update(UWC_SOCKET=f"{DIR}/run/{name}", WAYLAND_DISPLAY=name[4:-5])
+    ipc = socket.socket(socket.AF_UNIX)
+    ipc.settimeout(TIMEOUT)
+    poll(lambda: ipc.connect_ex(env["UWC_SOCKET"]) == 0)
+    lines = ipc.makefile()
+    poll(lambda: px(640, 400) == (0x40, 0x60, 0x40))
+    if config is not None:
+        write("config/oblong/config.kdl", config)
+    spawn([OBLONG])
+    poll(lambda: oblong("state").returncode == 0) or sys.exit("oblong did not start\n" + open(DIR + "/log").read())
+
+
+def write(name, text):
+    with open(f"{DIR}/{name}", "w") as f:
+        f.write(text)
+
+
+def uwc(command):
+    ipc.sendall(command.encode() + b"\n")
+    return json.loads(lines.readline())
+
+
+def oblong(*args):
+    return subprocess.run([OBLONG, *args], env=env, capture_output=True, text=True, timeout=TIMEOUT)
+
+
+def panels(kind=None):
+    all = json.loads(oblong("state").stdout)["panels"]
+    return [p for p in all if kind in (None, p["panel"])]
+
+
+def bar():
+    """The texts in the bar, or None when there is none."""
+    b = panels("bar")
+    return [c["text"] for c in b[0]["contents"]] if b else None
+
+
+def cell(text):
+    """The middle of what shows this in the bar."""
+    c = next(c for c in panels("bar")[0]["contents"] if text in c["text"])
+    return c["x"] + c["width"] / 2
+
+
+def shot():
+    with open(DIR + "/Xvfb_screen0", "rb") as f:
+        data = f.read()
+    h = struct.unpack(">25I", data[:100])
+    return Image.frombytes("RGB", (h[4], h[5]), data[h[0] + 12 * h[19]:], "raw", "BGRX", h[12])
+
+
+def px(x, y):
+    return shot().getpixel((int(x), int(y)))
+
+
+def move(x, y):
+    subprocess.run(["xdotool", "mousemove", str(int(x)), str(int(y))], env=env, check=True)
+    at = lambda: (c := uwc("state")["cursor"], (c["x"], c["y"]))[1]
+    poll(at, (int(x), int(y)))
+
+
+def click(x, y, button=1):
+    move(x, y)
+    subprocess.run(["xdotool", "click", str(button)], env=env, check=True)
+
+
+def key(code, down):
+    uwc(f"key {'down' if down else 'up'} {code}")
+
+
+def window(title, x, y, w, h):
+    """A window of uwc's test program, or of foot: whatever there is."""
+    paint = os.path.join(os.path.dirname(UWC), "examples/paint")
+    if not os.path.exists(paint):
+        paint = os.path.join(os.path.dirname(UWC), "../debug/examples/paint")
+    spawn([paint, title, str(w), str(h), "884422"])
+    find = lambda: next((v["id"] for v in uwc("state")["windows"] if v["title"] == title), None)
+    i = poll(find) or sys.exit(f"no window {title}")
+    uwc(f"move {i} {x} {y}")
+    return i
+
+
+def tags():
+    return [t["n"] for t in uwc("state")["monitors"][0]["tags"] if t["active"]]
+
+
+def picture(name):
+    if os.environ.get("PICTURES"):
+        time.sleep(0.4)
+        shot().save(f"{os.environ['PICTURES']}/{name}.png")
+
+
+# ---- the sections -----------------------------------------------------------------------------------------------------
+
+
+def shows():
+    """When the bar is there: hold Mod, the edge, another tag; and nothing on the screen otherwise."""
+    start()
+    move(640, 400)
+    window("One", 100, 100, 300, 200)
+    check("no config is needed: nothing is wrong", lambda: json.loads(oblong("state").stdout)["config_error"], None)
+    stays("nothing is on the screen", panels, [])
+    check("and the background is", lambda: px(640, 5), (0x40, 0x60, 0x40))
+    key(SUPER, True)
+    check("Mod held: the bar", lambda: (bar() or [None])[0], "1")
+    check("black", lambda: px(400, 5), BLACK)
+    check("with a line under it", lambda: px(400, 27), LINE)
+    check("the tag in uwc's color", lambda: px(2, 5), ACCENT)
+    check("the title", lambda: bar()[1], "One")
+    check("windows stay where they are", lambda: uwc("state")["monitors"][0]["work_area"]["height"], H)
+    picture("bar")
+    key(SUPER, False)
+    check("let go: gone", panels, [])
+    check("from the screen too", lambda: px(400, 5), (0x40, 0x60, 0x40))
+    key(SUPER, True), key(SUPER, False)
+    stays("a tap of Mod does nothing", panels, [], 0.3)
+    move(700, 0)
+    check("the pointer at the edge: the bar", lambda: len(panels("bar")), 1)
+    move(700, 14)
+    stays("it stays while the pointer is on it", lambda: len(panels("bar")), 1, 0.8)
+    move(700, 300)
+    check("and goes after it", panels, [])
+    uwc("view 3")
+    check("another tag: the bar", lambda: "3" in (bar() or []), True)
+    check("which goes again", panels, [])
+    oblong("bar")
+    stays("`oblong bar` keeps it", lambda: len(panels("bar")), 1)
+    oblong("bar", "hide")
+    check("and puts it away", panels, [])
+
+
+def clicks():
+    """What a click in the bar does, also with Mod down."""
+    start('bar { right "me" "zoom"; custom "me" { run "echo hello; echo no"; click "touch $HOME/clicked"; scroll-up "echo >> $HOME/up"; } }')
+    move(640, 400)
+    window("One", 100, 100, 300, 200)
+    uwc("view 2")
+    window("Two", 100, 100, 300, 200)
+    oblong("bar", "show")
+    check("both tags", lambda: bar()[:2], ["1", "2"])
+    check("what a command prints", lambda: "hello" in bar(), True)
+    click(cell("1"), 14)
+    check("a click on a tag shows it", tags, [1])
+    click(cell("2"), 14, 3)
+    check("a right click shows it too", tags, [1, 2])
+    uwc("view 1")
+    key(SUPER, True)
+    click(cell("2"), 14)
+    key(SUPER, False)
+    check("a click with Mod down is for the bar", tags, [2])
+    click(cell("hello"), 14)
+    check("a command of your own", lambda: os.path.exists(DIR + "/clicked"))
+    click(cell("hello"), 14, 4)
+    # (xdotool's click can be two steps in X.)
+    check("a step of the wheel is a command", lambda: os.path.exists(DIR + "/up") and os.path.getsize(DIR + "/up") in (1, 2))
+    uwc("zoom 0.5")
+    check("the zoom", lambda: "50%" in bar(), True)
+    move(cell("50%"), 14)
+    check("what the pointer is on is lighter", lambda: px(cell("50%") - 20, 5), LINE)
+    click(cell("50%"), 14, 3)
+    check("a right click on it: 100%", lambda: uwc("state")["monitors"][0]["viewport"]["zoom"], 1.0)
+
+
+def canvas():
+    """The map: click, drag, keys, and that it goes away."""
+    start('canvas timeout="3s"')
+    move(20, 780)
+    a = window("Alpha", 100, 100, 500, 300)
+    window("Beta", 1500, 300, 500, 300)
+    uwc("view 2"), window("Gamma", 0, 0, 500, 300), uwc("view 1")
+    uwc(f"focus {a}"), uwc("panto 0 0")
+    view = lambda: (v := uwc("state")["monitors"][0]["viewport"], (v["x"], v["y"]))[1]
+    check("at the origin", view, (0, 0))
+    check("the bar of the tag switch has gone", lambda: panels("bar"), [])
+    check("it answers", lambda: oblong("canvas").returncode, 0)
+    check("the map", lambda: [(p["width"], p["height"]) for p in panels("canvas")], [(720, 440)])
+    check("black", lambda: px(290, 200), BLACK)
+    check("it has the keyboard", lambda: uwc("state")["keyboard_focus"], {"layer": "oblong-canvas"})
+    picture("canvas")
+    # Where Beta is on it: the canvas from 0,0 to 2000,800, with a tenth more, in 696 x 332.
+    k = 696 / 2200
+    x, y = 640 + (1750 - 1000) * k, 180 + 12 + 332 / 2 + (450 - 400) * k
+    click(x, y)
+    check("a click on a window goes there", lambda: next(w["focused"] for w in uwc("state")["windows"] if w["title"] == "Beta"))
+    check("and the map is gone", panels, [])
+    check("the window has the keyboard", lambda: "window" in uwc("state")["keyboard_focus"])
+    uwc(f"focus {a}"), uwc("panto 0 0"), oblong("canvas")
+    check("again", lambda: len(panels("canvas")), 1)
+    check("drawn", lambda: px(290, 200), BLACK)
+    move(640, 420)
+    subprocess.run(["xdotool", "mousedown", "1"], env=env)
+    move(700, 420)
+    move(760, 440)
+    subprocess.run(["xdotool", "mouseup", "1"], env=env)
+    check("a drag moves the view", lambda: view()[0] > 300)
+    middle = lambda: (v := uwc("state")["monitors"][0]["viewport"], round(v["x"] + W / 2 / v["zoom"], -1))[1]
+    was = middle()
+    click(760, 440, 5)
+    check("the wheel zooms out", lambda: uwc("state")["monitors"][0]["viewport"]["zoom"] < 0.95)
+    check("about the middle of the screen", middle, was)
+    key(ESC, True), key(ESC, False)
+    check("Escape puts it away", panels, [])
+    oblong("canvas")
+    check("and once more", lambda: uwc("state")["keyboard_focus"], {"layer": "oblong-canvas"})
+    key(K2, True), key(K2, False)
+    check("a digit shows a tag", tags, [2])
+    move(20, 780)
+    check("it goes by itself", lambda: panels("canvas"), [])
+
+
+def config():
+    """Saving the config, mistakes in it, `set`."""
+    start(None)
+    move(640, 400)
+    oblong("bar", "show")
+    check("as it comes", lambda: panels("bar")[0]["height"], 28)
+    write("config/oblong/config.kdl", 'bar { height 40; position "bottom"; }\ncolors background="#102030" accent="#ff0000"')
+    check("saved: read", lambda: panels("bar")[0]["height"], 40)
+    check("at the bottom, in its color", lambda: px(400, H - 5), (0x10, 0x20, 0x30))
+    check("the accent", lambda: px(2, H - 5), (255, 0, 0))
+    write("new.kdl", "bar { heigth 3; }")
+    os.rename(DIR + "/new.kdl", DIR + "/config/oblong/config.kdl")
+    check("a mistake (by an editor that renames)", lambda: json.loads(oblong("state").stdout)["config_error"],
+          "config.kdl, line 1: `bar` has no option `heigth`")
+    check("a message about it", lambda: len(panels("message")), 1)
+    check("the rest stays", lambda: (panels("bar")[0]["height"], bar()[0]), (40, "config error"))
+    picture("error")
+    write("config/oblong/config.kdl", "")
+    check("put right", lambda: (len(panels("message")), panels("bar")[0]["height"], "config error" in bar()), (0, 28, False))
+    check("set", lambda: oblong("set", 'bar { height 50; }').returncode, 0)
+    check("changes it", lambda: panels("bar")[0]["height"], 50)
+    r = oblong("set", "bar height=x")
+    check("a wrong one says why", lambda: (r.returncode, "a number from 8 to 400" in r.stderr), (1, True))
+    oblong("reload")
+    check("reload forgets it", lambda: panels("bar")[0]["height"], 28)
+    uwc('set focus-color "#00ff00"'), oblong("reload")
+    write("uwc.kdl", 'options { focus-color "#00ff00"; root-color "#406040"; }'), uwc("reload")
+    check("uwc's color changes: the accent too", lambda: px(2, 5), (0, 255, 0))
+    second = subprocess.run([OBLONG], env=env, capture_output=True, text=True, timeout=TIMEOUT)
+    check("only one runs", lambda: (second.returncode, "runs already" in second.stderr), (1, True))
+
+
+def always():
+    """An always visible bar: windows beside it, contents that move, and a scale that is not whole."""
+    start('bar { show "always"; clock format="%H:%M:%S"; }')
+    move(640, 400)
+    check("there from the start", lambda: len(panels("bar")), 1)
+    check("it keeps its place free", lambda: uwc("state")["monitors"][0]["work_area"]["height"], H - 28)
+    clock = lambda: next(t for t in bar() if t.count(":") == 2)
+    was = clock()
+    check("the seconds go on", lambda: clock() != was)
+    output = uwc("state")["monitors"][0]["name"]
+    uwc(f"scale {output} 1.5")
+    check("a scale of 1.5", lambda: panels("bar")[0]["scale"], 1.5)
+    check("fills the width", lambda: (px(W - 3, 5), px(W - 3, 41), px(W - 3, 43)), (BLACK, LINE, (0x40, 0x60, 0x40)))
+    picture("always")
+
+
+ALL = [shows, clicks, canvas, config, always]
+
+
+def one(name):
+    p = subprocess.run([sys.executable, __file__, "--one", name], capture_output=True, text=True, timeout=150)
+    print(f"{name}\n{p.stdout}{p.stderr}", flush=True)
+    return p.returncode == 0
+
+
+if sys.argv[1:2] == ["--one"]:
+    globals()[sys.argv[2]]()
+    sys.exit(failed > 0)
+names = sys.argv[1:] or [s.__name__ for s in ALL]
+with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+    good = list(pool.map(one, names))
+print("ALL OK" if all(good) else "FAILED: " + " ".join(n for n, g in zip(names, good) if not g))
+sys.exit(not all(good))

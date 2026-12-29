@@ -1,0 +1,655 @@
+//! What is on the screen now, and what changes it: uwc, the pointer, the keyboard, the time, the config, commands.
+//!
+//! `turn` runs after everything that happened. It works out which panels there should be, makes and drops them, and
+//! draws those that look different. Nothing else decides about that, so nothing can be forgotten.
+
+use std::collections::HashMap;
+use std::io::Write;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use smithay_client_toolkit::compositor::CompositorState;
+use smithay_client_toolkit::output::OutputState;
+use smithay_client_toolkit::reexports::calloop::channel::Sender;
+use smithay_client_toolkit::reexports::client::protocol::{wl_keyboard, wl_output::WlOutput, wl_pointer};
+use smithay_client_toolkit::reexports::client::QueueHandle;
+use smithay_client_toolkit::registry::RegistryState;
+use smithay_client_toolkit::seat::keyboard::Keysym;
+use smithay_client_toolkit::seat::SeatState;
+use smithay_client_toolkit::shell::wlr_layer::{Anchor, Layer};
+use smithay_client_toolkit::shm::{slot::SlotPool, Shm};
+
+use crate::bar::{self, Action, Contents, Facts};
+use crate::config::{Color, Config, Rgba};
+use crate::draw::{Fonts, Rect};
+use crate::ipc::Request;
+use crate::map::{self, Fit, Hit};
+use crate::panel::{Kind, Maker, Panel, Place};
+use crate::uwc::{News, State, Uwc};
+
+/// How long the bar waits for a pointer that touched the edge, or has just left it.
+const LEAVE: Duration = Duration::from_millis(400);
+const MESSAGE: Duration = Duration::from_secs(12);
+/// The bar's contents move by one step in this time (`shift`).
+const STEP: u64 = 120;
+/// One step of a wheel. A touchpad sends many small ones.
+const NOTCH: f64 = 15.0;
+
+/// The pointer: on which panel, and where there.
+#[derive(Clone, PartialEq)]
+pub struct At {
+    pub kind: Kind,
+    pub output: String,
+    pub p: (f32, f32),
+}
+
+#[derive(Default)]
+struct Custom {
+    asked: Option<Instant>,
+    busy: bool,
+    run: String,
+}
+
+/// A press on the map that has not ended yet.
+struct Drag {
+    fit: Fit,
+    from: (f32, f32),
+    hit: Option<Hit>,
+    moved: bool,
+}
+
+struct Map {
+    output: String,
+    used: Instant,
+    drag: Option<Drag>,
+}
+
+pub struct Shell {
+    pub registry: RegistryState,
+    pub seats: SeatState,
+    pub outputs: OutputState,
+    pub shm: Shm,
+    pub make: Maker,
+    pub pool: SlotPool,
+    pub pointer: Option<wl_pointer::WlPointer>,
+    pub keyboard: Option<wl_keyboard::WlKeyboard>,
+    pub uwc: Uwc,
+    pub results: Sender<(String, String)>,
+    pub quit: bool,
+    pub panels: Vec<Panel>,
+    pub at: Option<At>,
+    fonts: Fonts,
+    state: State,
+    accent: Rgba,
+
+    file: Option<PathBuf>,
+    config: Config,
+    broken: Option<String>,
+    /// When the config was written last; it is read when that is a moment ago.
+    pub written: Option<Instant>,
+
+    /// Mod is down since then.
+    held: Option<Instant>,
+    /// The bar is on this monitor until then, whatever else.
+    linger: Option<(String, Instant)>,
+    /// `oblong bar`.
+    kept: bool,
+    contents: HashMap<String, (Contents, f32)>,
+    custom: HashMap<String, Custom>,
+    printed: HashMap<String, String>,
+    map: Option<Map>,
+    message: Option<(String, Instant)>,
+    /// What is left of scrolling that was no whole step.
+    scrolled: f64,
+}
+
+/// The parts that main.rs gets from Wayland.
+pub struct Parts {
+    pub registry: RegistryState,
+    pub seats: SeatState,
+    pub outputs: OutputState,
+    pub shm: Shm,
+    pub make: Maker,
+    pub pool: SlotPool,
+}
+
+impl Shell {
+    pub fn new(p: Parts, uwc: Uwc, file: Option<PathBuf>, results: Sender<(String, String)>) -> Self {
+        let mut s = Self {
+            registry: p.registry,
+            seats: p.seats,
+            outputs: p.outputs,
+            shm: p.shm,
+            make: p.make,
+            pool: p.pool,
+            pointer: None,
+            keyboard: None,
+            uwc,
+            results,
+            quit: false,
+            panels: Vec::new(),
+            at: None,
+            fonts: Fonts::new(),
+            state: State::default(),
+            accent: [0, 0x55, 0x77, 255],
+            file,
+            config: Config::default(),
+            broken: None,
+            written: None,
+            held: None,
+            linger: None,
+            kept: false,
+            contents: HashMap::new(),
+            custom: HashMap::new(),
+            printed: HashMap::new(),
+            map: None,
+            message: None,
+            scrolled: 0.0,
+        };
+        let _ = s.reload(); // (it shows what is wrong)
+        s
+    }
+
+    // ---- the config ---------------------------------------------------------------------------
+
+    pub fn reload(&mut self) -> Result<(), String> {
+        self.written = None;
+        let result = match self.file.as_ref().map(std::fs::read_to_string) {
+            Some(Ok(text)) => Config::default().with(&text),
+            Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(Config::default()),
+        };
+        match result {
+            Ok(c) => {
+                (self.broken, self.message) = (None, None);
+                self.change(c);
+                Ok(())
+            }
+            Err(e) => {
+                let name = self.file.as_ref().and_then(|f| f.file_name()).unwrap_or_default().to_string_lossy();
+                let e = format!("{name}, {e}");
+                eprintln!("oblong: {e}");
+                self.message = Some((e.clone(), Instant::now() + MESSAGE));
+                self.broken = Some(e.clone());
+                self.redraw();
+                Err(e)
+            }
+        }
+    }
+
+    fn change(&mut self, c: Config) {
+        let items = &c.bar.items;
+        self.printed.retain(|name, _| items.get(name).is_some_and(|i| i.run.is_some()));
+        // One whose command changed is asked again.
+        self.custom.retain(|name, was| items.get(name).and_then(|i| i.run.as_ref()) == Some(&was.run));
+        if c != self.config {
+            self.config = c;
+            // They are made again: their size and place may be others.
+            self.panels.clear();
+            self.contents.clear();
+        }
+        self.fonts.set(&self.config.font);
+    }
+
+    fn redraw(&mut self) {
+        self.contents.clear();
+        self.panels.iter_mut().for_each(|p| p.dirty = true);
+    }
+
+    // ---- what happens -------------------------------------------------------------------------
+
+    pub fn news(&mut self, news: News) {
+        match news {
+            News::Accent(c) => {
+                if std::mem::replace(&mut self.accent, c) != c {
+                    self.redraw();
+                }
+            }
+            News::State(new) => {
+                if new.config_rev != self.state.config_rev {
+                    self.uwc.send("get focus-color");
+                }
+                match (new.mod_held == Some(true), self.held) {
+                    (true, None) => self.held = Some(Instant::now()),
+                    (false, Some(_)) => self.held = None,
+                    _ => (),
+                }
+                if let (Some(was), Some(is)) = (self.state.monitor(&new.selmon), new.monitor(&new.selmon)) {
+                    if was.shown() != is.shown() && self.config.bar.show.tag_switch {
+                        self.linger = Some((new.selmon.clone(), Instant::now() + self.config.bar.linger));
+                    }
+                }
+                if *new != self.state {
+                    let map = |p: &&mut Panel| p.kind == Kind::Canvas;
+                    self.panels.iter_mut().filter(map).for_each(|p| p.dirty = true);
+                    self.state = *new;
+                }
+            }
+        }
+    }
+
+    pub fn printed(&mut self, name: &str, text: String) {
+        if let Some(c) = self.custom.get_mut(name) {
+            c.busy = false;
+            self.printed.insert(name.into(), text);
+        }
+    }
+
+    pub fn asked(&mut self, mut from: UnixStream) {
+        let Some(line) = crate::ipc::read(&from) else { return };
+        let answer = match Request::parse(&line).and_then(|r| self.request(r)) {
+            Ok(s) => s,
+            Err(e) => format!("error: {e}\n"),
+        };
+        let _ = from.write_all(answer.as_bytes());
+    }
+
+    fn request(&mut self, r: Request) -> Result<String, String> {
+        match r {
+            Request::Bar(on) => {
+                self.kept = on.unwrap_or(!self.kept);
+                if !self.kept {
+                    self.linger = None;
+                }
+            }
+            Request::Canvas => self.toggle_map(&self.state.selmon.clone()),
+            Request::Set(text) => {
+                let c = self.config.with(&text)?;
+                self.change(c);
+            }
+            Request::Reload => self.reload()?,
+            Request::Quit => self.quit = true,
+            Request::State => {
+                let panels = self.panels.iter().filter(|p| p.kind != Kind::Edge).map(|p| {
+                    let kind = format!("{:?}", p.kind).to_lowercase();
+                    let mut v = serde_json::json!({ "panel": kind, "monitor": p.output, "width": p.size.0,
+                        "height": p.size.1, "scale": p.scale });
+                    if p.kind == Kind::Bar {
+                        let cells = self.contents.get(&p.output).map(|c| &c.0 .0[..]).unwrap_or_default();
+                        let cell = |c: &bar::Cell| serde_json::json!({ "text": c.text, "x": c.at.x, "width": c.at.w });
+                        v["contents"] = cells.iter().map(cell).collect();
+                    }
+                    v
+                });
+                let v = serde_json::json!({ "panels": panels.collect::<Vec<_>>(), "config_error": self.broken });
+                return Ok(format!("{v}\n"));
+            }
+        }
+        Ok(String::new())
+    }
+
+    fn act(&mut self, a: Action, output: &str) {
+        match a {
+            Action::Uwc(c) => self.uwc.send(&c),
+            Action::Run(c) => run(&c),
+            Action::Canvas => self.toggle_map(output),
+        }
+    }
+
+    fn toggle_map(&mut self, output: &str) {
+        self.map = match self.map.take() {
+            Some(_) => None,
+            None => Some(Map { output: output.into(), used: Instant::now(), drag: None }),
+        };
+    }
+
+    // ---- the pointer and the keyboard ---------------------------------------------------------
+
+    pub fn moved(&mut self, to: Option<At>) {
+        let was = std::mem::replace(&mut self.at, to);
+        // On the bar only when another part of it is under the pointer.
+        let cell = |a: &Option<At>| {
+            let a = a.as_ref().filter(|a| a.kind == Kind::Bar)?;
+            self.cell_at(a).map(|c| c.at.x)
+        };
+        let same = cell(&was) == cell(&self.at);
+        for at in [&was, &self.at].into_iter().flatten() {
+            if at.kind != Kind::Edge && !(at.kind == Kind::Bar && same) {
+                if let Some(p) = self.panels.iter_mut().find(|p| p.kind == at.kind && p.output == at.output) {
+                    p.dirty = true;
+                }
+            }
+        }
+        // Having touched the edge, or having left the bar: it stays for a moment.
+        let stays = |a: &&At| matches!(a.kind, Kind::Edge | Kind::Bar);
+        if let Some(a) = [self.at.as_ref(), was.as_ref()].into_iter().flatten().find(stays) {
+            self.linger = Some((a.output.clone(), Instant::now() + LEAVE));
+        }
+        let Some(at) = self.at.clone().filter(|a| a.kind == Kind::Canvas) else { return };
+        let Some(map) = &mut self.map else { return };
+        map.used = Instant::now();
+        let Some(drag) = &mut map.drag else { return };
+        let far = (at.p.0 - drag.from.0).abs().max((at.p.1 - drag.from.1).abs());
+        drag.moved |= far > 4.0;
+        if drag.moved && !matches!(drag.hit, Some(Hit::Tag(_)) | None) {
+            if let Some(m) = self.state.monitor(&map.output) {
+                self.uwc.send(&map::go(m, &drag.fit, at.p));
+            }
+        }
+    }
+
+    pub fn button(&mut self, button: u32, down: bool) {
+        let (left, right) = (button == 0x110, button == 0x111);
+        let Some(at) = self.at.clone() else { return };
+        match at.kind {
+            Kind::Bar if down && (left || right) => self.on_cell(&at, usize::from(right)),
+            Kind::Message if down => self.message = None,
+            Kind::Canvas if left => {
+                let Some(m) = self.state.monitor(&at.output) else { return };
+                let size = (self.config.canvas.width, self.config.canvas.height);
+                let Some(map) = &mut self.map else { return };
+                if down {
+                    let l = map::layout(&self.state, m, &self.config, size);
+                    let hit = map::hit(&self.state, m, &l, at.p);
+                    map.drag = Some(Drag { fit: l.fit, from: at.p, hit, moved: false });
+                    return;
+                }
+                let Some(drag) = map.drag.take().filter(|d| !d.moved) else {
+                    // The map fits itself around the windows again.
+                    self.redraw();
+                    return;
+                };
+                match drag.hit {
+                    Some(Hit::Window(id)) => {
+                        self.uwc.send(&format!("focus {id}"));
+                        self.map = None;
+                    }
+                    Some(Hit::Tag(n)) => self.uwc.send(&format!("view {n}")),
+                    Some(Hit::Canvas) => self.uwc.send(&map::go(m, &drag.fit, at.p)),
+                    None => (),
+                }
+            }
+            _ => (),
+        }
+    }
+
+    /// Down is more than 0.
+    pub fn scroll(&mut self, by: f64) {
+        let Some(at) = self.at.clone() else { return };
+        match at.kind {
+            Kind::Bar => {
+                for _ in 0..steps(&mut self.scrolled, by) {
+                    self.on_cell(&at, if by < 0.0 { 2 } else { 3 });
+                }
+            }
+            Kind::Canvas => {
+                let Some(m) = self.state.monitor(&at.output) else { return };
+                let zoom = (f64::from(m.viewport.zoom) * 1.15f64.powf(-by / NOTCH)).clamp(0.05, 8.0);
+                self.uwc.send(&format!("zoom {zoom}"));
+            }
+            _ => (),
+        }
+    }
+
+    fn cell_at(&self, at: &At) -> Option<&bar::Cell> {
+        let (contents, _) = self.contents.get(&at.output)?;
+        contents.0.iter().find(|c| c.at.has((at.p.0 - self.shift(), at.p.1)))
+    }
+
+    fn on_cell(&mut self, at: &At, which: usize) {
+        if let Some(a) = self.cell_at(at).and_then(|c| c.does[which].clone()) {
+            self.act(a, &at.output);
+        }
+    }
+
+    pub fn key(&mut self, key: Keysym) {
+        let Some(map) = &mut self.map else { return };
+        map.used = Instant::now();
+        let digit = key.key_char().and_then(|c| c.to_digit(10)).filter(|n| *n > 0);
+        let step = |x: i32, y: i32| Some(format!("pan {} {}", x * 200, y * 200));
+        let command = match key {
+            Keysym::Escape | Keysym::Return | Keysym::KP_Enter => {
+                self.map = None;
+                None
+            }
+            Keysym::Left | Keysym::h => step(-1, 0),
+            Keysym::Right | Keysym::l => step(1, 0),
+            Keysym::Up | Keysym::k => step(0, -1),
+            Keysym::Down | Keysym::j => step(0, 1),
+            _ => digit.map(|n| format!("view {n}")),
+        };
+        if let Some(c) = command {
+            self.uwc.send(&c);
+        }
+    }
+
+    // ---- after everything that happened --------------------------------------------------------
+
+    fn output(&self, name: &str) -> Option<WlOutput> {
+        self.outputs.outputs().find(|o| self.outputs.info(o).is_some_and(|i| i.name.as_deref() == Some(name)))
+    }
+
+    /// How far the bar's contents are to the right of where they belong.
+    fn shift(&self) -> f32 {
+        let most = self.config.bar.shift.min(self.config.padding) as u64;
+        if !self.config.bar.show.always || most == 0 {
+            return 0.0;
+        }
+        let now = jiff::Timestamp::now().as_second() as u64 / STEP;
+        // Back and forth.
+        let at = now % (4 * most);
+        (if at <= 2 * most { at as f32 } else { (4 * most - at) as f32 }) - most as f32
+    }
+
+    /// The monitors that have a bar now.
+    fn bars(&mut self, now: Instant, wake: &mut Wake) -> Vec<String> {
+        let show = self.config.bar.show;
+        if show.always {
+            return self.state.monitors.iter().map(|m| m.name.clone()).collect();
+        }
+        if let Some(at) = self.at.as_ref().filter(|a| a.kind == Kind::Bar) {
+            return vec![at.output.clone()];
+        }
+        self.linger.take_if(|l| now >= l.1);
+        if let Some((on, until)) = &self.linger {
+            wake.at(*until);
+            return vec![on.clone()];
+        }
+        let held = self.held.filter(|_| show.hold_mod).map(|since| since + self.config.bar.hold_delay);
+        if let Some(from) = held.filter(|h| *h > now) {
+            wake.at(from);
+        }
+        if self.kept || held.is_some_and(|h| h <= now) {
+            return vec![self.state.selmon.clone()];
+        }
+        Vec::new()
+    }
+
+    /// The panels there should be, and how they lie on the screen.
+    fn wanted(&mut self, now: Instant, wake: &mut Wake) -> Vec<(Kind, String, Place)> {
+        let top = if self.config.bar.bottom { Anchor::BOTTOM } else { Anchor::TOP };
+        let line = top | Anchor::LEFT | Anchor::RIGHT;
+        let place = |size, anchor, layer| Place { size, anchor, margin: 0, zone: 0, layer, keyboard: false };
+        let mut all = Vec::new();
+        let show = self.config.bar.show;
+        if show.edge && !show.always {
+            for m in &self.state.monitors {
+                // (Over what others keep free, at the very edge.)
+                all.push((Kind::Edge, m.name.clone(), Place { zone: -1, ..place((0, 1), line, Layer::Top) }));
+            }
+        }
+        let height = self.config.bar.height;
+        for name in self.bars(now, wake) {
+            let zone = if show.always { height as i32 } else { -1 };
+            all.push((Kind::Bar, name, Place { zone, ..place((0, height as u32), line, Layer::Top) }));
+        }
+        let timeout = self.config.canvas.timeout;
+        self.map.take_if(|m| now >= m.used + timeout || self.state.monitor(&m.output).is_none());
+        if let Some(m) = &self.map {
+            wake.at(m.used + timeout);
+            let size = (self.config.canvas.width as u32, self.config.canvas.height as u32);
+            let p = Place { keyboard: true, ..place(size, Anchor::empty(), Layer::Overlay) };
+            all.push((Kind::Canvas, m.output.clone(), p));
+        }
+        self.message.take_if(|m| now >= m.1);
+        if let Some((text, until)) = &self.message {
+            wake.at(*until);
+            let (size, pad) = (self.config.font_size, self.config.padding);
+            let widest = self.state.monitor(&self.state.selmon).map_or(800.0, |m| m.width - 40.0);
+            let w = (self.fonts.width(text, size, 1.0) + 2.0 * pad + 4.0).min(widest).max(1.0);
+            let p =
+                Place { margin: 40, ..place((w.ceil() as u32, (size * 1.4 + 2.0 * pad) as u32), top, Layer::Overlay) };
+            all.push((Kind::Message, self.state.selmon.clone(), p));
+        }
+        all
+    }
+
+    /// The commands of `custom`: those in the bar, while it is there to see, and all of them once at the start.
+    fn ask_customs(&mut self, now: Instant, wake: &mut Wake) {
+        let seen = self.panels.iter().any(|p| p.kind == Kind::Bar);
+        let bar = &self.config.bar;
+        for name in bar.left.iter().chain(&bar.center).chain(&bar.right) {
+            let Some((item, run)) = bar.items.get(name).and_then(|i| Some((i, i.run.as_ref()?))) else { continue };
+            let c =
+                self.custom.entry(name.clone()).or_insert_with(|| Custom { run: run.clone(), ..Default::default() });
+            if c.busy {
+                continue;
+            }
+            let due = match (c.asked, item.every) {
+                (None, _) => now,
+                (Some(asked), Some(every)) if seen => asked + every,
+                _ => continue,
+            };
+            if due > now {
+                wake.at(due);
+                continue;
+            }
+            (c.asked, c.busy) = (Some(now), true);
+            let (to, name, run) = (self.results.clone(), name.clone(), run.clone());
+            std::thread::spawn(move || {
+                let out = Command::new("sh").args(["-c", &run]).stdin(Stdio::null()).stderr(Stdio::null()).output();
+                let text =
+                    out.map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").trim().to_string());
+                let _ = to.send((name, text.unwrap_or_default()));
+            });
+        }
+    }
+
+    /// Brings the screen up to date. Returns when it has to be looked at again if nothing happens until then.
+    pub fn turn(&mut self, qh: &QueueHandle<Self>) -> Option<Duration> {
+        let now = Instant::now();
+        let mut wake = Wake(None);
+        if let Some(t) = self.written.map(|w| w + Duration::from_millis(60)) {
+            if t <= now {
+                let _ = self.reload();
+            } else {
+                wake.at(t);
+            }
+        }
+        let wanted = self.wanted(now, &mut wake);
+        let is = |p: &Panel, w: &(Kind, String, Place)| p.kind == w.0 && p.output == w.1;
+        // A message of another length is another panel.
+        let fits = |p: &Panel, w: &(Kind, String, Place)| p.kind != Kind::Message || p.size.0 == w.2.size.0 as f32;
+        self.panels.retain(|p| wanted.iter().any(|w| is(p, w) && fits(p, w)));
+        for w in &wanted {
+            if !self.panels.iter().any(|p| is(p, w)) {
+                if let Some(on) = self.output(&w.1) {
+                    self.panels.push(Panel::new(&self.make, qh, w.0, &w.1, &on, &w.2));
+                }
+            }
+        }
+        // The pointer cannot be on what is no longer there.
+        self.at.take_if(|a| !self.panels.iter().any(|p| p.kind == a.kind && p.output == a.output));
+        self.ask_customs(now, &mut wake);
+        self.draw(qh, &mut wake);
+        wake.0.map(|t| t.saturating_duration_since(Instant::now()))
+    }
+
+    fn draw(&mut self, qh: &QueueHandle<Self>, wake: &mut Wake) {
+        let shift = self.shift();
+        let facts =
+            Facts { config: &self.config, state: &self.state, custom: &self.printed, broken: self.broken.is_some() };
+        let clock = &self.config.bar.items["clock"].format;
+        for p in self.panels.iter_mut().filter(|p| p.configured) {
+            let monitor = self.state.monitor(&p.output);
+            if let (Kind::Bar, Some(m)) = (p.kind, monitor) {
+                let new = (facts.contents(m, p.size.0, p.scale, &mut self.fonts), shift);
+                if self.contents.get(&p.output) != Some(&new) {
+                    self.contents.insert(p.output.clone(), new);
+                    p.dirty = true;
+                }
+                let ms = jiff::Timestamp::now().as_millisecond() as u64;
+                let every = if bar::seconds(clock) { 1000 } else { 60_000 };
+                wake.at(Instant::now() + Duration::from_millis(every - ms % every + 5));
+            }
+            if !p.dirty || p.waiting {
+                continue;
+            }
+            let on = self.at.as_ref().filter(|a| a.kind == p.kind && a.output == p.output).map(|a| a.p);
+            let (kind, output, size) = (p.kind, p.output.clone(), p.size);
+            let all = Rect::new(0.0, 0.0, size.0, size.1);
+            let (config, state, accent) = (&self.config, &self.state, self.accent);
+            let (contents, map, message) = (&self.contents, &self.map, &self.message);
+            p.draw(&mut self.pool, &mut self.fonts, qh, |paper| match (kind, monitor) {
+                (Kind::Bar, _) => {
+                    if let Some((c, _)) = contents.get(&output) {
+                        bar::draw(paper, c, config, accent, all, shift, on);
+                    }
+                }
+                (Kind::Canvas, Some(m)) => {
+                    let fit = map.as_ref().and_then(|m| m.drag.as_ref()).filter(|d| d.moved).map(|d| d.fit);
+                    map::draw(paper, state, m, config, accent, size, fit, on);
+                }
+                (Kind::Message, _) => {
+                    let color = |c| config.colors.get(c, accent);
+                    paper.fill(all, color(Color::Background));
+                    paper.outline(all, config.border.max(1.0), color(Color::Urgent));
+                    let r = Rect::new(config.padding, 0.0, size.0 - 2.0 * config.padding, size.1);
+                    let text = message.as_ref().map_or("", |m| &m.0);
+                    paper.text(text, r, config.font_size, color(Color::Text));
+                }
+                _ => (), // the edge is there, but not to see
+            });
+        }
+    }
+}
+
+/// The first moment at which something changes by itself.
+struct Wake(Option<Instant>);
+
+impl Wake {
+    fn at(&mut self, t: Instant) {
+        self.0 = Some(self.0.map_or(t, |w| w.min(t)));
+    }
+}
+
+/// A command of the user's, on its own: it stays when oblong ends.
+fn run(command: &str) {
+    use std::os::unix::process::CommandExt;
+    let null = Stdio::null;
+    let mut c = Command::new("sh");
+    c.args(["-c", command]).stdin(null()).stdout(null()).stderr(null()).process_group(0);
+    match c.spawn() {
+        Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+        Err(e) => eprintln!("oblong: {command}: {e}"),
+    }
+}
+
+/// For main.rs, which has the globals.
+pub fn maker(compositor: CompositorState, layers: smithay_client_toolkit::shell::wlr_layer::LayerShell) -> Maker {
+    Maker { compositor, layers, viewporter: None, fractional: None }
+}
+
+/// How many whole steps scrolling `by` makes with what was `left` of before; the other way starts anew.
+fn steps(left: &mut f64, by: f64) -> u32 {
+    *left = if *left * by < 0.0 { by } else { *left + by };
+    // (A step that is a little short, from rounding, is one.)
+    let n = ((left.abs() + 0.5) / NOTCH).floor();
+    *left -= (n * NOTCH).copysign(by);
+    n as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_touchpad_scrolls_in_steps() {
+        let mut left = 0.0;
+        assert_eq!((steps(&mut left, 15.0), steps(&mut left, 30.0), left), (1, 2, 0.0));
+        assert_eq!((0..30).map(|_| steps(&mut left, 1.0)).sum::<u32>(), 2);
+        assert_eq!((steps(&mut left, 10.0), steps(&mut left, -10.0), steps(&mut left, -5.0)), (0, 0, 1));
+    }
+}
