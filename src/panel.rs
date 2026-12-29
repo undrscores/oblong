@@ -20,6 +20,7 @@ pub enum Kind {
     /// The line of px at the edge of the screen that brings the bar.
     Edge,
     Canvas,
+    Launcher,
     Message,
 }
 
@@ -49,6 +50,7 @@ pub struct Panel {
     pub layer: LayerSurface,
     viewport: Option<WpViewport>,
     fractional: Option<WpFractionalScaleV1>,
+    zone: i32,
     pub size: (f32, f32),
     pub scale: f32,
     pub configured: bool,
@@ -64,6 +66,7 @@ impl Panel {
             Kind::Bar => "oblong-bar",
             Kind::Edge => "oblong-edge",
             Kind::Canvas => "oblong-canvas",
+            Kind::Launcher => "oblong-launcher",
             Kind::Message => "oblong-message",
         };
         let surface = make.compositor.create_surface(qh);
@@ -90,11 +93,21 @@ impl Panel {
             layer,
             viewport,
             fractional,
+            zone: p.zone,
             size,
             scale: 1.0,
             configured: false,
             dirty: true,
             waiting: false,
+        }
+    }
+
+    /// How much of the screen it keeps free of windows.
+    pub fn set_zone(&mut self, zone: i32) {
+        if self.zone != zone {
+            self.zone = zone;
+            self.layer.set_exclusive_zone(zone);
+            self.layer.commit();
         }
     }
 

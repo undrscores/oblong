@@ -53,17 +53,19 @@ testers.runNixOSTest {
     def oblong(what, timeout=60):
         machine.wait_until_succeeds(alice("oblong state") + f" | jq -e '{what}'", timeout=timeout)
 
-    # It starts with uwc, and shows nothing.
+    # It starts with uwc: the bar is there.
     machine.wait_for_file("/run/user/1000/uwc-wayland-1.sock")
     machine.wait_until_succeeds(alice("uwc msg state") + " | jq -e '.config_error == null'", timeout=60)
-    oblong(".config_error == null and .panels == []", 120)
+    oblong('.config_error == null and (.panels | any(.panel == "bar" and .contents[0].text == "1"))', 120)
 
     # uwc's own keys are still there.
     machine.succeed(alice("uwc msg binds") + " | grep -q close-window")
 
-    # A real keyboard: Mod held is the bar, and its keys work.
-    machine.send_monitor_command("sendkey meta_l 4000")
-    oblong('.panels | any(.panel == "bar" and .contents[0].text == "1")')
+    # A real keyboard: its keys work, and Mod held is the bar.
+    machine.send_key("meta_l-b")
+    oblong(".panels == []")
+    machine.send_monitor_command("sendkey meta_l 5000")
+    oblong('.panels | any(.panel == "bar")')
     machine.sleep(1) # (The state is ahead of the screen.)
     machine.succeed(alice("grim -g \"400,5 1x1\" -t ppm bar.ppm") + " && tail -c 3 ~alice/bar.ppm | cmp - <(printf \"\\0\\0\\0\")")
     machine.screenshot("bar")
@@ -75,10 +77,22 @@ testers.runNixOSTest {
     machine.send_key("esc")
     oblong(".panels == []")
 
+    # A program from the launcher: foot, which uwc's module installs.
+    machine.send_key("meta_l-d")
+    oblong('.panels | any(.panel == "launcher")')
+    machine.sleep(1)
+    machine.send_chars("foot")
+    oblong('.panels | any(.typed == "foot" and .chosen == "Foot")')
+    machine.sleep(1)
+    machine.screenshot("launcher")
+    machine.send_key("ret")
+    machine.wait_until_succeeds(alice("uwc msg state") + " | jq -e '.windows | any(.app_id == \"foot\")'", timeout=60)
+
     # It is a service that ends with uwc's session, and says nothing.
     print(machine.succeed("ps -eo rss,comm | grep oblong"))
     machine.succeed(alice("systemctl --user restart oblong"))
-    oblong(".panels == []")
+    oblong('.panels | any(.panel == "bar")')
+    machine.succeed("pgrep foot") # what it started stays
     journal = machine.succeed(alice("journalctl --user -u oblong -o cat --no-pager"))
     print(journal)
     assert "oblong:" not in journal, journal

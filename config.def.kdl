@@ -18,15 +18,15 @@ border 1                        // of panels, in px; 0 for none
 padding 10                      // left and right of a text
 
 bar {
-    // When it is on the screen. "hold-mod": while Mod is down. "edge": when the pointer touches the edge of the screen,
-    // until it leaves the bar. "tag-switch": for a moment after another tag is shown. "always": on every monitor, with
-    // windows beside it. `oblong bar` shows and hides it too.
-    show "hold-mod" "edge" "tag-switch"
+    // When it is on the screen. "always": on every monitor, with windows beside it (a fullscreen window covers it).
+    // Without that, or after `oblong bar` has put it away: "hold-mod": while Mod is down. "edge": when the pointer touches
+    // the edge of the screen, until it leaves the bar. "tag-switch": for a moment after another tag is shown.
+    show "always" "hold-mod" "edge" "tag-switch"
     hold-delay "200ms"          // how long Mod has to be down, so that a key bind does not flash it
     linger "1000ms"             // how long it stays after a tag switch
     position "top"              // or "bottom"
     height 28
-    shift 4                     // with "always": its contents move about by this many px, against burn-in
+    shift 4                     // against burn-in: while it is always there, its contents move about by this many px
 
     // What is in it: tags, title, clock, zoom (when it is not 100%), layout (on a tiled tag), keyboard (with several
     // layouts), and your own.
@@ -52,4 +52,11 @@ canvas {                        // the map: `oblong canvas`, or a click on the z
     titles true                 // of the windows, where they fit
     tags true                   // the other tags, small, below it
     timeout "10s"               // it goes away when it is not used for this long
+}
+
+launcher {                      // `oblong launcher`
+    width 600
+    lines 10                    // how many applications show at once
+    terminal "auto"             // for programs without a window: a command, or "auto": $TERMINAL, or one that is there
+    timeout "30s"               // it goes away when it is not used for this long
 }

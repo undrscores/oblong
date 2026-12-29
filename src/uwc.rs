@@ -13,6 +13,8 @@ pub struct State {
     /// The monitor that the pointer is on.
     pub selmon: String,
     pub config_rev: u32,
+    /// `DISPLAY` of its Xwayland.
+    pub x11_display: Option<String>,
     /// (Missing in a uwc from before 30 December 2026.)
     pub mod_held: Option<bool>,
     pub monitors: Vec<Monitor>,

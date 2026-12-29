@@ -7,9 +7,9 @@ program. It is made to be tinkered with, and looks good untouched.
 
 1. **Rectangles and text.** No rounded corners, shadows, blur, gradients, icon fonts or animations, and no options for
    them: that is its face.
-2. **Nothing stays on the screen.** Everything comes when it is asked for and goes by itself: an OLED monitor remembers
-   what does not move. Black by default, because those pixels are off. What somebody wants to stay (`bar { show
-   "always"; }`) moves about by a few px.
+2. **Kind to an OLED monitor**, which remembers what does not move. Black by default, because those pixels are off. Only the
+   bar stays on the screen, and what is in it moves about by a few px; Mod+B hides it. All else comes when it is asked for
+   and goes by itself.
 3. **Everything can be changed** in `~/.config/oblong/config.kdl`, written like uwc's config and read again when it is
    saved: colors, font, sizes, what is where, and parts of your own. It works without one. A mistake in it says where it
    is, and what was there before stays.
@@ -21,9 +21,9 @@ program. It is made to be tinkered with, and looks good untouched.
 
 | | | |
 |---|---|---|
-| 1 | **Bar**: tags, title, clock, zoom, layout, keyboard, and your own commands; while Mod is held, at the edge of the screen, after a tag switch | done |
+| 1 | **Bar**: tags, title, clock, zoom, layout, keyboard, and your own commands; always there, or only while Mod is held, at the edge of the screen and after a tag switch | done |
 | | **Canvas**: a map of the windows on every tag; click, drag, zoom, keys | done |
-| 2 | **Launcher** for applications | |
+| 2 | **Launcher** for applications: by name or what they do, those used most first | done |
 | 3 | **Volume** (and which speakers and microphone), **brightness** (the monitor's own; in HDR uwc's `hdr-white`), **HDR** on and off, **night light** | |
 | 4 | **Notifications**, a list of the missed ones, do not disturb | |
 | 5 | **Lock screen**, a process of its own: black, with a dim clock that moves. **Idle**: dim, lock, screen off; not during a film or a game | |

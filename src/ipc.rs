@@ -6,8 +6,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 /// Every command, for `--help`.
-pub const COMMANDS: [(&str, &str); 6] = [
-    ("bar [show|hide]", "keep the bar on the screen, or not (without a word: the other of the two)"),
+pub const COMMANDS: [(&str, &str); 7] = [
+    ("bar [show|hide]", "have the bar on the screen always, or not (without a word: the other of the two)"),
+    ("launcher", "start an application, or put the launcher away"),
     ("canvas", "the map of the canvas, or put it away"),
     ("set 'SETTINGS'", "change settings until the config is read again: set 'bar height=40'"),
     ("reload", "read the config again (saving it does that too)"),
@@ -19,6 +20,7 @@ pub const COMMANDS: [(&str, &str); 6] = [
 pub enum Request {
     /// None: the other way around.
     Bar(Option<bool>),
+    Launcher,
     Canvas,
     Set(String),
     Reload,
@@ -33,6 +35,7 @@ impl Request {
             ("bar", "") => Self::Bar(None),
             ("bar", "show") => Self::Bar(Some(true)),
             ("bar", "hide") => Self::Bar(Some(false)),
+            ("launcher", "") => Self::Launcher,
             ("canvas", "") => Self::Canvas,
             ("set", s) if !s.is_empty() => Self::Set(s.into()),
             ("reload", "") => Self::Reload,

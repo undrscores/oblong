@@ -107,6 +107,14 @@ pub struct Canvas {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+pub struct Launcher {
+    pub width: f32,
+    pub lines: usize,
+    pub terminal: String,
+    pub timeout: Duration,
+}
+
+#[derive(Clone, PartialEq, Debug)]
 pub struct Config {
     pub colors: Colors,
     pub font: String,
@@ -115,6 +123,7 @@ pub struct Config {
     pub padding: f32,
     pub bar: Bar,
     pub canvas: Canvas,
+    pub launcher: Launcher,
 }
 
 /// What a bar can have without `custom`.
@@ -140,7 +149,7 @@ impl Default for Config {
             border: 1.0,
             padding: 10.0,
             bar: Bar {
-                show: Show { hold_mod: true, edge: true, tag_switch: true, always: false },
+                show: Show { always: true, hold_mod: true, edge: true, tag_switch: true },
                 hold_delay: Duration::from_millis(200),
                 linger: Duration::from_millis(1000),
                 bottom: false,
@@ -152,6 +161,7 @@ impl Default for Config {
                 items,
             },
             canvas: Canvas { width: 720.0, height: 440.0, titles: true, tags: true, timeout: Duration::from_secs(10) },
+            launcher: Launcher { width: 600.0, lines: 10, terminal: "auto".into(), timeout: Duration::from_secs(30) },
         }
     }
 }
@@ -369,6 +379,19 @@ impl Config {
                         "tags" => c.tags = s.flag()?,
                         "timeout" => c.timeout = s.time()?,
                         _ => return s.unknown("canvas"),
+                    }
+                }
+            }
+            "launcher" => {
+                only(0)?;
+                let l = &mut self.launcher;
+                for s in settings(n)? {
+                    match s.name {
+                        "width" => l.width = s.number(100.0, 10000.0)?,
+                        "lines" => l.lines = s.number(1.0, 100.0)? as usize,
+                        "terminal" => l.terminal = s.text()?,
+                        "timeout" => l.timeout = s.time()?,
+                        _ => return s.unknown("launcher"),
                     }
                 }
             }

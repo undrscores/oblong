@@ -53,7 +53,7 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     };
     let (results, printed) = channel::channel();
     let socket = Generic::new(uwc.socket.try_clone()?, Interest::READ, Mode::Level);
-    let mut shell = Shell::new(parts, uwc, file.clone(), results);
+    let mut shell = Shell::new(parts, handle.clone(), uwc, file.clone(), results);
 
     handle.insert_source(socket, |_, _, s: &mut Shell| {
         match s.uwc.read() {
@@ -148,7 +148,7 @@ impl KeyboardHandler for Shell {
     ) {
     }
     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, e: KeyEvent) {
-        self.key(e.keysym);
+        self.key(&e);
     }
     fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {
     }
@@ -158,9 +158,10 @@ impl KeyboardHandler for Shell {
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
         _: u32,
-        _: Modifiers,
+        held: Modifiers,
         _: u32,
     ) {
+        self.modifiers = held;
     }
 }
 
@@ -248,7 +249,9 @@ impl SeatHandler for Shell {
             self.pointer = self.seats.get_pointer(qh, &seat).ok();
         }
         if c == Capability::Keyboard && self.keyboard.is_none() {
-            self.keyboard = self.seats.get_keyboard(qh, &seat, None).ok();
+            let again = Box::new(|s: &mut Self, _: &wl_keyboard::WlKeyboard, e: KeyEvent| s.key(&e));
+            let to = self.handle.clone();
+            self.keyboard = self.seats.get_keyboard_with_repeat(qh, &seat, None, to, again).ok();
         }
     }
 

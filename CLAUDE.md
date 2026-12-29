@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 oblong: a desktop shell for uwc (`undrscores/uwc`), in Rust, without a toolkit. `docs/PLAN.md` has the rules (only
-rectangles, nothing stays on the screen, everything configurable, other programs are left alone) and the steps.
+rectangles, kind to OLED monitors, everything configurable, other programs are left alone) and the steps.
 
 ## Build and test
 
@@ -16,7 +16,8 @@ rectangles, nothing stays on the screen, everything configurable, other programs
 
 - `shell.rs` has the state. Events only change it; `turn` runs after them, decides which panels there are, and draws.
   Anything that changes by itself later says when with `Wake`: no timers, no polling, nothing runs while nothing shows.
-- `panel.rs` a layer surface; `draw.rs` rectangles and text; `bar.rs`, `map.rs` what is on them (pure, unit-tested);
+- `panel.rs` a layer surface; `draw.rs` rectangles and text; `bar.rs`, `map.rs`,
+  `launcher.rs` what is on them (pure, unit-tested); `apps.rs` the `.desktop` files;
   `uwc.rs` uwc's socket; `ipc.rs` ours; `config.rs` the config; `kdl.rs` is uwc's parser; `wayland.rs` the handlers.
 - A new option: a field with its default, a match arm in `config.rs`, and a line in `config.def.kdl` (tests compare).
 - Colors come from `colors { }`, never from the code.

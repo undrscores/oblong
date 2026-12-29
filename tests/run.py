@@ -61,7 +61,7 @@ def clean():
     shutil.rmtree(DIR, ignore_errors=True)
 
 
-def start(config="", uwc="", screens=None):
+def start(config="", before=lambda: None):
     """An X screen, uwc in it, and oblong."""
     global DIR, env, ipc, lines, log
     DIR = tempfile.mkdtemp(prefix="oblong-test-")
@@ -78,7 +78,7 @@ def start(config="", uwc="", screens=None):
                RUST_LOG="error", XDG_CACHE_HOME=DIR + "/cache", XDG_CONFIG_HOME=DIR + "/config", LIBGL_ALWAYS_SOFTWARE="1",
                UWC_DEBUG_INPUT="1", LP_NUM_THREADS="1", TZ="UTC")
     env.pop("WAYLAND_DISPLAY", None)
-    write("uwc.kdl", "options { open-ms 0; view-ms 0; root-color \"#406040\"; }\n" + uwc)
+    write("uwc.kdl", "options { open-ms 0; view-ms 0; root-color \"#406040\"; }\n")
     spawn([UWC, "-c", DIR + "/uwc.kdl"])
     find = lambda: next((f for f in os.listdir(DIR + "/run") if f.startswith("uwc-") and f.endswith(".sock")), None)
     name = poll(find) or sys.exit("uwc did not start\n" + open(DIR + "/log").read())
@@ -90,6 +90,7 @@ def start(config="", uwc="", screens=None):
     poll(lambda: px(640, 400) == (0x40, 0x60, 0x40))
     if config is not None:
         write("config/oblong/config.kdl", config)
+    before()
     spawn([OBLONG])
     poll(lambda: oblong("state").returncode == 0) or sys.exit("oblong did not start\n" + open(DIR + "/log").read())
 
@@ -177,8 +178,11 @@ def picture(name):
 
 
 def shows():
-    """When the bar is there: hold Mod, the edge, another tag; and nothing on the screen otherwise."""
+    """The bar as it comes, and one that hides: hold Mod, the edge, another tag."""
     start()
+    check("it is there", lambda: len(panels("bar")), 1)
+    check("windows are beside it", lambda: uwc("state")["monitors"][0]["work_area"]["height"], H - 28)
+    oblong("bar")
     move(640, 400)
     window("One", 100, 100, 300, 200)
     check("no config is needed: nothing is wrong", lambda: json.loads(oblong("state").stdout)["config_error"], None)
@@ -188,7 +192,7 @@ def shows():
     check("Mod held: the bar", lambda: (bar() or [None])[0], "1")
     check("black", lambda: px(400, 5), BLACK)
     check("with a line under it", lambda: px(400, 27), LINE)
-    check("the tag in uwc's color", lambda: px(2, 5), ACCENT)
+    check("the tag in uwc's color", lambda: px(8, 5), ACCENT)
     check("the title", lambda: bar()[1], "One")
     check("windows stay where they are", lambda: uwc("state")["monitors"][0]["work_area"]["height"], H)
     picture("bar")
@@ -206,10 +210,12 @@ def shows():
     uwc("view 3")
     check("another tag: the bar", lambda: "3" in (bar() or []), True)
     check("which goes again", panels, [])
+    key(SUPER, True)
+    check("Mod once more", lambda: len(panels("bar")), 1)
     oblong("bar")
-    stays("`oblong bar` keeps it", lambda: len(panels("bar")), 1)
-    oblong("bar", "hide")
-    check("and puts it away", panels, [])
+    key(SUPER, False)
+    stays("`oblong bar` while it shows: it stays", lambda: len(panels("bar")), 1)
+    check("and windows are beside it again", lambda: uwc("state")["monitors"][0]["work_area"]["height"], H - 28)
 
 
 def clicks():
@@ -246,7 +252,7 @@ def clicks():
 
 def canvas():
     """The map: click, drag, keys, and that it goes away."""
-    start('canvas timeout="3s"')
+    start('canvas timeout="3s"; bar { show "tag-switch"; }')
     move(20, 780)
     a = window("Alpha", 100, 100, 500, 300)
     window("Beta", 1500, 300, 500, 300)
@@ -276,6 +282,10 @@ def canvas():
     move(760, 440)
     subprocess.run(["xdotool", "mouseup", "1"], env=env)
     check("a drag moves the view", lambda: view()[0] > 300)
+    was, now = None, view()
+    while was != now:   # until the last of the drag has arrived
+        time.sleep(0.3)
+        was, now = now, view()
     middle = lambda: (v := uwc("state")["monitors"][0]["viewport"], round(v["x"] + W / 2 / v["zoom"], -1))[1]
     was = middle()
     click(760, 440, 5)
@@ -291,6 +301,65 @@ def canvas():
     check("it goes by itself", lambda: panels("canvas"), [])
 
 
+def launcher():
+    """Typing, choosing, starting; the most used first."""
+    entry = lambda name, more: f"[Desktop Entry]\nType=Application\nName={name}\n{more}\n"
+    def files():
+        os.makedirs(DIR + "/data/applications")
+        out = 'sh -c "echo $DISPLAY $PWD > $HOME/%s"'
+        write("data/applications/one.desktop", entry("Alpha Editor", "GenericName=Text Editor\nExec=" + out.replace("%s", "alpha")))
+        write("data/applications/two.desktop", entry("Beta Browser", "Path=/usr\nExec=" + out.replace("%s", "beta")))
+        write("data/applications/three.desktop", entry("Gamma", "Exec=/no/such/program"))
+        write("data/applications/four.desktop", entry("Delta", "Terminal=true\nExec=delta %U"))
+        write("data/applications/five.desktop", entry("Hidden", "NoDisplay=true\nExec=x"))
+        write("term", '#!/bin/sh\necho "$@" > $HOME/term.out\n')
+        os.chmod(DIR + "/term", 0o755)
+        env.update(XDG_DATA_HOME=DIR + "/data", XDG_DATA_DIRS=DIR + "/none")
+    start('launcher { terminal "sh ' + "term" + '"; lines 3; }', before=files)
+    l = lambda: (panels("launcher") or [{}])[0]
+    ready = lambda: check("it has the keyboard", lambda: uwc("state")["keyboard_focus"], {"layer": "oblong-launcher"})
+    def typed(text):
+        subprocess.run(["xdotool", "type", text], env=env, check=True)
+    def press(name):
+        subprocess.run(["xdotool", "key", name], env=env, check=True)
+    move(W / 2, H / 2)   # on the list, where it must not be in the way of the keys
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
+    oblong("launcher")
+    ready()
+    check("the applications", lambda: l().get("applications"), ["Alpha Editor", "Beta Browser", "Delta"])
+    picture("launcher")
+    check("the first is chosen", lambda: px(W / 2 - 250, H / 2 - 52 + 26 + 13 + 3), ACCENT)
+    typed("brow")
+    check("typed: found", lambda: (l().get("typed"), l().get("applications")), ("brow", ["Beta Browser"]))
+    press("Return")
+    check("started where it wants to be, with X11's display", lambda: open(DIR + "/beta").read().split() if os.path.exists(DIR + "/beta") else None,
+          [uwc("state")["x11_display"], "/usr"] if uwc("state")["x11_display"] else ["/usr"])
+    check("and the launcher is gone", lambda: panels("launcher"), [])
+    oblong("launcher")
+    ready()
+    check("what was used comes first", lambda: l().get("applications"), ["Beta Browser", "Alpha Editor", "Delta"])
+    press("Down"), press("Down")
+    check("down", lambda: l().get("chosen"), "Delta")
+    typed("xy"), press("ctrl+u"), typed("delta"), press("Return")
+    check("one for a terminal", lambda: os.path.exists(DIR + "/term.out") and open(DIR + "/term.out").read(), "delta\n")
+    oblong("launcher")
+    ready()
+    typed("gamma"), press("Return")
+    check("one that is not there: a message", lambda: len(panels("message")), 1)
+    oblong("launcher")
+    ready()
+    check("a list", lambda: len(l().get("applications", [])), 3)
+    click(W / 2, H / 2 - 52 + 26 + 3 + 26 + 13)
+    check("a click starts the second", lambda: panels("launcher"), [])
+    oblong("launcher")
+    ready()
+    press("Escape")
+    check("Escape", lambda: panels("launcher"), [])
+    oblong("launcher"), oblong("launcher")
+    stays("the key again puts it away", lambda: panels("launcher"), [])
+    check("only its own file was written", lambda: os.listdir(DIR + "/state/oblong"), ["launched"])
+
+
 def config():
     """Saving the config, mistakes in it, `set`."""
     start(None)
@@ -300,7 +369,7 @@ def config():
     write("config/oblong/config.kdl", 'bar { height 40; position "bottom"; }\ncolors background="#102030" accent="#ff0000"')
     check("saved: read", lambda: panels("bar")[0]["height"], 40)
     check("at the bottom, in its color", lambda: px(400, H - 5), (0x10, 0x20, 0x30))
-    check("the accent", lambda: px(2, H - 5), (255, 0, 0))
+    check("the accent", lambda: px(8, H - 5), (255, 0, 0))
     write("new.kdl", "bar { heigth 3; }")
     os.rename(DIR + "/new.kdl", DIR + "/config/oblong/config.kdl")
     check("a mistake (by an editor that renames)", lambda: json.loads(oblong("state").stdout)["config_error"],
@@ -318,17 +387,16 @@ def config():
     check("reload forgets it", lambda: panels("bar")[0]["height"], 28)
     uwc('set focus-color "#00ff00"'), oblong("reload")
     write("uwc.kdl", 'options { focus-color "#00ff00"; root-color "#406040"; }'), uwc("reload")
-    check("uwc's color changes: the accent too", lambda: px(2, 5), (0, 255, 0))
+    check("uwc's color changes: the accent too", lambda: px(8, 5), (0, 255, 0))
     second = subprocess.run([OBLONG], env=env, capture_output=True, text=True, timeout=TIMEOUT)
     check("only one runs", lambda: (second.returncode, "runs already" in second.stderr), (1, True))
 
 
-def always():
-    """An always visible bar: windows beside it, contents that move, and a scale that is not whole."""
-    start('bar { show "always"; clock format="%H:%M:%S"; }')
+def scale():
+    """A clock with seconds, and a scale that is not whole."""
+    start('bar { clock format="%H:%M:%S"; }')
     move(640, 400)
     check("there from the start", lambda: len(panels("bar")), 1)
-    check("it keeps its place free", lambda: uwc("state")["monitors"][0]["work_area"]["height"], H - 28)
     clock = lambda: next(t for t in bar() if t.count(":") == 2)
     was = clock()
     check("the seconds go on", lambda: clock() != was)
@@ -336,10 +404,10 @@ def always():
     uwc(f"scale {output} 1.5")
     check("a scale of 1.5", lambda: panels("bar")[0]["scale"], 1.5)
     check("fills the width", lambda: (px(W - 3, 5), px(W - 3, 41), px(W - 3, 43)), (BLACK, LINE, (0x40, 0x60, 0x40)))
-    picture("always")
+    picture("scale")
 
 
-ALL = [shows, clicks, canvas, config, always]
+ALL = [shows, clicks, canvas, launcher, config, scale]
 
 
 def one(name):

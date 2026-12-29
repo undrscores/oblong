@@ -1,10 +1,9 @@
 # oblong
 
-A desktop shell for [uwc](https://github.com/undrscores/uwc), made of rectangles. Nothing of it stays on the screen: the
-bar is there while you hold Mod, when the pointer touches the top of the screen, and for a moment when you go to another
-tag.
+A desktop shell for [uwc](https://github.com/undrscores/uwc), made of rectangles: plain untouched, and made to be tinkered
+with. It is black and moves its bar's contents about by a few px, because OLED monitors remember what stays.
 
-It is young. There is a bar and a map of the canvas; [docs/PLAN.md](docs/PLAN.md) says what comes next.
+It is young. There is a bar, a launcher and a map of the canvas; [docs/PLAN.md](docs/PLAN.md) says what comes next.
 
 ## NixOS
 
@@ -35,20 +34,20 @@ It is a systemd service: `systemctl --user restart oblong`, `journalctl --user -
 
 `cargo build --release` needs Rust 1.88 and libxkbcommon (with its headers); `fc-match` (fontconfig) finds your
 system's font. Start `target/release/oblong` from uwc's startup script. uwc has to be from 30 December 2026 or later for
-the bar to show while Mod is held.
+holding Mod to show the hidden bar.
 
 ## Use
 
 | | |
 |---|---|
-| hold Mod | the bar |
-| the pointer at the top of the screen | the bar, until the pointer leaves it |
+| Mod+B | hide the bar, or have it always there |
+| hold Mod, or the pointer at the top of the screen | the bar, while it is hidden |
+| Mod+D | the launcher: type a part of a name, or of what it does; arrows or Tab choose, Enter starts, Ctrl+W and Ctrl+U take back, Escape closes. What you use most comes first |
 | click a tag, right click | show it, show it as well |
 | Mod+Shift+C, or a click on the zoom | the map of the canvas |
 | on the map | click a window or a place to go there, drag to pan, scroll to zoom; arrows or HJKL pan, 1-9 show a tag, Escape closes |
-| Mod+B | keep the bar on the screen, or not |
 
-The two keys come from one line in `~/.config/uwc/config.kdl` (on NixOS; elsewhere, the path of `binds.kdl` in this
+The keys come from one line in `~/.config/uwc/config.kdl` (on NixOS; elsewhere, the path of `binds.kdl` in this
 repository):
 
 ```kdl
