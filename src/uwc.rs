@@ -80,6 +80,7 @@ pub struct Window {
     pub focused: bool,
     pub urgent: bool,
     pub minimized: bool,
+    pub fullscreen: bool,
     pub pinned: bool,
 }
 

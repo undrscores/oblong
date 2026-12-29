@@ -1,6 +1,6 @@
 //! A rectangle on the screen: a layer surface, and when it has to be drawn.
 
-use smithay_client_toolkit::compositor::CompositorState;
+use smithay_client_toolkit::compositor::{CompositorState, Region};
 use smithay_client_toolkit::reexports::client::protocol::{wl_output::WlOutput, wl_shm, wl_surface::WlSurface};
 use smithay_client_toolkit::reexports::client::QueueHandle;
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer, LayerShell, LayerSurface};
@@ -26,6 +26,8 @@ pub enum Kind {
     /// The new notifications, and the list of all.
     Notes,
     Inbox,
+    /// Over everything, before the screen is locked.
+    Dim,
     Message,
 }
 
@@ -79,6 +81,7 @@ impl Panel {
             Kind::Level => "oblong-level",
             Kind::Notes => "oblong-notifications",
             Kind::Inbox => "oblong-inbox",
+            Kind::Dim => "oblong-dim",
             Kind::Message => "oblong-message",
         };
         let surface = make.compositor.create_surface(qh);
@@ -94,6 +97,12 @@ impl Panel {
         layer.set_margin(p.margin, p.margin, p.margin, p.margin);
         layer.set_exclusive_zone(p.zone);
         layer.set_size(p.size.0, p.size.1);
+        if kind == Kind::Dim {
+            // What is clicked is what is under it.
+            if let Ok(nothing) = Region::new(&make.compositor) {
+                layer.wl_surface().set_input_region(Some(nothing.wl_region()));
+            }
+        }
         if p.keyboard {
             layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
         }

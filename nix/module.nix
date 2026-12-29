@@ -42,6 +42,8 @@ in
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ cfg.package ];
     hardware.i2c.enable = lib.mkIf cfg.monitorBrightness (lib.mkDefault true);
+    # The lock screen asks PAM whether a password is right.
+    security.pam.services.oblong = { };
     environment.pathsToLink = [ "/share/oblong" ]; # binds.kdl
 
     systemd.user.services.oblong = lib.mkIf cfg.autoStart {

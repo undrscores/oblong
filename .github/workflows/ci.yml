@@ -25,7 +25,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libinput-dev libudev-dev \
+            pkg-config libwayland-dev libxkbcommon-dev libpam0g-dev libxkbcommon-x11-0 libinput-dev libudev-dev \
             libgbm-dev libseat-dev libegl-dev libgles-dev libdrm-dev \
             xvfb xdotool python3-pil libgl1-mesa-dri libegl1-mesa-dev fontconfig fonts-dejavu-core pulseaudio pulseaudio-utils dbus-daemon libglib2.0-bin libnotify-bin
       - uses: dtolnay/rust-toolchain@stable

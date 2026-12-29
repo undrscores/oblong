@@ -40,6 +40,11 @@ testers.runNixOSTest {
           wayland.enable = true;
         };
       };
+      # It says that it sleeps, and is awake again.
+      systemd.services.systemd-suspend.serviceConfig.ExecStart = [
+        ""
+        "${pkgs.coreutils}/bin/true"
+      ];
       environment.systemPackages = [
         pkgs.grim
         pkgs.jq
@@ -109,6 +114,30 @@ testers.runNixOSTest {
     oblong(".notifications == []")
     machine.send_key("esc")
     oblong('.panels | all(.panel != "inbox")')
+
+    # The lock screen: only the password opens it, whoever asked for it.
+    screen = "pgrep -f 'lock --[s]creen'" # (not the shell that runs this)
+    def unlock():
+        machine.wait_until_succeeds(screen, timeout=30)
+        machine.sleep(1)
+        machine.send_chars("secret\n")
+        machine.wait_until_fails(screen, timeout=30)
+        machine.succeed(alice("uwc msg action focus-next-window"))
+    machine.send_key("meta_l-esc")
+    machine.wait_until_succeeds(screen, timeout=30)
+    machine.sleep(1)
+    machine.fail(alice("uwc msg action focus-next-window"))
+    machine.send_chars("wrong\n")
+    machine.sleep(5)
+    machine.screenshot("lock")
+    machine.succeed(screen)
+    unlock()
+    machine.succeed("loginctl lock-sessions")
+    unlock()
+    machine.succeed("systemd-inhibit --list | grep oblong")
+    machine.succeed("systemctl suspend")
+    unlock()
+    machine.wait_until_succeeds("systemd-inhibit --list | grep oblong", timeout=30)
 
     # A program from the launcher: foot, which uwc's module installs.
     machine.send_key("meta_l-d")

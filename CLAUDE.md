@@ -20,9 +20,12 @@ rectangles, kind to OLED monitors, everything configurable, other programs are l
   `launcher.rs`, `controls.rs`, `notes.rs` what is on them (pure, unit-tested); `shell/notes.rs` what clicks and keys do
   with notifications, `bus.rs` the D-Bus service that brings them (in threads); `shell/levels.rs` what sliders and keys do, with
   `sound.rs` (PulseAudio's protocol), `light.rs` (backlight and DDC/CI, in a thread) and `night.rs` (gamma); `apps.rs` the `.desktop` files;
+  `lock.rs` the lock screen (its own processes and Wayland client) with `pam.rs`; `shell/idle.rs` what happens when nobody
+  is there, `session.rs` logind;
   `uwc.rs` uwc's socket; `ipc.rs` ours; `config.rs` the config; `kdl.rs` is uwc's parser; `wayland.rs` the handlers.
 - A new option: a field with its default, a match arm in `config.rs`, and a line in `config.def.kdl` (tests compare).
 - uwc repeats the pointer's position after every frame: only a change of it may draw a new one.
+- The lock screen must never open by mistake and never lock its owner out: test every change to it with nix/test.nix.
 - Colors come from `colors { }`, never from the code.
 - What `nix/package.nix` builds from is listed there: a new directory or library goes in it too.
 

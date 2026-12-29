@@ -145,6 +145,30 @@ pub struct Notifications {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+pub struct Lock {
+    /// As in `date`.
+    pub clock: String,
+    pub date: String,
+    /// Of the clock.
+    pub size: f32,
+    pub screen_off: Option<Duration>,
+}
+
+/// After how long without use; None: never.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Idle {
+    pub dim: Option<Duration>,
+    /// 1 is black.
+    pub dim_by: f32,
+    pub lock: Option<Duration>,
+    pub screen_off: Option<Duration>,
+    pub sleep: Option<Duration>,
+    /// Also while a fullscreen window shows.
+    pub fullscreen: bool,
+    pub before_sleep: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
 pub struct Night {
     /// In kelvin.
     pub temperature: u32,
@@ -167,6 +191,8 @@ pub struct Config {
     pub level: Level,
     pub night: Night,
     pub notifications: Notifications,
+    pub lock: Lock,
+    pub idle: Idle,
 }
 
 /// What a bar can have without `custom`.
@@ -220,6 +246,21 @@ impl Default for Config {
                 urgent_timeout: Duration::from_secs(30),
                 most: 4,
                 history: 50,
+            },
+            lock: Lock {
+                clock: "%H:%M".into(),
+                date: "%A %-d %B".into(),
+                size: 72.0,
+                screen_off: Some(Duration::from_secs(60)),
+            },
+            idle: Idle {
+                dim: Some(Duration::from_secs(4 * 60)),
+                dim_by: 0.7,
+                lock: Some(Duration::from_secs(5 * 60)),
+                screen_off: Some(Duration::from_secs(6 * 60)),
+                sleep: None,
+                fullscreen: false,
+                before_sleep: true,
             },
             night: Night { temperature: 3500, schedule: None, fade: Duration::from_secs(1800) },
         }
@@ -291,6 +332,19 @@ impl Setting<'_> {
             .and_then(Val::as_str)
             .and_then(time)
             .map_or_else(|| self.wants("a time, like \"200ms\", \"5s\" or \"2m\""), Ok)
+    }
+
+    /// How long without use, or "never".
+    fn after(&self) -> R<Option<Duration>> {
+        match self.one().and_then(Val::as_str) {
+            Some("never") => Ok(None),
+            // (Less would not let anybody turn it off again.)
+            Some(s) => match time(s).filter(|t| *t >= Duration::from_secs(1)) {
+                Some(t) => Ok(Some(t)),
+                None => self.wants("a time of a second or more, like \"5m\", or \"never\""),
+            },
+            None => self.wants("a time, like \"5m\", or \"never\""),
+        }
     }
 
     fn corner(&self) -> R<(i8, bool)> {
@@ -515,6 +569,34 @@ impl Config {
                         "most" => c.most = s.number(1.0, 50.0)? as usize,
                         "history" => c.history = s.number(1.0, 1000.0)? as usize,
                         _ => return s.unknown("notifications"),
+                    }
+                }
+            }
+            "lock" => {
+                only(0)?;
+                for s in settings(n)? {
+                    match s.name {
+                        "clock" => self.lock.clock = s.text()?,
+                        "date" => self.lock.date = s.text()?,
+                        "size" => self.lock.size = s.number(8.0, 500.0)?,
+                        "screen-off" => self.lock.screen_off = s.after()?,
+                        _ => return s.unknown("lock"),
+                    }
+                }
+            }
+            "idle" => {
+                only(0)?;
+                let c = &mut self.idle;
+                for s in settings(n)? {
+                    match s.name {
+                        "dim" => c.dim = s.after()?,
+                        "dim-by" => c.dim_by = s.number(0.0, 100.0)? / 100.0,
+                        "lock" => c.lock = s.after()?,
+                        "screen-off" => c.screen_off = s.after()?,
+                        "sleep" => c.sleep = s.after()?,
+                        "fullscreen" => c.fullscreen = s.flag()?,
+                        "lock-before-sleep" => c.before_sleep = s.flag()?,
+                        _ => return s.unknown("idle"),
                     }
                 }
             }

@@ -88,3 +88,20 @@ notifications {                 // those you missed: `oblong notifications`, or 
     most 4                      // how many show at once
     history 50                  // how many are kept
 }
+
+lock {                          // the lock screen: `oblong lock`. It is somewhere else every minute
+    clock "%H:%M"               // as in `date`
+    date "%A %-d %B"
+    size 72                     // of the clock
+    screen-off "1m"             // turn the screen off when nothing is typed for this long, or "never"
+}
+
+idle {                          // when nobody uses the computer for this long; each can be "never"
+    dim "4m"                    // a warning; any key or movement ends it
+    dim-by 70                   // how much darker, in %
+    lock "5m"
+    screen-off "6m"
+    sleep "never"
+    fullscreen false            // also while a fullscreen window shows: a game, a film
+    lock-before-sleep true      // whatever makes it sleep: this, a command, a laptop's lid
+}

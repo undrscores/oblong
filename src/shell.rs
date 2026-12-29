@@ -3,6 +3,7 @@
 //! `turn` runs after everything that happened. It works out which panels there should be, makes and drops them, and
 //! draws those that look different. Nothing else decides about that, so nothing can be forgotten.
 
+mod idle;
 mod levels;
 mod notes;
 
@@ -130,6 +131,7 @@ pub struct Shell {
     message: Option<(String, Instant)>,
     controls: Option<levels::Controls>,
     notices: notes::Notices,
+    pub idle: idle::Idle,
     /// The slider that shows until then: of which monitor, and of what.
     level: Option<(String, controls::Level, Instant)>,
     /// None: there is no sound server, and it is tried again at `sound_next`.
@@ -203,6 +205,7 @@ impl Shell {
             message: None,
             controls: None,
             notices: notes::Notices::default(),
+            idle: idle::Idle::default(),
             level: None,
             sound: None,
             sound_next: Instant::now(),
@@ -336,6 +339,7 @@ impl Shell {
             Request::Notifications => self.toggle_inbox(&self.state.selmon.clone()),
             Request::Dismiss => self.dismiss(),
             Request::Quiet(on) => self.set_quiet(on),
+            Request::Lock => self.lock(),
             Request::Set(text) => {
                 let c = self.config.with(&text)?;
                 self.change(c);
@@ -413,7 +417,7 @@ impl Shell {
         }
     }
 
-    fn say(&mut self, text: String) {
+    pub fn say(&mut self, text: String) {
         eprintln!("oblong: {text}");
         self.message = Some((text, Instant::now() + MESSAGE));
     }
@@ -754,6 +758,12 @@ impl Shell {
             let p = Place { margin: 10, ..place((c.width as u32, height as u32), anchor, layer) };
             all.push((Kind::Notes, output, p));
         }
+        if self.idle.dim {
+            for m in &self.state.monitors {
+                let everywhere = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
+                all.push((Kind::Dim, m.name.clone(), Place { zone: -1, ..place((0, 0), everywhere, Layer::Overlay) }));
+            }
+        }
         self.level.take_if(|l| now >= l.2);
         // (Not when the panel has it already.)
         if let Some((output, _, until)) = self.level.as_ref().filter(|_| self.controls.is_none()) {
@@ -819,6 +829,7 @@ impl Shell {
         }
         self.listen(now, &mut wake);
         self.turn_night(qh, &mut wake);
+        self.turn_idle();
         let night = self.night.on(&self.config.night) && !self.night.failed();
         if std::mem::replace(&mut self.night_on, night) != night {
             self.dirty(Kind::Controls);
@@ -903,6 +914,7 @@ impl Shell {
                         crate::notes::draw_list(paper, notes, l, chosen_note, config, accent, all, on);
                     }
                 }
+                (Kind::Dim, _) => paper.fill(all, [0, 0, 0, (config.idle.dim_by * 255.0) as u8]),
                 (Kind::Message, _) => {
                     let color = |c| config.colors.get(c, accent);
                     paper.fill(all, color(Color::Background));

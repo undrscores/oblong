@@ -6,6 +6,7 @@ binds defaults=true {
     Mod+B title="Hide the bar, or have it always there" { spawn "oblong" "bar"; }
     Mod+I title="Notifications you missed" { spawn "oblong" "notifications"; }
     Mod+Shift+I title="Do not disturb, or do" { spawn "oblong" "quiet"; }
+    Mod+Escape title="Lock the screen" { spawn "oblong" "lock"; }
     Mod+Shift+A title="Volume, brightness, HDR, night light" { spawn "oblong" "controls"; }
 
     // uwc's own do the same with wpctl and brightnessctl, but show nothing, and know no monitor but a laptop's.

@@ -79,7 +79,7 @@ def start(config="", before=lambda: None):
                RUST_LOG="error", XDG_CACHE_HOME=DIR + "/cache", XDG_CONFIG_HOME=DIR + "/config", LIBGL_ALWAYS_SOFTWARE="1",
                UWC_DEBUG_INPUT="1", LP_NUM_THREADS="1", TZ="UTC")
     # (Never the bus of whoever runs this: oblong would take their notifications.)
-    env.update(DBUS_SESSION_BUS_ADDRESS=f"unix:path={DIR}/no-bus")
+    env.update(DBUS_SESSION_BUS_ADDRESS=f"unix:path={DIR}/no-bus", DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={DIR}/no-bus")
     env.pop("WAYLAND_DISPLAY", None)
     write("uwc.kdl", "options { open-ms 0; view-ms 0; root-color \"#406040\"; }\n")
     spawn([UWC, "-c", DIR + "/uwc.kdl"])
@@ -555,6 +555,89 @@ def notes():
     check("is not kept", lambda: "Passing" not in str(all_()))
 
 
+def lockers(how="--screen"):
+    """The processes of this section's lock screen."""
+    found = []
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            words = open(f"/proc/{p}/cmdline").read().split("\0")
+        except OSError:
+            continue
+        if how in words and any(DIR in w for w in words):
+            found.append(int(p))
+    return found
+
+
+def seen(color, box=None):
+    """How many px of the screen have about this color."""
+    im = shot() if box is None else shot().crop(box)
+    return sum(n for n, c in im.getcolors(1 << 24) if all(abs(a - b) < 40 for a, b in zip(c, color)))
+
+
+def lock():
+    """The lock screen: nothing shows through it, a wrong password is wrong, and a crash does not open it. (The right
+    password is typed in nix/test.nix: this must not ask for yours.)"""
+    start('lock { screen-off "never"; }')
+    window("Secret", 100, 100, 300, 200)
+    paint = (0x88, 0x44, 0x22)
+    check("a window", lambda: seen(paint) > 20000)
+    again = lambda: subprocess.run([OBLONG, "-c", DIR + "/config/oblong/config.kdl", "lock"], env=env, capture_output=True, text=True, timeout=TIMEOUT)
+    r = again()
+    check("locked", lambda: (r.returncode, r.stderr), (0, ""))
+    check("the window is gone", lambda: seen(paint), 0)
+    check("a dim clock", lambda: seen((0x70, 0x70, 0x70)) > 100)
+    picture("lock")
+    check("and little else: this is what OLED likes", lambda: seen(BLACK) > W * H * 0.97)
+    one = lockers()
+    check("one lock screen", lambda: len(one), 1)
+    check("locked already", lambda: (again().returncode, lockers()), (0, one))
+    def tap(*codes):
+        for c in codes:
+            key(c, True)
+            key(c, False)
+    light = lambda: seen((0xc8, 0xc8, 0xc8))
+    before = light()
+    tap(30, 48, 46)
+    check("three squares", lambda: light() > before + 100)
+    picture("lock-typed")
+    tap(14, 14, 14, 14)
+    check("taken back", lambda: light() <= before + 20)
+    tap(30, 48, 28)
+    check("a wrong password", lambda: seen(URGENT) > 20)
+    picture("lock-wrong")
+    check("still locked", lambda: (lockers(), seen(paint)), (one, 0))
+    os.kill(one[0], 9)
+    check("it crashes: another one comes", lambda: len(new := lockers()) == 1 and new != one)
+    check("with its clock", lambda: seen((0x70, 0x70, 0x70)) > 100)
+    check("and shows nothing else", lambda: seen(paint), 0)
+    tap(30)
+    check("it takes the keyboard", lambda: light() > 20)
+    started[1].kill()
+    check("without uwc they end", lambda: lockers() + lockers("--hold"), [])
+
+
+def idle():
+    """Nobody is there: dim, lock, screen off."""
+    start('idle { dim "2s"; lock "5s"; }; lock { screen-off "2s"; }')
+    i = window("Film", 100, 100, 300, 200)
+    grey = lambda: px(W - 60, H - 60)
+    move(640, 700)
+    bright = grey()
+    check("something to see", lambda: bright != BLACK)
+    check("dimmed", lambda: 0 < sum(grey()) < sum(bright) * 0.5)
+    move(660, 700)
+    check("someone is there", grey, bright)
+    uwc(f"fullscreen {i}")
+    move(640, 700)
+    stays("not while a film fills the screen", lambda: (panels("dim"), lockers()), ([], []), 3)
+    uwc(f"unfullscreen {i}")
+    check("then it is locked", lambda: len(lockers()), 1)
+    lit = lambda: uwc("state")["monitors"][0]["powered"]
+    check("the screen goes off", lambda: not lit())
+    move(700, 720)
+    check("and comes back, locked", lambda: (lit(), len(lockers())), (True, 1))
+
+
 def light():
     """HDR, its brightness and the night light, in a uwc without a screen: only that one can do these here."""
     start(None)
@@ -659,7 +742,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, light, notes, config, scale]
+ALL = [shows, clicks, canvas, launcher, controls, light, notes, lock, idle, config, scale]
 
 
 def one(name):

@@ -3,7 +3,7 @@
 A desktop shell for [uwc](https://github.com/undrscores/uwc), made of rectangles: plain untouched, and made to be tinkered
 with. It is black and moves its bar's contents about by a few px, because OLED monitors remember what stays.
 
-It is young. There is a bar, a launcher, a map of the canvas, notifications, and a panel for volume, brightness, HDR and night light; [docs/PLAN.md](docs/PLAN.md) says what comes next.
+It is young. There is a bar, a launcher, a map of the canvas, notifications, a lock screen, and a panel for volume, brightness, HDR and night light; [docs/PLAN.md](docs/PLAN.md) says what comes next.
 
 ## NixOS
 
@@ -32,7 +32,7 @@ It is a systemd service: `systemctl --user restart oblong`, `journalctl --user -
 
 ## Elsewhere
 
-`cargo build --release` needs Rust 1.88 and libxkbcommon (with its headers); `fc-match` (fontconfig) finds your
+`cargo build --release` needs Rust 1.88, libxkbcommon and PAM (with their headers); `fc-match` (fontconfig) finds your
 system's font. Start `target/release/oblong` from uwc's startup script. uwc has to be from 30 December 2026 or later for
 holding Mod to show the hidden bar, and for the brightness of HDR.
 
@@ -49,6 +49,7 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | Mod+I, or a click on "missed" in the bar | the notifications you missed. Arrows choose, Enter opens, Delete removes, C clears all, D is do not disturb |
 | Mod+Shift+I, or a right click on "missed" | do not disturb: only urgent ones show, the others are in the list |
 | a click on a notification | what its program wants then, or else to its window. A right click: gone. While the pointer is on them they stay |
+| Mod+Escape | lock the screen. Type your password and Enter; Escape takes back all of it |
 | Mod+Shift+A, or a click on the volume | the controls: volume, speakers, microphone, brightness, HDR, night light. Pull, scroll or use the arrows; Enter, or a right click on a slider, switches |
 | scroll on the volume, right click | louder and softer, silent |
 | click a tag, right click | show it, show it as well |
@@ -63,6 +64,17 @@ include "/run/current-system/sw/share/oblong/binds.kdl"
 ```
 
 `oblong --help` has the commands behind them.
+
+## Locking
+
+After 4 minutes without use the screen is dimmed as a warning, after 5 it is locked, and after 6 it is off; `idle { }` in
+the config changes that. Not while a film asks for it, and not while a fullscreen window shows: uwc does not see a
+gamepad. Before the computer sleeps, and for `loginctl lock-session`, it is locked too.
+
+`oblong lock` is a process of its own, and returns when the screen is locked. If it crashes it is started again, and uwc
+shows nothing until the password was right. PAM says whether it is, with the rules in `/etc/pam.d/oblong` (the NixOS
+module makes them), or else those of `login`; without either it does not lock. Should you ever be locked out: log in on
+another console (Ctrl+Alt+F3), and `loginctl terminate-session` ends the session, with everything in it.
 
 ## Brightness
 

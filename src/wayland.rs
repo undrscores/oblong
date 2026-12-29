@@ -44,6 +44,7 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     make.viewporter = globals.bind(&qh, 1..=1, ()).ok();
     make.fractional = globals.bind(&qh, 1..=1, ()).ok();
     let activation = ActivationState::bind(&globals, &qh).ok();
+    let notifier = globals.bind(&qh, 1..=1, ()).ok();
     let gamma = globals.bind(&qh, 1..=1, ()).ok();
     let shm = Shm::bind(&globals, &qh)?;
     let parts = Parts {
@@ -63,6 +64,15 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     shell.activation = activation;
     let (to_shell, said) = channel::channel();
     crate::bus::start(to_shell);
+    let (failed, failures) = channel::channel();
+    shell.idle.notifier = notifier;
+    shell.idle.failed = Some(failed.clone());
+    crate::session::start(file.clone(), shell.idle.before_sleep.clone(), failed);
+    handle.insert_source(failures, |event, (), s: &mut Shell| {
+        if let channel::Event::Msg(e) = event {
+            s.say(e);
+        }
+    })?;
     handle.insert_source(said, |event, (), s: &mut Shell| {
         if let channel::Event::Msg(said) = event {
             s.said(said);

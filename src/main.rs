@@ -11,10 +11,13 @@ mod ipc;
 mod kdl;
 mod launcher;
 mod light;
+mod lock;
 mod map;
 mod night;
 mod notes;
+mod pam;
 mod panel;
+mod session;
 mod shell;
 mod sound;
 mod uwc;
@@ -37,7 +40,7 @@ const HELP: &str = "oblong: a desktop shell for uwc
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match start(&args) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(e) => {
             eprintln!("oblong: {e}");
             ExitCode::FAILURE
@@ -45,7 +48,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn start(args: &[String]) -> Result<(), String> {
+fn start(args: &[String]) -> Result<ExitCode, String> {
+    let done = Ok(ExitCode::SUCCESS);
     let (mut file, mut test) = (config::path(), false);
     let mut rest = args.iter();
     while let Some(a) = rest.next() {
@@ -55,7 +59,7 @@ fn start(args: &[String]) -> Result<(), String> {
                 for (command, what) in ipc::COMMANDS {
                     println!("  oblong {command:26} {what}");
                 }
-                return Ok(());
+                return done;
             }
             "-V" | "--version" => {
                 println!(
@@ -63,21 +67,35 @@ fn start(args: &[String]) -> Result<(), String> {
                     env!("CARGO_PKG_VERSION"),
                     option_env!("OBLONG_COMMIT").map_or(String::new(), |c| format!(" ({c})"))
                 );
-                return Ok(());
+                return done;
             }
             "-c" => file = Some(PathBuf::from(rest.next().ok_or("-c needs a file")?)),
             "-t" => test = true,
             a if a.starts_with('-') => return Err(format!("there is no option {a} (oblong --help lists them)")),
+            // (By itself: it works without an oblong that runs, too.)
+            "lock" => {
+                match rest.next().map(String::as_str) {
+                    None => lock::start(file.as_deref())?,
+                    Some("--hold") => lock::hold(file.as_deref())?,
+                    Some("--screen") => return Ok(lock::screen(file)),
+                    Some(a) => return Err(format!("`lock` takes no `{a}`")),
+                }
+                return done;
+            }
             _ => {
                 print!("{}", ipc::ask(&args.join(" "))?);
-                return Ok(());
+                return done;
             }
         }
     }
     if test {
         let file = file.ok_or("no config")?;
         let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        return config::Config::default().with(&text).map(|_| ()).map_err(|e| format!("{}: {e}", file.display()));
+        return config::Config::default()
+            .with(&text)
+            .map(|_| ExitCode::SUCCESS)
+            .map_err(|e| format!("{}: {e}", file.display()));
     }
-    wayland::run(file).map_err(|e| e.to_string())
+    wayland::run(file).map_err(|e| e.to_string())?;
+    done
 }

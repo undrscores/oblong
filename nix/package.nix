@@ -6,6 +6,7 @@
   makeBinaryWrapper,
   fontconfig,
   libxkbcommon,
+  pam,
   commit ? null,
 }:
 rustPlatform.buildRustPackage {
@@ -29,7 +30,10 @@ rustPlatform.buildRustPackage {
     makeBinaryWrapper
     pkg-config
   ];
-  buildInputs = [ libxkbcommon ];
+  buildInputs = [
+    libxkbcommon
+    pam
+  ];
 
   postInstall = ''
     install -Dm644 -t $out/share/oblong binds.kdl config.def.kdl
