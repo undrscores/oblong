@@ -4,6 +4,7 @@
 //! draws those that look different. Nothing else decides about that, so nothing can be forgotten.
 
 mod levels;
+mod notes;
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -13,6 +14,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use smithay_client_toolkit::activation::ActivationState;
 use smithay_client_toolkit::compositor::CompositorState;
 use smithay_client_toolkit::output::OutputState;
 use smithay_client_toolkit::reexports::calloop::generic::{Generic, NoIoDrop};
@@ -38,6 +40,7 @@ use crate::night::Night;
 use crate::panel::{Kind, Maker, Panel, Place};
 use crate::sound::{Side, Sound};
 use crate::uwc::{News, State, Uwc};
+pub use notes::Ticket;
 
 /// How long the bar waits for a pointer that touched the edge, or has just left it.
 const LEAVE: Duration = Duration::from_millis(400);
@@ -85,6 +88,10 @@ struct Search {
 
 pub struct Shell {
     pub handle: LoopHandle<'static, Shell>,
+    qh: QueueHandle<Shell>,
+    pub activation: Option<ActivationState>,
+    /// Of the last press of a key or a button.
+    pub serial: Option<u32>,
     pub registry: RegistryState,
     pub seats: SeatState,
     pub outputs: OutputState,
@@ -122,6 +129,7 @@ pub struct Shell {
     search: Option<Search>,
     message: Option<(String, Instant)>,
     controls: Option<levels::Controls>,
+    notices: notes::Notices,
     /// The slider that shows until then: of which monitor, and of what.
     level: Option<(String, controls::Level, Instant)>,
     /// None: there is no sound server, and it is tried again at `sound_next`.
@@ -152,6 +160,7 @@ impl Shell {
     pub fn new(
         p: Parts,
         handle: LoopHandle<'static, Self>,
+        qh: QueueHandle<Self>,
         uwc: Uwc,
         file: Option<PathBuf>,
         results: Sender<(String, String)>,
@@ -159,6 +168,9 @@ impl Shell {
     ) -> Self {
         let mut s = Self {
             handle,
+            qh,
+            activation: None,
+            serial: None,
             registry: p.registry,
             seats: p.seats,
             outputs: p.outputs,
@@ -190,6 +202,7 @@ impl Shell {
             search: None,
             message: None,
             controls: None,
+            notices: notes::Notices::default(),
             level: None,
             sound: None,
             sound_next: Instant::now(),
@@ -320,6 +333,9 @@ impl Shell {
             Request::Level(l, change) => self.change_level(l, change)?,
             Request::Hdr(on) => self.set_hdr(&self.state.selmon.clone(), on)?,
             Request::Night(on) => self.set_night(on)?,
+            Request::Notifications => self.toggle_inbox(&self.state.selmon.clone()),
+            Request::Dismiss => self.dismiss(),
+            Request::Quiet(on) => self.set_quiet(on),
             Request::Set(text) => {
                 let c = self.config.with(&text)?;
                 self.change(c);
@@ -351,7 +367,7 @@ impl Shell {
                     v
                 });
                 let v = serde_json::json!({ "panels": panels.collect::<Vec<_>>(), "config_error": self.broken,
-                    "levels": self.levels_json() });
+                    "levels": self.levels_json(), "notifications": self.notes_json(), "quiet": self.notices.notes.quiet });
                 return Ok(format!("{v}\n"));
             }
         }
@@ -367,6 +383,7 @@ impl Shell {
             }
             Action::Canvas => self.toggle_map(output),
             Action::Oblong(Request::Controls) => self.toggle_controls(output),
+            Action::Oblong(Request::Notifications) => self.toggle_inbox(output),
             Action::Oblong(r) => {
                 if let Err(e) = self.request(r) {
                     self.say(e);
@@ -414,11 +431,11 @@ impl Shell {
     }
 
     fn toggle_search(&mut self) {
-        (self.map, self.controls) = (None, None);
-        self.search = match self.search.take() {
-            Some(_) => None,
-            None => Some(Search { it: Launcher::new(), output: self.state.selmon.clone(), used: Instant::now() }),
-        };
+        let was = self.search.take();
+        self.close_all();
+        if was.is_none() {
+            self.search = Some(Search { it: Launcher::new(), output: self.state.selmon.clone(), used: Instant::now() });
+        }
     }
 
     fn searched(&mut self, then: Then) {
@@ -436,16 +453,25 @@ impl Shell {
     }
 
     fn toggle_map(&mut self, output: &str) {
-        (self.search, self.controls) = (None, None);
-        self.map = match self.map.take() {
-            Some(_) => None,
-            None => Some(Map { output: output.into(), used: Instant::now(), drag: None }),
-        };
+        let was = self.map.take();
+        self.close_all();
+        if was.is_none() {
+            self.map = Some(Map { output: output.into(), used: Instant::now(), drag: None });
+        }
+    }
+
+    /// Of the panels that have the keyboard there is one at a time.
+    fn close_all(&mut self) {
+        (self.map, self.search, self.controls, self.notices.inbox) = (None, None, None, None);
     }
 
     // ---- the pointer and the keyboard ---------------------------------------------------------
 
     pub fn moved(&mut self, to: Option<At>) {
+        // (uwc says where it is after every frame: drawing another one for that would never end.)
+        if to == self.at {
+            return;
+        }
         let was = std::mem::replace(&mut self.at, to);
         // On the bar only when another part of it is under the pointer.
         let cell = |a: &Option<At>| {
@@ -454,7 +480,9 @@ impl Shell {
         };
         let same = cell(&was) == cell(&self.at);
         for at in [&was, &self.at].into_iter().flatten() {
-            if !matches!(at.kind, Kind::Edge | Kind::Launcher | Kind::Controls) && !(at.kind == Kind::Bar && same) {
+            if !matches!(at.kind, Kind::Edge | Kind::Launcher | Kind::Controls | Kind::Inbox)
+                && !(at.kind == Kind::Bar && same)
+            {
                 if let Some(p) = self.panels.iter_mut().find(|p| p.kind == at.kind && p.output == at.output) {
                     p.dirty = true;
                 }
@@ -474,8 +502,12 @@ impl Shell {
             }
         }
         if let (Some(a), Some(b)) = (&self.at, &was) {
-            if a.kind == Kind::Controls && b.kind == Kind::Controls && a.p != b.p {
-                self.controls_moved(a.p);
+            let p = a.p;
+            match a.kind {
+                _ if a.kind != b.kind || p == b.p => (),
+                Kind::Controls => self.controls_moved(p),
+                Kind::Inbox => self.inbox_moved(p),
+                _ => (),
             }
         }
         let Some(at) = self.at.clone().filter(|a| a.kind == Kind::Canvas) else { return };
@@ -497,6 +529,8 @@ impl Shell {
         match at.kind {
             Kind::Bar if down && (left || right) => self.on_cell(&at, usize::from(right)),
             Kind::Message if down => self.message = None,
+            Kind::Notes if down => self.notes_button(at.p, left),
+            Kind::Inbox if down => self.inbox_button(at.p, left),
             Kind::Controls if left || right => self.controls_button(at.p, left, down),
             Kind::Launcher if down && left => {
                 if let Some(then) = self.search.as_mut().map(|s| s.it.click(at.p, &self.config)) {
@@ -546,6 +580,12 @@ impl Shell {
                 let zoom = (f64::from(m.viewport.zoom) * 1.15f64.powf(-by / NOTCH)).clamp(0.05, 8.0);
                 self.uwc.send(&format!("zoom {zoom}"));
             }
+            Kind::Inbox => {
+                let n = steps(&mut self.scrolled, by) as i32;
+                if n > 0 {
+                    self.inbox_scroll(if by < 0.0 { -n } else { n });
+                }
+            }
             Kind::Controls => {
                 let n = steps(&mut self.scrolled, by) as i32;
                 if n > 0 {
@@ -584,6 +624,9 @@ impl Shell {
         let key = e.keysym;
         if self.controls.is_some() {
             return self.controls_key(key);
+        }
+        if self.notices.inbox.is_some() {
+            return self.inbox_key(key);
         }
         let Some(map) = &mut self.map else { return };
         map.used = Instant::now();
@@ -693,6 +736,24 @@ impl Shell {
             let p = Place { keyboard: true, ..place(size, Anchor::empty(), Layer::Overlay) };
             all.push((Kind::Controls, c.output.clone(), p));
         }
+        self.notices.inbox.take_if(|c| now >= c.used + timeout || self.state.monitor(&c.output).is_none());
+        if let Some(l) = self.listed() {
+            let size = (self.config.notifications.width as u32, l.height as u32);
+            let p = Place { keyboard: true, ..place(size, Anchor::empty(), Layer::Overlay) };
+            if let Some(i) = &self.notices.inbox {
+                wake.at(i.used + timeout);
+                all.push((Kind::Inbox, i.output.clone(), p));
+            }
+        }
+        if let Some((output, height, urgent)) = self.popups(now, wake) {
+            let c = &self.config.notifications;
+            let side = [Anchor::LEFT, Anchor::empty(), Anchor::RIGHT][(c.position.0 + 1) as usize];
+            let anchor = side | if c.position.1 { Anchor::BOTTOM } else { Anchor::TOP };
+            // Below a fullscreen game or film, unless it is urgent.
+            let layer = if urgent { Layer::Overlay } else { Layer::Top };
+            let p = Place { margin: 10, ..place((c.width as u32, height as u32), anchor, layer) };
+            all.push((Kind::Notes, output, p));
+        }
         self.level.take_if(|l| now >= l.2);
         // (Not when the panel has it already.)
         if let Some((output, _, until)) = self.level.as_ref().filter(|_| self.controls.is_none()) {
@@ -764,15 +825,10 @@ impl Shell {
         }
         let wanted = self.wanted(now, &mut wake);
         let is = |p: &Panel, w: &(Kind, String, Place)| p.kind == w.0 && p.output == w.1;
-        // A message of another length is another panel, and so are controls with another row.
-        let fits = |p: &Panel, w: &(Kind, String, Place)| match p.kind {
-            Kind::Message | Kind::Controls => p.size == (w.2.size.0 as f32, w.2.size.1 as f32),
-            _ => true,
-        };
-        self.panels.retain(|p| wanted.iter().any(|w| is(p, w) && fits(p, w)));
+        self.panels.retain(|p| wanted.iter().any(|w| is(p, w)));
         for w in &wanted {
             if let Some(p) = self.panels.iter_mut().find(|p| is(p, w)) {
-                p.set_zone(w.2.zone);
+                p.put(&w.2);
             } else if let Some(on) = self.output(&w.1) {
                 self.panels.push(Panel::new(&self.make, qh, w.0, &w.1, &on, &w.2));
             }
@@ -786,6 +842,7 @@ impl Shell {
 
     fn draw(&mut self, qh: &QueueHandle<Self>, wake: &mut Wake) {
         let shift = self.shift();
+        let list = self.listed();
         let (rows, row, chosen) = (self.rows(), self.level_row(), self.controls.as_ref().map_or(0, |c| c.at));
         let facts = Facts {
             config: &self.config,
@@ -793,7 +850,10 @@ impl Shell {
             custom: &self.printed,
             broken: self.broken.is_some(),
             volume: self.volume(Side::Output),
+            notes: (self.notices.notes.missed(), self.notices.notes.quiet),
         };
+        let shown = self.notices.notes.showing(self.config.notifications.most);
+        let chosen_note = self.chosen_note();
         let clock = &self.config.bar.items["clock"].format;
         for p in self.panels.iter_mut().filter(|p| p.configured) {
             let monitor = self.state.monitor(&p.output);
@@ -813,6 +873,7 @@ impl Shell {
             let on = self.at.as_ref().filter(|a| a.kind == p.kind && a.output == p.output).map(|a| a.p);
             let (kind, output, size) = (p.kind, p.output.clone(), p.size);
             let all = Rect::new(0.0, 0.0, size.0, size.1);
+            let notes = &self.notices.notes;
             let (config, state, accent) = (&self.config, &self.state, self.accent);
             let (contents, map, search, message) = (&self.contents, &self.map, &self.search, &self.message);
             p.draw(&mut self.pool, &mut self.fonts, qh, |paper| match (kind, monitor) {
@@ -834,6 +895,12 @@ impl Shell {
                 (Kind::Level, _) => {
                     if let Some(r) = &row {
                         controls::draw_level(paper, r, config, accent, all);
+                    }
+                }
+                (Kind::Notes, _) => crate::notes::draw_stack(paper, &shown, config, accent, on),
+                (Kind::Inbox, _) => {
+                    if let Some(l) = &list {
+                        crate::notes::draw_list(paper, notes, l, chosen_note, config, accent, all, on);
                     }
                 }
                 (Kind::Message, _) => {

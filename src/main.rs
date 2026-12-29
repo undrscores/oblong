@@ -3,6 +3,7 @@
 
 mod apps;
 mod bar;
+mod bus;
 mod config;
 mod controls;
 mod draw;
@@ -12,6 +13,7 @@ mod launcher;
 mod light;
 mod map;
 mod night;
+mod notes;
 mod panel;
 mod shell;
 mod sound;

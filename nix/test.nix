@@ -43,6 +43,7 @@ testers.runNixOSTest {
       environment.systemPackages = [
         pkgs.grim
         pkgs.jq
+        pkgs.libnotify
       ];
       virtualisation = {
         memorySize = 2048;
@@ -96,6 +97,18 @@ testers.runNixOSTest {
     # The monitor's own brightness: this one has none, but oblong may ask.
     machine.succeed(alice("sh -c \"for f in /dev/i2c-*; do test -w \$f || exit 1; done\""))
     assert "no access" not in machine.fail(alice("oblong brightness 50") + " 2>&1")
+
+    # A notification, over the session's own bus.
+    machine.succeed(alice("notify-send -u critical Hello 'from a program'"))
+    oblong('(.panels | any(.panel == "notes")) and (.notifications | any(.summary == "Hello" and .showing))')
+    machine.sleep(1)
+    machine.screenshot("notification")
+    machine.send_key("meta_l-i")
+    oblong('.panels | any(.panel == "inbox")')
+    machine.send_key("delete")
+    oblong(".notifications == []")
+    machine.send_key("esc")
+    oblong('.panels | all(.panel != "inbox")')
 
     # A program from the launcher: foot, which uwc's module installs.
     machine.send_key("meta_l-d")

@@ -42,8 +42,9 @@ impl Rect {
 struct Line {
     text: String,
     size: u32,
-    /// Where it ends with an ellipsis, in px of the screen.
+    /// Where it ends with an ellipsis, or goes on in the next line, in px of the screen.
     room: Option<u32>,
+    wrap: bool,
 }
 
 pub struct Fonts {
@@ -78,19 +79,21 @@ impl Fonts {
         }
     }
 
-    fn line(&mut self, text: &str, px: f32, room: Option<f32>) -> (Line, f32) {
+    fn line(&mut self, text: &str, px: f32, room: Option<f32>, wrap: bool) -> (Line, f32) {
         if self.lines.len() > 500 {
             self.lines.clear();
         }
-        let key = Line { text: text.into(), size: (px * 8.0) as u32, room: room.map(|r| r.max(0.0) as u32) };
+        let key = Line { text: text.into(), size: (px * 8.0) as u32, room: room.map(|r| r.max(0.0) as u32), wrap };
         let (_, w) = self.lines.entry(key.clone()).or_insert_with(|| {
             if self.system.db().is_empty() {
                 return (None, text.chars().count() as f32 * px * 0.6);
             }
             let mut b = Buffer::new(&mut self.system, Metrics::new(px, px * 1.25));
             if let Some(r) = key.room {
-                b.set_wrap(cosmic_text::Wrap::None);
-                b.set_ellipsize(Ellipsize::End(cosmic_text::EllipsizeHeightLimit::Lines(1)));
+                if !wrap {
+                    b.set_wrap(cosmic_text::Wrap::None);
+                    b.set_ellipsize(Ellipsize::End(cosmic_text::EllipsizeHeightLimit::Lines(1)));
+                }
                 b.set_size(Some(r as f32), None);
             }
             // Digits of one width: a clock does not move about.
@@ -113,7 +116,24 @@ impl Fonts {
 
     /// How wide a text is that is drawn at this scale.
     pub fn width(&mut self, text: &str, size: f32, scale: f32) -> f32 {
-        self.line(text, size * scale, None).1 / scale
+        self.line(text, size * scale, None, false).1 / scale
+    }
+
+    /// The lines of a text that is as wide as this, at most so many: what is left is in the last one.
+    pub fn wrap(&mut self, text: &str, size: f32, scale: f32, width: f32, most: usize) -> Vec<String> {
+        let (key, _) = self.line(text, size * scale, Some(width * scale), true);
+        let Some(buffer) = &self.lines[&key].0 else { return vec![text.replace('\n', " ")] };
+        // (Where each begins and ends, in letters of its own part of the text.)
+        let ends = |r: &cosmic_text::LayoutRun| {
+            let start = r.glyphs.iter().map(|g| g.start).min().unwrap_or(0);
+            r.text[start..r.glyphs.iter().map(|g| g.end).max().unwrap_or(start)].trim().to_string()
+        };
+        let mut lines: Vec<_> = buffer.layout_runs().map(|r| ends(&r)).collect();
+        if lines.len() > most {
+            let rest = lines.split_off(most.max(1) - 1);
+            lines.push(rest.join(" "));
+        }
+        lines
     }
 }
 
@@ -172,7 +192,7 @@ impl<'a> Paper<'a> {
         let px = size * self.scale;
         // (Half a px more: text that just fits is not cut because of how its width was rounded.)
         let fits = self.fonts.width(text, size, self.scale) <= r.w + 0.5;
-        let (key, _) = self.fonts.line(text, px, (!fits).then_some(r.w * self.scale));
+        let (key, _) = self.fonts.line(text, px, (!fits).then_some(r.w * self.scale), false);
         let Some((Some(buffer), _)) = self.fonts.lines.get_mut(&key) else { return };
         let (x0, y0) =
             ((r.x * self.scale).round() as i32, ((r.y + r.h / 2.0) * self.scale - px * 0.625).round() as i32);
@@ -185,6 +205,10 @@ impl<'a> Paper<'a> {
                 over(&mut out[i..i + 4], [c.r(), c.g(), c.b(), c.a()], 255);
             }
         });
+    }
+
+    pub fn scale(&self) -> f32 {
+        self.scale
     }
 }
 
@@ -209,6 +233,22 @@ mod tests {
         fonts.system = FontSystem::new_with_locale_and_db("en".into(), cosmic_text::fontdb::Database::new());
         Paper::new(&mut px, (40, 20), 1.0, &mut fonts).text("Hi", Rect::new(0.0, 0.0, 40.0, 20.0), 13.0, [255; 4]);
         assert!(px.iter().all(|p| *p == 0) && fonts.width("Hi", 10.0, 1.0) == 12.0);
+    }
+
+    #[test]
+    fn text_goes_on_in_the_next_line() {
+        let mut f = Fonts::new();
+        if f.system.db().is_empty() {
+            return; // (Nix builds without any.)
+        }
+        let words = "one two three four five six seven eight nine ten";
+        let w = f.width("one two three four", 13.0, 1.0);
+        let lines = f.wrap(words, 13.0, 1.0, w, 99);
+        assert!(lines.len() > 2 && lines.iter().all(|l| f.width(l, 13.0, 1.0) <= w + 1.0), "{lines:?}");
+        assert_eq!(lines.join(" "), words);
+        assert_eq!(f.wrap(words, 13.0, 1.0, w, 2), [lines[0].clone(), lines[1..].join(" ")]);
+        assert_eq!(f.wrap("a\n\nb", 13.0, 1.0, w, 9), ["a", "", "b"]);
+        assert!(f.wrap(&"m".repeat(99), 13.0, 1.0, w, 9).len() > 1);
     }
 
     #[test]

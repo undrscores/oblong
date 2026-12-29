@@ -4,9 +4,9 @@ read px from the screen and the state of both programs.
 
     cargo build && python3 tests/run.py [SECTION...]
 
-Needs Xvfb, xdotool, python3-pil, fontconfig, for `controls` pulseaudio and
-pactl, and a uwc: UWC=PATH, or `uwc` in the PATH. Sections have an X screen, a uwc
-and temporary directories of their own, and run at the same time. Never sleep for something to happen: `check` polls.
+Needs Xvfb, xdotool, python3-pil, fontconfig, for `controls` pulseaudio and pactl, for `notes` dbus-daemon, gdbus and
+notify-send, and a uwc: UWC=PATH, or `uwc` in the PATH. Sections have an X screen, a uwc and temporary directories of
+their own, and run at the same time. Never sleep for something to happen: `check` polls.
 """
 import atexit, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
@@ -78,6 +78,8 @@ def start(config="", before=lambda: None):
     env.update(DISPLAY=":" + display, XDG_RUNTIME_DIR=DIR + "/run", XDG_STATE_HOME=DIR + "/state", HOME=DIR, LC_ALL="C.UTF-8",
                RUST_LOG="error", XDG_CACHE_HOME=DIR + "/cache", XDG_CONFIG_HOME=DIR + "/config", LIBGL_ALWAYS_SOFTWARE="1",
                UWC_DEBUG_INPUT="1", LP_NUM_THREADS="1", TZ="UTC")
+    # (Never the bus of whoever runs this: oblong would take their notifications.)
+    env.update(DBUS_SESSION_BUS_ADDRESS=f"unix:path={DIR}/no-bus")
     env.pop("WAYLAND_DISPLAY", None)
     write("uwc.kdl", "options { open-ms 0; view-ms 0; root-color \"#406040\"; }\n")
     spawn([UWC, "-c", DIR + "/uwc.kdl"])
@@ -447,6 +449,112 @@ def controls():
     check("the server ends: no volume", lambda: levels()["output"] is None)
 
 
+def notes():
+    """Notifications of real programs over a real D-Bus: they show, go, wait in the list, and answer."""
+    def bus():
+        out = open(DIR + "/bus", "w")
+        spawn(["dbus-daemon", "--session", "--nofork", "--print-address", f"--address=unix:path={DIR}/run/bus"], stdout=out)
+        env.update(DBUS_SESSION_BUS_ADDRESS=f"unix:path={DIR}/run/bus")
+        poll(lambda: os.path.exists(DIR + "/run/bus"))
+    start('notifications { timeout "3s"; urgent-timeout "5s"; }', before=bus)
+    log_ = open(DIR + "/signals", "w")
+    owned = lambda: "true" in subprocess.run(["gdbus", "call", "--session", "-d", "org.freedesktop.DBus", "-o", "/", "-m",
+        "org.freedesktop.DBus.NameHasOwner", "org.freedesktop.Notifications"], env=env, capture_output=True, text=True).stdout
+    check("the service", owned)
+    spawn(["gdbus", "monitor", "--session", "-d", "org.freedesktop.Notifications"], stdout=log_)
+    signals = lambda: open(DIR + "/signals").read()
+    check("somebody listens", lambda: "is owned by" in signals())
+    def send(*args):
+        return subprocess.run(["notify-send", "-p", *args], env=env, capture_output=True, text=True, timeout=TIMEOUT).stdout.strip()
+    all_ = lambda: json.loads(oblong("state").stdout)["notifications"]
+    summaries = lambda showing=True: [n["summary"] for n in all_() if n["showing"] == showing]
+    pop = lambda: (panels("notes") or [{}])[0]
+    window("Mail", 100, 200, 300, 200)
+    window("Other", 500, 300, 300, 200)
+    app = next(w for w in uwc("state")["windows"] if w["title"] == "Mail")["app_id"]
+    move(300, 700)
+
+    one = send("-a", "Mail", "Hello <b>you</b>", "A text that is &lt;long&gt;, " + "word " * 60)
+    check("one shows", lambda: (pop().get("width"), summaries()), (400, ["Hello you"]))
+    height = pop()["height"]
+    check("its text has several lines, and no more than six", lambda: 80 < height < 160)
+    send("-h", "int:value:40", "-h", "string:x-canonical-private-synchronous:x", "Copying")
+    check("two", lambda: summaries(), ["Copying", "Hello you"])
+    check("below each other", lambda: pop()["height"] > height + 40)
+    send("-u", "critical", "Battery", "Nearly empty")
+    picture("notes")
+    x = W - 10 - 200
+    check("black, at the right", lambda: px(W - 12 - 3, 28 + 10 + 4), BLACK)
+    send("-h", "int:value:70", "-h", "string:x-canonical-private-synchronous:x", "Copying more")
+    check("one with the same tag takes its place", lambda: sorted(summaries()), ["Battery", "Copying more", "Hello you"])
+    check("the older ones go, the urgent one stays longer", lambda: summaries(), ["Battery"])
+    check("they are in the bar", lambda: "2 missed" in bar())
+    check("in the end it goes as well", lambda: (panels("notes"), summaries(False)), ([], ["Copying more", "Battery", "Hello you"]))
+    check("nobody was told that they are closed", lambda: f"NotificationClosed (uint32 {one}" not in signals())
+
+    click(cell("missed"), 14)
+    inbox = lambda: panels("inbox")
+    check("a click: the list", lambda: len(inbox()), 1)
+    picture("inbox")
+    focus = lambda: subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
+    press = lambda *k: [subprocess.run(["xdotool", "key", n], env=env, check=True) for n in k]
+    focus()
+    press("Down", "Down", "Delete")
+    check("a key removes the last", lambda: summaries(False), ["Copying more", "Battery"])
+    check("its program is told", lambda: f"NotificationClosed (uint32 {one}, uint32 2)" in signals())
+    press("d")
+    check("do not disturb", lambda: json.loads(oblong("state").stdout)["quiet"])
+    press("c")
+    check("all gone, and the list too", lambda: (all_(), inbox()), ([], []))
+    send("Not now")
+    check("quiet: straight to the list", lambda: (summaries(False), "quiet, 1 missed" in bar(), panels("notes")), (["Not now"], True, []))
+    send("-u", "critical", "Now")
+    check("an urgent one shows", lambda: summaries(), ["Now"])
+    oblong("dismiss")
+    check("seen", lambda: (summaries(), summaries(False)), ([], ["Not now"]))
+    oblong("quiet", "off")
+
+    p = subprocess.Popen(["notify-send", "-w", "-A", "default=Open", "-A", "later=Later", "-t", "0", "Meeting", "now"], env=env,
+                         stdout=subprocess.PIPE, text=True)
+    started.append(p)
+    check("one with buttons", lambda: summaries(), ["Meeting"])
+    picture("buttons")
+    h = pop()["height"]
+    click(W - 10 - 400 + 30, 28 + 10 + h - 20)
+    check("a click on a button", lambda: p.poll() is not None and p.stdout.read(), "later\n")
+    check("with a token for the focus", lambda: "ActivationToken" in signals())
+    check("and it is gone", lambda: panels("notes"), [])
+
+    focused = lambda: next((w["title"] for w in uwc("state")["windows"] if w["focused"]), None)
+    uwc("close " + str(next(w["id"] for w in uwc("state")["windows"] if w["title"] == "Other")))
+    check("one window", lambda: len(uwc("state")["windows"]), 1)
+    uwc("view 2")
+    check("on another tag", lambda: (tags(), focused()), ([2], None))
+    send("-h", "string:desktop-entry:" + app, "Mail for you")
+    check("it shows", lambda: summaries(), ["Mail for you"])
+    on_it = lambda: uwc("state")["cursor"].get("under") == "layer:oblong-notifications"
+    move(x, 28 + 10 + 10)
+    check("the pointer is on it", on_it)
+    click(x, 28 + 10 + 10)
+    check("a click goes to its window", lambda: (tags(), focused(), all_()[0]["summary"], panels("notes")), ([1], "Mail", "Not now", []))
+    # (uwc has put its pointer on the window; the one of X is where it was.)
+    move(300, 700)
+    move(x, 28 + 10 + 10)
+    send("Stay")
+    check("the pointer is on it", on_it)
+    pid = next(p.pid for p in started if p.args == [OBLONG])
+    ticks = lambda: sum(map(int, open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[11:13]))
+    was = ticks()
+    stays("the pointer on it: it stays", lambda: summaries(), ["Stay"], 4)
+    check("and costs next to nothing", lambda: ticks() - was < 40)
+    click(x, 28 + 10 + 10, 3)
+    check("a right click: gone", lambda: "Stay" not in str(all_()))
+    move(300, 700)
+    send("-e", "Passing")
+    check("one that is not worth keeping", lambda: "Passing" in str(all_()))
+    check("is not kept", lambda: "Passing" not in str(all_()))
+
+
 def light():
     """HDR, its brightness and the night light, in a uwc without a screen: only that one can do these here."""
     start(None)
@@ -551,7 +659,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, light, config, scale]
+ALL = [shows, clicks, canvas, launcher, controls, light, notes, config, scale]
 
 
 def one(name):

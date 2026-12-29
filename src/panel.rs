@@ -23,6 +23,9 @@ pub enum Kind {
     Launcher,
     Controls,
     Level,
+    /// The new notifications, and the list of all.
+    Notes,
+    Inbox,
     Message,
 }
 
@@ -52,7 +55,10 @@ pub struct Panel {
     pub layer: LayerSurface,
     viewport: Option<WpViewport>,
     fractional: Option<WpFractionalScaleV1>,
+    /// As it was asked for; `size` is what uwc made of it.
     zone: i32,
+    asked: (u32, u32),
+    on: Layer,
     pub size: (f32, f32),
     pub scale: f32,
     pub configured: bool,
@@ -71,6 +77,8 @@ impl Panel {
             Kind::Launcher => "oblong-launcher",
             Kind::Controls => "oblong-controls",
             Kind::Level => "oblong-level",
+            Kind::Notes => "oblong-notifications",
+            Kind::Inbox => "oblong-inbox",
             Kind::Message => "oblong-message",
         };
         let surface = make.compositor.create_surface(qh);
@@ -82,7 +90,8 @@ impl Panel {
             .map(|f| f.get_fractional_scale(&surface, qh, surface.clone()));
         let layer = make.layers.create_layer_surface(qh, surface, p.layer, Some(name), Some(on));
         layer.set_anchor(p.anchor);
-        layer.set_margin(p.margin, 0, p.margin, 0);
+        // (A side that it is not at does not count.)
+        layer.set_margin(p.margin, p.margin, p.margin, p.margin);
         layer.set_exclusive_zone(p.zone);
         layer.set_size(p.size.0, p.size.1);
         if p.keyboard {
@@ -98,6 +107,8 @@ impl Panel {
             viewport,
             fractional,
             zone: p.zone,
+            asked: p.size,
+            on: p.layer,
             size,
             scale: 1.0,
             configured: false,
@@ -106,13 +117,22 @@ impl Panel {
         }
     }
 
-    /// How much of the screen it keeps free of windows.
-    pub fn set_zone(&mut self, zone: i32) {
-        if self.zone != zone {
-            self.zone = zone;
-            self.layer.set_exclusive_zone(zone);
-            self.layer.commit();
+    /// It is there, and should be like this.
+    pub fn put(&mut self, p: &Place) {
+        if (self.zone, self.asked, self.on) == (p.zone, p.size, p.layer) {
+            return;
         }
+        if self.zone != p.zone {
+            self.layer.set_exclusive_zone(p.zone);
+        }
+        if self.asked != p.size {
+            self.layer.set_size(p.size.0, p.size.1);
+        }
+        if self.on != p.layer {
+            self.layer.set_layer(p.layer);
+        }
+        (self.zone, self.asked, self.on) = (p.zone, p.size, p.layer);
+        self.layer.commit();
     }
 
     pub fn is(&self, s: &WlSurface) -> bool {

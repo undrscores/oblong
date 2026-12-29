@@ -195,7 +195,8 @@ impl Shell {
 
     pub(super) fn toggle_controls(&mut self, output: &str) {
         let was = self.controls.take();
-        (self.map, self.search, self.level) = (None, None, None);
+        self.close_all();
+        self.level = None;
         if was.is_none() {
             // It may have been changed with the buttons on the monitor.
             self.look();

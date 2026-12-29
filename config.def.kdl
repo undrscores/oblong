@@ -29,10 +29,10 @@ bar {
     shift 4                     // against burn-in: while it is always there, its contents move about by this many px
 
     // What is in it: tags, title, clock, zoom (when it is not 100%), layout (on a tiled tag), keyboard (with several
-    // layouts), volume (click it for the controls, scroll on it), and your own.
+    // layouts), notifications (how many you missed), volume (click it for the controls, scroll on it), and your own.
     left "tags" "title"
     center "clock"
-    right "zoom" "layout" "keyboard" "volume"
+    right "zoom" "layout" "keyboard" "notifications" "volume"
 
     // Anything in the bar can have these: color, background ("#rrggbb", or the name of one of the colors above), size
     // (of its text), padding, and commands for click, right-click, scroll-up and scroll-down.
@@ -78,4 +78,13 @@ night {                         // the night light: `oblong night`
     temperature 3500            // in kelvin; 6500 is daylight, lower is warmer
     schedule "never"            // or from when to when: schedule "21:00" "7:00"
     fade "30m"                  // how slowly it comes and goes on a schedule
+}
+
+notifications {                 // those you missed: `oblong notifications`, or a click on them in the bar
+    width 400
+    position "top-right"        // or top, top-left, bottom, bottom-left, bottom-right
+    timeout "6s"                // how long one shows, if its program does not say
+    urgent-timeout "30s"        // and an urgent one; none shows for longer, it is in the list then
+    most 4                      // how many show at once
+    history 50                  // how many are kept
 }

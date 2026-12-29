@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use smithay_client_toolkit::activation::ActivationState;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop::generic::Generic;
@@ -19,8 +20,8 @@ use smithay_client_toolkit::shell::wlr_layer::{LayerShell, LayerShellHandler, La
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shm::{slot::SlotPool, Shm, ShmHandler};
 use smithay_client_toolkit::{
-    delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
-    delegate_seat, delegate_shm, registry_handlers,
+    delegate_activation, delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer,
+    delegate_registry, delegate_seat, delegate_shm, registry_handlers,
 };
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{self, WpFractionalScaleV1};
@@ -42,6 +43,7 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     let mut make = maker(CompositorState::bind(&globals, &qh)?, LayerShell::bind(&globals, &qh)?);
     make.viewporter = globals.bind(&qh, 1..=1, ()).ok();
     make.fractional = globals.bind(&qh, 1..=1, ()).ok();
+    let activation = ActivationState::bind(&globals, &qh).ok();
     let gamma = globals.bind(&qh, 1..=1, ()).ok();
     let shm = Shm::bind(&globals, &qh)?;
     let parts = Parts {
@@ -55,8 +57,17 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     let (results, printed) = channel::channel();
     let (to_shell, lights) = channel::channel();
     let socket = Generic::new(uwc.socket.try_clone()?, Interest::READ, Mode::Level);
-    let mut shell = Shell::new(parts, handle.clone(), uwc, file.clone(), results, crate::light::start(to_shell));
+    let mut shell =
+        Shell::new(parts, handle.clone(), qh.clone(), uwc, file.clone(), results, crate::light::start(to_shell));
     shell.night.manager = gamma;
+    shell.activation = activation;
+    let (to_shell, said) = channel::channel();
+    crate::bus::start(to_shell);
+    handle.insert_source(said, |event, (), s: &mut Shell| {
+        if let channel::Event::Msg(said) = event {
+            s.said(said);
+        }
+    })?;
 
     handle.insert_source(socket, |_, _, s: &mut Shell| {
         match s.uwc.read() {
@@ -125,7 +136,10 @@ impl PointerHandler for Shell {
                     self.moved(at);
                 }
                 PointerEventKind::Leave { .. } => self.moved(None),
-                PointerEventKind::Press { button, .. } => self.button(button, true),
+                PointerEventKind::Press { button, serial, .. } => {
+                    self.serial = Some(serial);
+                    self.button(button, true);
+                }
                 PointerEventKind::Release { button, .. } => self.button(button, false),
                 PointerEventKind::Axis { vertical, .. } if vertical.absolute != 0.0 => self.scroll(vertical.absolute),
                 PointerEventKind::Axis { .. } => (),
@@ -155,7 +169,15 @@ impl KeyboardHandler for Shell {
         _: u32,
     ) {
     }
-    fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, e: KeyEvent) {
+    fn press_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        serial: u32,
+        e: KeyEvent,
+    ) {
+        self.serial = Some(serial);
         self.key(&e);
     }
     fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {
@@ -303,6 +325,7 @@ impl ProvidesRegistryState for Shell {
 delegate_noop!(Shell: WpViewporter);
 delegate_noop!(Shell: WpViewport);
 delegate_noop!(Shell: WpFractionalScaleManagerV1);
+delegate_activation!(Shell, crate::shell::Ticket);
 delegate_compositor!(Shell);
 delegate_keyboard!(Shell);
 delegate_layer!(Shell);

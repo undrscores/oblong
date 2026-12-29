@@ -3,7 +3,7 @@
 A desktop shell for [uwc](https://github.com/undrscores/uwc), made of rectangles: plain untouched, and made to be tinkered
 with. It is black and moves its bar's contents about by a few px, because OLED monitors remember what stays.
 
-It is young. There is a bar, a launcher, a map of the canvas, and a panel for volume, brightness, HDR and night light; [docs/PLAN.md](docs/PLAN.md) says what comes next.
+It is young. There is a bar, a launcher, a map of the canvas, notifications, and a panel for volume, brightness, HDR and night light; [docs/PLAN.md](docs/PLAN.md) says what comes next.
 
 ## NixOS
 
@@ -46,6 +46,9 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | hold Mod, or the pointer at the top of the screen | the bar, while it is hidden |
 | Mod+D | the launcher: type a part of a name, or of what it does; arrows or Tab choose, Enter starts, Ctrl+W and Ctrl+U take back, Escape closes. What you use most comes first |
 | volume and brightness keys | they show a slider for a moment |
+| Mod+I, or a click on "missed" in the bar | the notifications you missed. Arrows choose, Enter opens, Delete removes, C clears all, D is do not disturb |
+| Mod+Shift+I, or a right click on "missed" | do not disturb: only urgent ones show, the others are in the list |
+| a click on a notification | what its program wants then, or else to its window. A right click: gone. While the pointer is on them they stay |
 | Mod+Shift+A, or a click on the volume | the controls: volume, speakers, microphone, brightness, HDR, night light. Pull, scroll or use the arrows; Enter, or a right click on a slider, switches |
 | scroll on the volume, right click | louder and softer, silent |
 | click a tag, right click | show it, show it as well |

@@ -54,6 +54,8 @@ pub struct Facts<'a> {
     pub broken: bool,
     /// And whether it is off.
     pub volume: Option<(f32, bool)>,
+    /// How many notifications were missed, and whether it is quiet.
+    pub notes: (usize, bool),
 }
 
 impl Facts<'_> {
@@ -113,6 +115,16 @@ impl Facts<'_> {
                 let k = &self.state.keyboard_layout;
                 let text = if k.count > 1 { k.name.clone() } else { String::new() };
                 (text, [uwc("layout next"), None, None, None])
+            }
+            "notifications" => {
+                let text = match self.notes {
+                    (0, false) => String::new(),
+                    (0, true) => "quiet".into(),
+                    (n, false) => format!("{n} missed"),
+                    (n, true) => format!("quiet, {n} missed"),
+                };
+                let does = |r| Some(Action::Oblong(r));
+                (text, [does(Request::Notifications), does(Request::Quiet(None)), None, None])
             }
             "volume" => {
                 let text = match self.volume {
@@ -232,6 +244,7 @@ mod tests {
             state: &state,
             custom: &HashMap::from([("me".into(), "hi".into())]),
             broken: false,
+            notes: (3, text.contains("quiet")),
             volume: Some((0.4, text.contains("quiet"))),
         };
         f.contents(&state.monitors[0], width, 1.0, &mut Fonts::new()).0
@@ -240,9 +253,11 @@ mod tests {
     #[test]
     fn shows_what_there_is() {
         let texts = |c: &[Cell]| c.iter().map(|c| c.text.clone()).collect::<Vec<_>>();
-        let c =
-            contents(r#"bar { center; right "zoom" "layout" "keyboard" "volume" "me"; custom "me" run="x"; }"#, 2000.0);
-        assert_eq!(texts(&c), ["1", "web", "4", c[3].text.as_str(), "50%", "vol 40%", "hi"]);
+        let c = contents(
+            r#"bar { center; right "zoom" "layout" "keyboard" "notifications" "volume" "me"; custom "me" run="x"; }"#,
+            2000.0,
+        );
+        assert_eq!(texts(&c), ["1", "web", "4", c[3].text.as_str(), "50%", "3 missed", "vol 40%", "hi"]);
         assert!(c[3].text.ends_with("on and on"), "without its new line");
         assert_eq!((c[0].background, c[2].background), (Some(Color::Accent), Some(Color::Urgent)));
         assert_eq!(c[1].does[0], Some(Action::Uwc("view 2".into())));

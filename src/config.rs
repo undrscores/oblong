@@ -133,6 +133,18 @@ pub struct Level {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+pub struct Notifications {
+    pub width: f32,
+    /// At which edges of the screen: left (-1), the middle (0) or right (1), and whether at the bottom.
+    pub position: (i8, bool),
+    pub timeout: Duration,
+    pub urgent_timeout: Duration,
+    /// How many show at once, and how many are kept.
+    pub most: usize,
+    pub history: usize,
+}
+
+#[derive(Clone, PartialEq, Debug)]
 pub struct Night {
     /// In kelvin.
     pub temperature: u32,
@@ -154,10 +166,11 @@ pub struct Config {
     pub controls: Controls,
     pub level: Level,
     pub night: Night,
+    pub notifications: Notifications,
 }
 
 /// What a bar can have without `custom`.
-pub const ITEMS: [&str; 7] = ["tags", "title", "clock", "zoom", "layout", "keyboard", "volume"];
+pub const ITEMS: [&str; 8] = ["tags", "title", "clock", "zoom", "layout", "keyboard", "volume", "notifications"];
 
 impl Default for Config {
     fn default() -> Self {
@@ -187,7 +200,7 @@ impl Default for Config {
                 shift: 4.0,
                 left: list(&["tags", "title"]),
                 center: list(&["clock"]),
-                right: list(&["zoom", "layout", "keyboard", "volume"]),
+                right: list(&["zoom", "layout", "keyboard", "notifications", "volume"]),
                 items,
             },
             canvas: Canvas { width: 720.0, height: 440.0, titles: true, tags: true, timeout: Duration::from_secs(10) },
@@ -200,6 +213,14 @@ impl Default for Config {
                 hdr_brightest: 400.0,
             },
             level: Level { width: 360.0, linger: Duration::from_millis(1500) },
+            notifications: Notifications {
+                width: 400.0,
+                position: (1, false),
+                timeout: Duration::from_secs(6),
+                urgent_timeout: Duration::from_secs(30),
+                most: 4,
+                history: 50,
+            },
             night: Night { temperature: 3500, schedule: None, fade: Duration::from_secs(1800) },
         }
     }
@@ -270,6 +291,14 @@ impl Setting<'_> {
             .and_then(Val::as_str)
             .and_then(time)
             .map_or_else(|| self.wants("a time, like \"200ms\", \"5s\" or \"2m\""), Ok)
+    }
+
+    fn corner(&self) -> R<(i8, bool)> {
+        let all = ["top-left", "top", "top-right", "bottom-left", "bottom", "bottom-right"];
+        match all.iter().position(|c| Some(*c) == self.one().and_then(Val::as_str)) {
+            Some(i) => Ok(((i % 3) as i8 - 1, i > 2)),
+            None => self.wants(&format!("one of {}", all.join(", "))),
+        }
     }
 
     /// "21:00" "7:00", or "never".
@@ -471,6 +500,21 @@ impl Config {
                         "width" => self.level.width = s.number(200.0, 10000.0)?,
                         "linger" => self.level.linger = s.time()?,
                         _ => return s.unknown("level"),
+                    }
+                }
+            }
+            "notifications" => {
+                only(0)?;
+                let c = &mut self.notifications;
+                for s in settings(n)? {
+                    match s.name {
+                        "width" => c.width = s.number(200.0, 10000.0)?,
+                        "position" => c.position = s.corner()?,
+                        "timeout" => c.timeout = s.time()?,
+                        "urgent-timeout" => c.urgent_timeout = s.time()?,
+                        "most" => c.most = s.number(1.0, 50.0)? as usize,
+                        "history" => c.history = s.number(1.0, 1000.0)? as usize,
+                        _ => return s.unknown("notifications"),
                     }
                 }
             }
