@@ -18,6 +18,8 @@ const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
 const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const SETTINGS: &str = "org.freedesktop.NetworkManager.Settings.Connection";
+/// A part of how a network is set up.
+const SECURITY: &str = "802-11-wireless-security";
 
 /// While the list is open: how often to look for networks.
 const SCAN: Duration = Duration::from_secs(12);
@@ -387,27 +389,50 @@ fn only_mine(s: &Service) -> Option<String> {
     Some(format!("user:{me}:"))
 }
 
+/// How a password is used there, in NetworkManager's words.
+fn how(net: &Net) -> &'static str {
+    if matches!(net.kind, Kind::Wifi { lock: Lock::Sae, .. }) {
+        "sae"
+    } else {
+        "wpa-psk"
+    }
+}
+
+/// Another password for a network that is known. The rest of how it is set up stays: you may have changed that.
+fn new_password(s: &Service, saved: &str, net: &Net, password: &str) -> zbus::Result<()> {
+    let answer = s.call(saved, SETTINGS, "GetSettings", &())?;
+    let mut all = answer.body().deserialize::<HashMap<String, Props>>()?;
+    with_password(&mut all, how(net), password);
+    s.call(saved, SETTINGS, "Update", &(all,)).map(drop)
+}
+
+fn with_password(all: &mut HashMap<String, Props>, how: &str, password: &str) {
+    let security = all.entry(SECURITY.into()).or_default();
+    // (Who has the password: NetworkManager itself, as without this.)
+    security.remove("psk-flags");
+    for (name, value) in [("key-mgmt", how), ("psk", password)] {
+        security.insert(name.into(), zbus::zvariant::Str::from(value).into());
+    }
+}
+
 /// The error, and whether it was likely the password.
 fn connect(s: &Service, net: &Net, typed: Option<&Secret>) -> Result<(), (String, bool)> {
     let failed = |e: zbus::Error| (plain(&e), false);
     let (device, point) = (object(net.device.as_ref()), object(net.point.as_ref()));
     let mut fresh = None;
-    // (With a new password it is set up anew: the old one was wrong.)
-    let answer = if let (true, None) = (net.known() || net.kind == Kind::Wired, typed) {
+    let answer = if net.known() || net.kind == Kind::Wired {
+        if let (Some(t), Some(saved)) = (typed, &net.saved) {
+            new_password(s, saved, net, t.text()).map_err(failed)?;
+        }
         s.call(ROOT, NM, "ActivateConnection", &(object(net.saved.as_ref()), &device, &point)).map_err(failed)?
     } else {
-        if let Some(old) = &net.saved {
-            let _ = s.call(old, SETTINGS, "Delete", &());
-        }
         let mut settings: HashMap<&str, HashMap<&str, Value>> = HashMap::new();
         if let Some(me) = only_mine(s) {
             settings.insert("connection", HashMap::from([("permissions", Value::from(vec![me]))]));
         }
-        if let (Some(t), Kind::Wifi { lock, .. }) = (typed, &net.kind) {
-            let how = if *lock == Lock::Sae { "sae" } else { "wpa-psk" };
-            let password = t.text();
-            let security = HashMap::from([("key-mgmt", Value::from(how)), ("psk", Value::from(password))]);
-            settings.insert("802-11-wireless-security", security);
+        if let Some(t) = typed {
+            let security = HashMap::from([("key-mgmt", Value::from(how(net))), ("psk", Value::from(t.text()))]);
+            settings.insert(SECURITY, security);
         }
         let a = s.call(ROOT, NM, "AddAndActivateConnection", &(settings, &device, &point)).map_err(failed)?;
         fresh = a.body().deserialize::<(OwnedObjectPath, OwnedObjectPath)>().ok();
@@ -472,6 +497,17 @@ mod tests {
         ];
         sort(&mut all);
         assert_eq!(all.iter().map(|n| &n.name[..]).collect::<Vec<_>>(), ["c", "mine", "strong", "weak", "v"]);
+    }
+
+    #[test]
+    fn a_new_password_leaves_the_rest() {
+        let v = |s: &str| OwnedValue::from(zbus::zvariant::Str::from(s.to_string()));
+        let ip = HashMap::from([("method".to_string(), v("manual"))]);
+        let old = HashMap::from([("key-mgmt".into(), v("sae")), ("psk-flags".into(), OwnedValue::from(1u32))]);
+        let mut all: HashMap<String, Props> = HashMap::from([("ipv4".into(), ip.clone()), (SECURITY.into(), old)]);
+        with_password(&mut all, "wpa-psk", "secret");
+        assert_eq!(all["ipv4"], ip);
+        assert_eq!(all[SECURITY], HashMap::from([("key-mgmt".into(), v("wpa-psk")), ("psk".into(), v("secret"))]));
     }
 
     #[test]

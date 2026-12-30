@@ -21,8 +21,10 @@ const PATIENCE: Duration = Duration::from_secs(5);
 pub struct Clips {
     pub manager: Option<ExtDataControlManagerV1>,
     device: Option<ExtDataControlDeviceV1>,
-    /// What was read arrives in the shell this way.
-    pub arrived: Option<Sender<Clip>>,
+    /// What was read arrives in the shell this way, with the number that it had.
+    pub arrived: Option<Sender<(u64, Clip)>>,
+    /// Of what was copied last: something large can take longer to read than what was copied after it.
+    last: u64,
     /// The newest first.
     all: Vec<Arc<Clip>>,
     /// What is in the clipboard now, if it is known.
@@ -52,12 +54,15 @@ impl Shell {
         }
     }
 
-    pub fn copied(&mut self, c: Clip) {
+    pub fn copied(&mut self, (number, c): (u64, Clip)) {
         let c = Arc::new(c);
-        self.clips.now = Some(c.clone());
         let keep = self.config.clipboard.keep;
         self.clips.all.retain(|a| a.kinds != c.kinds);
-        self.clips.all.insert(0, c);
+        let late = number != self.clips.last && !self.clips.all.is_empty();
+        self.clips.all.insert(usize::from(late), c.clone());
+        if !late {
+            self.clips.now = Some(c);
+        }
         self.clips.all.truncate(keep);
         self.dirty(Kind::List);
     }
@@ -65,13 +70,17 @@ impl Shell {
     /// Puts it into the clipboard.
     pub(super) fn copy(&mut self, kinds: Vec<(String, Vec<u8>)>) {
         if let Some(c) = Clip::new(kinds) {
-            self.copied(c);
-            self.offer();
+            self.copy_this(c);
         }
     }
 
     pub(super) fn copy_again(&mut self, c: &Arc<Clip>) {
-        self.copied((**c).clone());
+        self.copy_this((**c).clone());
+    }
+
+    fn copy_this(&mut self, c: Clip) {
+        self.clips.last += 1;
+        self.copied((self.clips.last, c));
         self.offer();
     }
 
@@ -95,6 +104,8 @@ impl Shell {
             return offer.destroy();
         }
         self.clips.now = None;
+        self.clips.last += 1;
+        let number = self.clips.last;
         let focused = self.state.windows.iter().find(|w| w.focused).map(|w| w.app_id.to_lowercase());
         let skip = &self.config.clipboard.skip;
         let secret = focused.is_some_and(|f| skip.iter().any(|s| f.contains(&s.to_lowercase())));
@@ -107,9 +118,10 @@ impl Shell {
             };
             let pipes: Vec<_> = kinds.into_iter().filter_map(ask).collect();
             std::thread::spawn(move || {
-                let all: Option<Vec<_>> = pipes.into_iter().map(|(k, p)| Some((k, read(p)?))).collect();
-                if let Some(c) = all.and_then(Clip::new) {
-                    let _ = to.send(c);
+                // (Without a kind that is too large, or that does not come.)
+                let all = pipes.into_iter().filter_map(|(k, p)| Some((k, read(p)?))).collect();
+                if let Some(c) = Clip::new(all) {
+                    let _ = to.send((number, c));
                 }
             });
         }
