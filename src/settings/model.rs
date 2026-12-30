@@ -175,7 +175,7 @@ const UWC: [(usize, &str, &[&str]); 18] = [
     (
         4,
         "Moving over the canvas",
-        &["pan-*", "zoom-*", "swipe-*", "edge-pan-*", "view-history-ms", "fit-*", "hot-zone-*"],
+        &["pan-*", "zoom", "zoom-*", "swipe-*", "edge-pan-*", "view-history-ms", "fit-*", "hot-zone-*"],
     ),
     (4, "Marks and names on it", &["offscreen-*", "title-*", "zone-*", "hint-*"]),
     (6, "How long things take", &["*-ms", "open-scale", "bounce", "layer-ms"]),
