@@ -7,7 +7,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
@@ -21,42 +21,92 @@ pub enum Ask {
 /// A monitor, and how bright it is or why that is not known.
 pub type Found = (String, Result<f32, String>);
 
+/// A monitor that is only just on does not answer for some seconds. So long after a failure it is asked again.
+const AGAIN: [Duration; 4] =
+    [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8)];
+
+/// What failed, and is tried again: how often it did, when that is, and to which level if it was to be set.
+struct Failed {
+    times: usize,
+    at: Instant,
+    set: Option<f32>,
+}
+
 pub fn start(to: Sender<Found>) -> mpsc::Sender<Ask> {
     let (ask, asked) = mpsc::channel::<Ask>();
-    std::thread::spawn(move || {
-        let system = System { sys: "/sys".into(), dev: "/dev".into() };
-        let mut known: HashMap<String, Light> = HashMap::new();
-        while let Ok(first) = asked.recv() {
-            // A slider asks faster than a monitor answers: only the last counts.
-            let (mut look, mut set) = (None, HashMap::new());
-            for a in std::iter::once(first).chain(std::iter::from_fn(|| asked.try_recv().ok())) {
-                match a {
-                    Ask::Look(all) => look = Some(all),
-                    Ask::Set(name, level) => drop(set.insert(name, level)),
+    let system = System { sys: "/sys".into(), dev: "/dev".into() };
+    std::thread::spawn(move || serve(&system, &asked, &AGAIN, &|f| to.send(f).is_ok()));
+    ask
+}
+
+/// Until nobody listens any more.
+fn serve(system: &System, asked: &mpsc::Receiver<Ask>, again: &[Duration], tell: &dyn Fn(Found) -> bool) {
+    let mut known: HashMap<String, Light> = HashMap::new();
+    let mut failed: HashMap<String, Failed> = HashMap::new();
+    loop {
+        let next = failed.values().map(|f| f.at).min();
+        let first = match next.map(|t| asked.recv_timeout(t.saturating_duration_since(Instant::now()))) {
+            None => asked.recv().map(Some).map_err(|_| ()),
+            Some(Err(mpsc::RecvTimeoutError::Timeout)) => Ok(None),
+            Some(r) => r.map(Some).map_err(|_| ()),
+        };
+        let Ok(first) = first else { return };
+        // A slider asks faster than a monitor answers: only the last counts.
+        let mut todo: HashMap<String, (Option<f32>, usize)> = HashMap::new();
+        for a in first.into_iter().chain(std::iter::from_fn(|| asked.try_recv().ok())) {
+            match a {
+                Ask::Look(all) => {
+                    failed.retain(|name, _| all.contains(name));
+                    for n in all {
+                        todo.entry(n).or_default();
+                    }
                 }
-            }
-            for (name, level) in set {
-                let done = match known.get_mut(&name) {
-                    Some(l) => l.set(level),
-                    None => Err("it was not there a moment ago".into()),
-                };
-                if let Err(e) = done {
-                    let _ = to.send((name, Err(e)));
-                }
-            }
-            for name in look.into_iter().flatten() {
-                let found = system.find(&name).and_then(|mut l| {
-                    let level = l.get()?;
-                    known.insert(name.clone(), l);
-                    Ok(level)
-                });
-                if to.send((name, found)).is_err() {
-                    return;
-                }
+                Ask::Set(name, level) => drop(todo.insert(name, (Some(level), 0))),
             }
         }
-    });
-    ask
+        // (What it was to be set to is still wanted when somebody only looks.)
+        let now = Instant::now();
+        for (name, f) in &failed {
+            match todo.get_mut(name) {
+                Some(t) if t.0.is_none() => t.0 = f.set,
+                None if f.at <= now => drop(todo.insert(name.clone(), (f.set, f.times))),
+                _ => (),
+            }
+        }
+        for (name, (set, times)) in todo {
+            failed.remove(&name);
+            let find = || {
+                let mut l = system.find(&name)?;
+                let level = l.get()?;
+                Ok((l, level))
+            };
+            let done = match (set, known.get_mut(&name)) {
+                (Some(level), Some(l)) => l.set(level).map(|()| None),
+                _ => find().and_then(|(mut l, is)| {
+                    set.map_or(Ok(()), |level| l.set(level))?;
+                    known.insert(name.clone(), l);
+                    Ok(Some(set.unwrap_or(is)))
+                }),
+            };
+            let more = done.as_ref().err().and(again.get(times));
+            if let Some(wait) = more {
+                failed.insert(name.clone(), Failed { times: times + 1, at: Instant::now() + *wait, set });
+            }
+            let told = match done {
+                Ok(None) => true, // (as it was told already when it was asked for)
+                Ok(Some(level)) => tell((name, Ok(level))),
+                // (One that did answer before may only be waking up.)
+                Err(_) if more.is_some() && known.contains_key(&name) => true,
+                Err(e) => {
+                    known.remove(&name);
+                    tell((name, Err(e)))
+                }
+            };
+            if !told {
+                return;
+            }
+        }
+    }
 }
 
 /// For `oblong doctor`, which has the time to wait for it.
@@ -271,6 +321,32 @@ mod tests {
         m[9] = 51;
         assert_eq!(answer(&m), None, "damaged on the way");
         assert_eq!(answer(&[0x6e, 0x80, 0xbe, 0, 0, 0, 0, 0, 0, 0, 0]), None, "it is not ready");
+    }
+
+    #[test]
+    fn one_that_is_only_just_on_is_asked_again() {
+        let root = std::env::temp_dir().join(format!("oblong-again-{}", std::process::id()));
+        let light = root.join("sys/class/backlight/a");
+        let file = |name: &str, text: &str| {
+            fs::create_dir_all(&light).unwrap();
+            fs::write(light.join(name), text).unwrap();
+        };
+        let system = System { sys: root.join("sys"), dev: root.join("dev") };
+        let ((ask, asked), (tell, told)) = (mpsc::channel(), mpsc::channel());
+        let again = [Duration::from_millis(10); 200];
+        let t = std::thread::spawn(move || serve(&system, &asked, &again, &|f| tell.send(f).is_ok()));
+        let hear = || told.recv_timeout(Duration::from_secs(5)).unwrap().1;
+        ask.send(Ask::Look(vec!["eDP-1".into()])).unwrap();
+        assert!(hear().is_err() && hear().is_err());
+        for (name, text) in [("type", "raw"), ("max_brightness", "200"), ("brightness", "50")] {
+            file(name, text);
+        }
+        while hear() != Ok(0.25) {}
+        // (Nothing more to ask.)
+        assert!(told.recv_timeout(Duration::from_millis(50)).is_err());
+        drop(ask);
+        t.join().unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
