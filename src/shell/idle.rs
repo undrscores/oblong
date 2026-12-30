@@ -32,10 +32,12 @@ pub struct Idle {
 
 impl Shell {
     pub(super) fn turn_idle(&mut self) {
+        // (The dimming and the lock screen would be in the film.)
+        let films = self.recording();
         let (c, idle) = (&self.config.idle, &mut self.idle);
         idle.before_sleep.store(c.before_sleep, Ordering::Relaxed);
         let mut wanted = Vec::new();
-        if !self.timers.awake() && !in_use(&self.state, c) {
+        if !self.timers.awake() && !films && !in_use(&self.state, c) {
             let all = [(What::Dim, c.dim), (What::Lock, c.lock), (What::ScreenOff, c.screen_off)];
             wanted.extend(all.into_iter().filter_map(|(what, after)| Some((what, after?))));
         }

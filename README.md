@@ -118,10 +118,10 @@ the files.
 ## Locking
 
 After 4 minutes without use the screen is dimmed as a warning, after 5 it is locked, and after 6 it is off; `idle { }`
-in the config changes that. Not while a film asks for it, and not while a fullscreen window shows: uwc does not see a
-gamepad. (To have that for some programs only: `idle { fullscreen true; awake "mpv" "steam_app_*"; }`, which counts
-their windows as use while they are on the screen, fullscreen or not.) Before the computer sleeps, and for
-`loginctl lock-session`, it is locked too.
+in the config changes that. Not while a film asks for it or `oblong record` makes one, and not while a fullscreen window
+shows: uwc does not see a gamepad. (To have that for some programs only: `idle { fullscreen true; awake "mpv"
+"steam_app_*"; }`, which counts their windows as use while they are on the screen, fullscreen or not.) Before the
+computer sleeps, and for `loginctl lock-session`, it is locked too.
 
 `oblong lock` is a process of its own, and returns when the screen is locked. If it crashes it is started again, and uwc
 shows nothing until the password was right. PAM says whether it is, with the rules in `/etc/pam.d/oblong` (the NixOS

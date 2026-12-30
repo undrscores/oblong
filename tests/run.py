@@ -1377,7 +1377,7 @@ def greet():
 
 def idle():
     """Nobody is there: dim, lock, screen off."""
-    start('idle { dim "2s"; lock "5s"; }; lock { screen-off "2s"; }')
+    start('idle { dim "2s"; lock "5s"; }; lock { screen-off "2s"; }; record { program "sleep 60"; }')
     i = window("Film", 100, 100, 300, 200)
     grey = lambda: px(W - 60, H - 60)
     move(640, 700)
@@ -1391,6 +1391,10 @@ def idle():
     stays("not while a film fills the screen", lambda: (panels("dim"), lockers()), ([], []), 3)
     uwc(f"unfullscreen {i}")
     check("then it is dimmed", lambda: len(panels("dim")), 1)
+    oblong("record", "screen"), move(645, 700)
+    stays("nor while one is made: it would be in it", lambda: (panels("dim"), lockers()), ([], []), 3)
+    oblong("record")
+    check("until it is done", lambda: len(panels("dim")), 1)
     move(650, 700)
     oblong("set", 'idle { fullscreen true; awake "uwc.*"; }')
     stays("nor while a program that the config names is to be seen", lambda: panels("dim"), [], 3)
