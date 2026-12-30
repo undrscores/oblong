@@ -12,6 +12,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
@@ -51,6 +52,8 @@ use crate::uwc::{News, Uwc};
 
 /// What the screen says on its standard output when it is there.
 const LOCKED: &str = "locked";
+/// The screen has been there.
+static SHOWN: AtomicBool = AtomicBool::new(false);
 /// How the screen ends when starting it again is no use: it is not locked, or uwc is gone.
 const NO_USE: u8 = 3;
 
@@ -228,13 +231,20 @@ pub fn screen(file: Option<PathBuf>, greet: bool) -> ExitCode {
     // No picture of the memory in a crash report, and no debugger from another program of this user.
     // SAFETY: only sets a flag of this process.
     unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
-    match show(file, greet) {
-        Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::from(NO_USE),
-        Err(e) => {
-            complain(&e.to_string());
-            ExitCode::from(NO_USE)
-        }
+    let end = show(file, greet);
+    if let Err(e) = &end {
+        complain(&e.to_string());
+    }
+    ExitCode::from(code(end.ok(), SHOWN.load(Relaxed)))
+}
+
+/// How the screen ends. `unlocked` is None for a mistake: a reason to start another one if it was there already, since
+/// uwc still shows nothing. (Is uwc itself gone, the next one is not there, and it ends.)
+fn code(unlocked: Option<bool>, shown: bool) -> u8 {
+    match unlocked {
+        Some(true) => 0,
+        None if shown => 1,
+        _ => NO_USE,
     }
 }
 
@@ -516,6 +526,7 @@ fn draw(p: &mut Paper, (w, h): (f32, f32), words: &Words, minute: i64, c: &Confi
 
 impl SessionLockHandler for Screen {
     fn locked(&mut self, _: &Connection, _: &QueueHandle<Self>, _: SessionLock) {
+        SHOWN.store(true, Relaxed);
         if self.greet.is_some() {
             return;
         }
@@ -760,6 +771,12 @@ mod tests {
         }
         assert!((450..550).contains(&left) && (450..550).contains(&top));
         assert_eq!(corner(from, (0.0, 0.0)), (0.0, 0.0));
+    }
+
+    #[test]
+    fn another_one_comes_only_if_that_helps() {
+        assert_eq!((code(Some(true), true), code(Some(false), true), code(Some(false), false)), (0, NO_USE, NO_USE));
+        assert_eq!((code(None, false), code(None, true)), (NO_USE, 1));
     }
 
     #[test]

@@ -3,6 +3,8 @@
 A desktop shell for [uwc](https://github.com/undrscores/uwc), made of rectangles: plain untouched, and made to be tinkered
 with. It is black and moves its bar's contents about by a few px, because OLED monitors remember what stays.
 
+![The launcher, over a canvas with terminals](docs/launcher.png)
+
 It is young. [docs/PLAN.md](docs/PLAN.md) says what there is and what comes next.
 
 ## NixOS
@@ -71,6 +73,8 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | on the map, with the pointer | click a window, a place or the name of a zone to go there; drag a window to move it, onto a tag to send it there; drag beside the windows, or anywhere with the right button, to move the view; scroll to zoom |
 | on the map, with the keyboard | Tab goes from one to the next and Enter goes there; arrows or HJKL move the view, 1-9 show a tag, Alt+1-9 a bookmark, A shows everything. Z gives what the screen shows now a name: a zone. X takes it away |
 | in every panel | arrows, HJKL or Tab choose, Enter does it, Delete or X takes away, Escape closes. Where text is typed, letters do that with Ctrl |
+
+![The map of the canvas](docs/canvas.png)
 
 The keys come from a line in `~/.config/uwc/config.kdl` (on NixOS; elsewhere, the path of the file in this repository).
 With the second line the canvas and uwc's windows look like oblong too, black with thin lines:
@@ -190,6 +194,9 @@ BlueZ, access to the monitor's brightness, who shows notifications) and says wha
 costs only that one thing: the rest goes on. What oblong itself has to say is in `journalctl --user -u oblong`.
 
 ## Make it yours
+
+When oblong itself is started again (`systemctl --user restart oblong`, after an update), the programs that you started
+stay, and so do timers, staying awake, do not disturb, the notifications that you missed and a film that is being made.
 
 `~/.config/oblong/config.kdl` is read again when you save it; [config.def.kdl](config.def.kdl) has every option.
 

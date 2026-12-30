@@ -38,6 +38,17 @@ pub struct Cell {
     pub at: Rect,
 }
 
+impl Cell {
+    /// Where the pointer is on it, when all is moved by `shift`: what is at an end of the bar is there to the very end,
+    /// for a pointer that is thrown into the corner.
+    pub fn reach(&self, shift: f32, width: f32) -> Rect {
+        let (left, right) = (self.at.x, self.at.x + self.at.w);
+        let from = if left <= 0.0 { 0.0 } else { left + shift };
+        let to = if right >= width { width } else { right + shift };
+        Rect::new(from, self.at.y, to - from, self.at.h)
+    }
+}
+
 /// All of a bar, to see whether it has to be drawn again.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Contents(pub Vec<Cell>);
@@ -285,7 +296,7 @@ pub fn draw(
     }
     for c in &contents.0 {
         let at = Rect { x: c.at.x + shift, ..c.at };
-        let hover = on.is_some_and(|p| at.has(p)) && c.does.iter().any(Option::is_some);
+        let hover = on.is_some_and(|p| c.reach(shift, size.w).has(p)) && c.does.iter().any(Option::is_some);
         if let Some(b) = c.background.or(hover.then_some(Color::Line)) {
             p.fill(at, color(b));
         }
@@ -366,6 +377,19 @@ mod tests {
                 let clock = c.iter().find(|c| c.text.contains(':')).unwrap();
                 assert!((clock.at.x + clock.at.w / 2.0 - width / 2.0).abs() <= 1.0, "in the middle");
             }
+        }
+    }
+
+    #[test]
+    fn the_corners_belong_to_what_is_there() {
+        let c = contents(r#"bar { left "tags"; center; right "clock"; }"#, 1000.0);
+        let at = |x: f32, shift: f32| c.iter().position(|c| c.reach(shift, 1000.0).has((x, 5.0)));
+        let last = Some(c.len() - 1);
+        for shift in [-4.0, 0.0, 4.0] {
+            assert_eq!((at(0.0, shift), at(999.5, shift)), (Some(0), last), "{shift}");
+            // Between two there is no gap, and nothing is of both.
+            let edge = c[1].at.x + shift;
+            assert_eq!((at(edge - 0.5, shift), at(edge + 0.5, shift)), (Some(0), Some(1)));
         }
     }
 

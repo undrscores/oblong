@@ -13,6 +13,7 @@ mod power;
 mod record;
 mod services;
 mod shots;
+mod stays;
 mod timers;
 
 use std::collections::HashMap;
@@ -153,6 +154,7 @@ pub struct Shell {
     battery: Option<crate::battery::Battery>,
     calendar: Option<services::Month>,
     timers: timers::Timers,
+    stays: stays::Stays,
     /// Where in the bar the click is that is being handled.
     near: Option<f32>,
     /// Whether it asks here.
@@ -247,6 +249,7 @@ impl Shell {
             battery: None,
             calendar: None,
             timers: timers::Timers::default(),
+            stays: stays::Stays::default(),
             near: None,
             polkit: false,
             checks: None,
@@ -715,7 +718,8 @@ impl Shell {
 
     fn cell_at(&self, at: &At) -> Option<&bar::Cell> {
         let (contents, _) = self.contents.get(&at.output)?;
-        contents.0.iter().find(|c| c.at.has((at.p.0 - self.shift(), at.p.1)))
+        let width = self.panels.iter().find(|p| p.kind == Kind::Bar && p.output == at.output)?.size.0;
+        contents.0.iter().find(|c| c.reach(self.shift(), width).has(at.p))
     }
 
     fn on_cell(&mut self, at: &At, which: usize) {
@@ -772,7 +776,9 @@ impl Shell {
 
     /// How far the bar's contents are to the right of where they belong.
     fn shift(&self) -> f32 {
-        let most = self.config.bar.shift.min(self.config.padding) as u64;
+        // (No further than there is room beside the text of what is at the edge.)
+        let paddings = self.config.bar.items.values().filter_map(|i| i.look.padding);
+        let most = paddings.fold(self.config.padding, f32::min).min(self.config.bar.shift) as u64;
         if !self.always() || most == 0 {
             return 0.0;
         }
@@ -994,6 +1000,7 @@ impl Shell {
         self.at.take_if(|a| !self.panels.iter().any(|p| p.kind == a.kind && p.output == a.output));
         self.ask_customs(now, &mut wake);
         self.draw(qh, &mut wake);
+        self.write_down();
         wake.0.map(|t| t.saturating_duration_since(Instant::now()))
     }
 

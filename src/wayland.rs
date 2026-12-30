@@ -91,6 +91,7 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     shell.profiles.it = Some(crate::profiles::start(hear(&handle, Shell::profile)?));
     crate::battery::start(hear(&handle, Shell::powered)?);
     let failed = hear(&handle, Shell::say)?;
+    shell.go_on();
     shell.idle.notifier = notifier;
     shell.idle.failed = Some(failed.clone());
     crate::session::start(file.clone(), shell.idle.before_sleep.clone(), failed);

@@ -1,6 +1,7 @@
 //! Films of the screen. Another program makes them (wf-recorder, or gpu-screen-recorder): oblong starts it, shows that it
 //! runs, and ends it.
 
+use super::stays::Film;
 use super::*;
 use crate::config;
 
@@ -12,12 +13,62 @@ pub struct Record {
 }
 
 struct On {
-    pid: u32,
+    film: Film,
     since: Instant,
-    file: PathBuf,
+}
+
+/// When a process began, in the kernel's own count; None: it is not there.
+fn began(pid: u32) -> Option<u64> {
+    // (The name before it may have anything in it, but no last bracket. A zombie has ended too.)
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let mut words = stat.rsplit_once(')')?.1.split_whitespace();
+    let state = words.next()?;
+    words.nth(18).filter(|_| state != "Z")?.parse().ok()
 }
 
 impl Record {
+    pub(super) fn film(&self) -> Option<Film> {
+        self.on.as_ref().map(|on| on.film.clone())
+    }
+
+    /// One that the oblong before this one began.
+    pub(super) fn go_on(&mut self, film: &Film) {
+        if began(film.pid) != Some(film.began) {
+            return;
+        }
+        let ran = (jiff::Timestamp::now().as_millisecond() - film.since).max(0) as u64;
+        let now = Instant::now();
+        let since = now.checked_sub(Duration::from_millis(ran)).unwrap_or(now);
+        self.on = Some(On { film: film.clone(), since });
+        self.watch(film, None);
+    }
+
+    /// Tells the shell when it has ended.
+    fn watch(&self, film: &Film, child: Option<std::process::Child>) {
+        let (done, pid, said) = (self.done.clone(), film.pid, film.said.clone());
+        std::thread::spawn(move || {
+            let right = match child {
+                Some(mut c) => c.wait().is_ok_and(|s| s.success()),
+                // (Not a child of this oblong: nobody tells it how that went.)
+                None => {
+                    let id = rustix::process::Pid::from_raw(pid as i32);
+                    let end =
+                        id.and_then(|i| rustix::process::pidfd_open(i, rustix::process::PidfdFlags::empty()).ok());
+                    if let Some(end) = end {
+                        let mut on = [rustix::event::PollFd::new(&end, rustix::event::PollFlags::IN)];
+                        while rustix::event::poll(&mut on, None) == Err(rustix::io::Errno::INTR) {}
+                    }
+                    true
+                }
+            };
+            let text = std::fs::read(&said).unwrap_or_default();
+            let _ = std::fs::remove_file(&said);
+            let text = String::from_utf8_lossy(&text);
+            let last = text.lines().rfind(|l| !l.trim().is_empty()).unwrap_or_default().to_string();
+            let _ = done.map(|d| d.send((pid, right, last)));
+        });
+    }
+
     /// For the bar: how long it runs already.
     pub(super) fn text(&self, now: Instant, wake: &mut Wake) -> String {
         let Some(on) = &self.on else { return String::new() };
@@ -46,45 +97,41 @@ impl Shell {
         let part = part.map(|r| (x + r.x.round() as i32, y + r.y.round() as i32, even(r.w) as i32, even(r.h) as i32));
         let hears = self.sound.as_ref().and_then(|s| Some(s.output.used()?.name.clone())).filter(|_| c.sound);
         let mut run = command(c, output, part, &file, hears.as_deref())?;
-        // (What it says is only of interest when it fails. It is a group of its own, to end all of it.)
-        let said = Stdio::piped();
+        // (What it says is only of interest when it fails. In a file: a pipe would end with this oblong, and the film
+        // with it. It is a group of its own, to end all of it.)
+        let since = jiff::Timestamp::now().as_millisecond();
+        let said = crate::ipc::path()?.with_file_name(format!("oblong-film-{since}"));
+        let out = std::fs::File::create(&said).map_err(|e| format!("{}: {e}", said.display()))?;
         let child = std::os::unix::process::CommandExt::process_group(&mut run, 0)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(said)
+            .stderr(out)
             .spawn();
-        let mut child = child.map_err(|e| format!("cannot start the recording: {e}"))?;
+        let child = child.map_err(|e| {
+            let _ = std::fs::remove_file(&said);
+            format!("cannot start the recording: {e}")
+        })?;
         let pid = child.id();
-        self.record.on = Some(On { pid, since: Instant::now(), file });
-        let done = self.record.done.clone();
-        std::thread::spawn(move || {
-            use std::io::{BufRead, BufReader};
-            let mut last = String::new();
-            for l in child.stderr.take().map(BufReader::new).into_iter().flat_map(|r| r.lines().map_while(Result::ok)) {
-                if !l.trim().is_empty() {
-                    last = l;
-                }
-            }
-            let right = child.wait().is_ok_and(|s| s.success());
-            let _ = done.map(|d| d.send((pid, right, last)));
-        });
+        let film = Film { pid, began: began(pid).unwrap_or(0), since, file, said };
+        self.record.watch(&film, Some(child));
+        self.record.on = Some(On { film, since: Instant::now() });
         Ok(())
     }
 
     /// It writes the end of the file, and then it is gone.
     pub(super) fn stop_recording(&mut self) {
-        if let Some(pid) = self.record.on.as_ref().and_then(|on| rustix::process::Pid::from_raw(on.pid as i32)) {
+        if let Some(pid) = self.record.on.as_ref().and_then(|on| rustix::process::Pid::from_raw(on.film.pid as i32)) {
             let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::INT);
         }
     }
 
     pub fn recorded(&mut self, (pid, right, said): (u32, bool, String)) {
-        let Some(on) = self.record.on.take_if(|on| on.pid == pid) else { return };
-        let there = on.file.metadata().is_ok_and(|m| m.len() > 0);
+        let Some(on) = self.record.on.take_if(|on| on.film.pid == pid) else { return };
+        let there = on.film.file.metadata().is_ok_and(|m| m.len() > 0);
         if there {
-            let name = on.file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let name = on.film.file.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let but = if right { "" } else { ", which may have no end" };
-            self.tell(format!("{name}{but}. Click to open it"), Some(on.file));
+            self.tell(format!("{name}{but}. Click to open it"), Some(on.film.file));
         } else {
             let why = if said.is_empty() { "it made no file".into() } else { said };
             self.say(format!("nothing was recorded: {why}"));

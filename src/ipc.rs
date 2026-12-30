@@ -200,7 +200,7 @@ fn until(clock: &str, now: &jiff::Zoned) -> Option<Duration> {
 }
 
 /// One for each uwc.
-fn path() -> Result<PathBuf, String> {
+pub fn path() -> Result<PathBuf, String> {
     let set = |name: &str| std::env::var_os(name).ok_or(format!("{name} is not set: is this a session of uwc?"));
     let display = set("WAYLAND_DISPLAY")?;
     let display = PathBuf::from(&display).file_name().unwrap_or(&display).to_string_lossy().into_owned();

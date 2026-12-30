@@ -71,8 +71,8 @@ def clean():
     shutil.rmtree(DIR, ignore_errors=True)
 
 
-def start(config="", before=lambda: None):
-    """An X screen, uwc in it, and oblong."""
+def start(config="", before=lambda: None, screens=None):
+    """An X screen, uwc in it, and oblong. `screens`: uwc on monitors that nobody sees, "1000x600,800x600"."""
     global DIR, env, log
     DIR = tempfile.mkdtemp(prefix="oblong-test-")
     log = open(DIR + "/log", "a")
@@ -91,9 +91,9 @@ def start(config="", before=lambda: None):
     env.update(DBUS_SESSION_BUS_ADDRESS=f"unix:path={DIR}/no-bus", DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={DIR}/no-bus")
     env.pop("WAYLAND_DISPLAY", None)
     write("uwc.kdl", "options { open-ms 0; view-ms 0; root-color \"#406040\"; }\n")
-    spawn([UWC, "-c", DIR + "/uwc.kdl"])
+    spawn([UWC, "-c", DIR + "/uwc.kdl"] + (["--headless", screens] if screens else []))
     connect()
-    poll(lambda: px(640, 400) == (0x40, 0x60, 0x40))
+    screens or poll(lambda: px(640, 400) == (0x40, 0x60, 0x40))
     if config is not None:
         write("config/oblong/config.kdl", config)
     before()
@@ -1157,6 +1157,72 @@ def lock():
     check("without uwc they end", lambda: lockers() + lockers("--hold"), [])
 
 
+def again():
+    """oblong crashes and is started again: what went on goes on."""
+    def bus():
+        spawn(["dbus-daemon", "--session", "--nofork", f"--address=unix:path={DIR}/run/bus"], stdout=subprocess.DEVNULL)
+        env.update(DBUS_SESSION_BUS_ADDRESS=f"unix:path={DIR}/run/bus")
+        poll(lambda: os.path.exists(DIR + "/run/bus"))
+        write("film", "trap 'echo end >> \"$FILE\"; exit' INT; echo begin > \"$FILE\"; while [ -e \"$0\" ]; do sleep 0.1; echo working >&2; done\n")
+        os.mkdir(DIR + "/films")
+        write("config/oblong/config.kdl", f'record {{ program "sh {DIR}/film"; folder "{DIR}/films"; }}\nnotifications {{ timeout "1s"; }}')
+    start(before=bus)
+    program = started[-1]
+    texts, all_ = lambda: " ".join(bar() or []), lambda: json.loads(oblong("state").stdout)
+    films = lambda: [open(f"{DIR}/films/{f}").read().split() for f in os.listdir(DIR + "/films")]
+    said = lambda: [f for f in os.listdir(DIR + "/run") if f.startswith("oblong-film")]
+    oblong("timer", "1h", "tea"), oblong("timer", "20s", "eggs"), oblong("awake", "2h"), oblong("record")
+    poll(lambda: subprocess.run(["notify-send", "-a", "Mail", "Hello", "you"], env=env).returncode == 0)
+    check("a notification that was missed", lambda: "1 missed" in texts())
+    oblong("quiet", "on")
+    everything = lambda: [w for w in ("rec 0:", "eggs", "awake 2h 00m", "quiet, 1 missed") if w not in texts()]
+    check("all of it", everything, [])
+    check("it films", films, [["begin"]])
+
+    program.kill(), program.wait()
+    spawn([OBLONG], env={k: v for k, v in env.items() if k != "DISPLAY"})
+    check("another one", lambda: oblong("state").returncode, 0)
+    check("everything is still there", everything, [])
+    check("both timers", lambda: [l.split()[-1] for l in oblong("timer").stdout.splitlines()], ["eggs", "tea"])
+    check("the text of what was missed", lambda: [(n["summary"], n["showing"]) for n in all_()["notifications"]], [("Hello", False)])
+    stays("still one film", films, [["begin"]])
+    oblong("record")
+    check("which can be ended", films, [["begin", "end"]])
+    check("and it says so", lambda: "rec 0:" in texts(), False)
+    check("nothing is left of it", said, [])
+    check("nobody else can read that", lambda: [oct(os.stat(f"{DIR}/run/{f}").st_mode)[-3:] for f in os.listdir(DIR + "/run") if f.endswith(".json")], ["600"])
+
+
+def monitors():
+    """Monitors that are plugged in and out, also while the screen is locked."""
+    start(screens="1000x600,800x600")
+    names = lambda: sorted(m["name"] for m in uwc("state")["monitors"])
+    bars = lambda: sorted((p["monitor"], p["width"]) for p in panels("bar"))
+    one, two = ("HEADLESS-1", 1000), ("HEADLESS-2", 800)
+
+    def now(*lines):
+        write("uwc.kdl", "options { view-ms 0; }\n" + "\n".join(lines))
+    check("a bar on both", bars, [one, two])
+    now('monitor "HEADLESS-1" { off }')
+    check("one is gone", bars, [two])
+    now('monitor "HEADLESS-2" { scale 2.0; }')
+    check("it is back, and the other one's is as wide as it is", bars, [one, ("HEADLESS-2", 400)])
+    now('monitor "HEADLESS-1" { off }', 'monitor "HEADLESS-2" { off }')
+    check("both gone", bars, [])
+    now()
+    check("both back", bars, [one, two])
+
+    check("locked", lambda: oblong("lock").returncode, 0)
+    screen, refused = lockers(), lambda: "locked" in uwc("action focus-next-window").get("error", "")
+    for lines, there in [(['monitor "HEADLESS-1" { off }'], ["HEADLESS-2"]), ([], ["HEADLESS-1", "HEADLESS-2"]),
+                         (['monitor "HEADLESS-1" { off }', 'monitor "HEADLESS-2" { off }'], []),
+                         (['monitor "HEADLESS-1" { scale 1.5; }'], ["HEADLESS-1", "HEADLESS-2"])]:
+        now(*lines)
+        check(f"monitors: {len(there)}", names, there)
+        key(30, True), key(30, False)
+        stays("still locked, by the same lock screen", lambda: (refused(), lockers()), (True, screen), 0.3)
+
+
 def greet():
     """The login screen, with a greetd that is not one."""
     start()
@@ -1211,6 +1277,7 @@ def greet():
     asked.clear()
     tap(a, b, c, enter)
     check("a right one, and something to read", lambda: [m.get("response") for m in asked], [None, "abc", None])
+    settled(lambda: shot().tobytes()) # (what is typed before it asks is not for it)
     tap(2, 3)
     picture("greet-code")
     tap(enter)
@@ -1501,7 +1568,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, lock, greet, idle, power, config, settings, scale]
+ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, lock, monitors, greet, idle, power, again, config, settings, scale]
 
 
 def one(name):
