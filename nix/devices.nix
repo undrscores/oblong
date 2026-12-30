@@ -151,9 +151,9 @@ testers.runNixOSTest {
     machine.send_key("ret")
     answer("Without address")
     # (It has answered: that it wants the newer way with passwords is known from there.)
-    oblong('.list.rows | any(.text == "Without address")')
+    oblong('.list.letters == 0 and (.list.rows | any(.text == "Without address"))', 120)
     answer("battery staple")
-    oblong('.list.note == "Without address: it lets you in, but gives no address"', 90)
+    oblong('.list.note == "Without address: it lets you in, but gives no address"', 120)
     machine.screenshot("network")
     # One that is known asks for nothing.
     choose("Home")

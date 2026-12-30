@@ -84,18 +84,18 @@ impl Greet {
     }
 
     pub fn who(&self) -> &str {
-        self.users.get(self.user).map_or("nobody can log in here", |u| u)
+        self.users.get(self.user).map_or(t!("nobody can log in here"), |u| u)
     }
 
     pub fn session(&self) -> &str {
-        self.sessions.get(self.session).map_or("no sessions in $XDG_DATA_DIRS/wayland-sessions", |s| &s.name)
+        self.sessions.get(self.session).map_or(t!("no sessions in $XDG_DATA_DIRS/wayland-sessions"), |s| &s.name)
     }
 
     /// What the keys do, in two lines.
     pub fn help(&self) -> [String; 2] {
-        let user = if self.users.len() > 1 { "Up, Down: another user    " } else { "" };
-        let session = if self.sessions.len() > 1 { "Tab: another session" } else { "" };
-        let end = "F11: restart    F12: shut down".into();
+        let user = if self.users.len() > 1 { t!("Up, Down: another user    ") } else { "" };
+        let session = if self.sessions.len() > 1 { t!("Tab: another session") } else { "" };
+        let end = t!("F11: restart    F12: shut down").to_string();
         if user.len() + session.len() == 0 {
             [end, String::new()]
         } else {
@@ -122,7 +122,7 @@ impl Greet {
     /// Asks greetd about it, and has it start the session when this ends.
     pub fn check(&self, typed: Secret, say: Sender<Said>, answers: Receiver<Secret>) {
         let (Some(user), Some(s)) = (self.users.get(self.user), self.sessions.get(self.session)) else {
-            return drop(say.send(Said::Wrong("there is nothing to log in to".into())));
+            return drop(say.send(Said::Wrong(t!("there is nothing to log in to").into())));
         };
         let command = s.command().iter().map(|w| quoted(w)).collect::<Vec<_>>().join(" ");
         let id = s.id.trim_end_matches(".desktop");
@@ -191,7 +191,7 @@ fn ask(
             }
             Answer::Error { error_type, description } => {
                 let _ = say_to(&mut greetd, br#"{"type":"cancel_session"}"#);
-                return Err(if error_type == "auth_error" { "wrong password".into() } else { description });
+                return Err(if error_type == "auth_error" { t!("wrong password").into() } else { description });
             }
             Answer::AuthMessage { auth_message_type: kind, auth_message: text } => {
                 let text = text.trim().to_string();

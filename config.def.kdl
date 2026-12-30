@@ -13,6 +13,7 @@ colors {                        // "#rgb", "#rrggbb" or "#rrggbbaa"
     line "#2c2c2c"              // borders, and what the pointer is on
 }
 
+language "system"               // of what oblong says: "system" (as LANG has it), or one of "en", "nl", "de", "fr", "es"
 font "system" size=13           // "system", "monospace", or the name of a font
 border 1                        // of panels, in px; 0 for none
 padding 10                      // left and right of a text

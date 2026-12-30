@@ -274,7 +274,7 @@ pub fn draw(p: &mut Paper, s: &State, m: &Monitor, c: &Config, uwc: Rgba, size: 
         p.fill(r, color(Color::Background));
         p.outline(r, line, color(Color::Accent));
         let inside = Rect::new(r.x + c.padding, r.y, r.w - 2.0 * c.padding, r.h);
-        let hint = "Name of what the screen shows now: ";
+        let hint = t!("Name of what the screen shows now: ");
         let w = p.width(hint, font);
         p.text(hint, inside, font, color(Color::Dim));
         let typed = Rect { x: inside.x + w, w: (inside.w - w).max(0.0), ..inside };

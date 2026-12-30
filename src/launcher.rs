@@ -10,7 +10,7 @@ use crate::ipc::Request;
 use crate::keys::{key, step, Key};
 
 /// Commands of oblong that can be found too: what they are called, other words for it, and the command.
-const OWN: [(&str, &str, &str); 19] = [
+pub const OWN: [(&str, &str, &str); 19] = [
     ("Lock the screen", "", "lock"),
     ("Power menu", "shut down restart reboot log out off", "power"),
     ("Volume, brightness and more", "controls sound speakers microphone", "controls"),
@@ -46,14 +46,14 @@ struct Special {
 fn special(typed: &str) -> Option<Special> {
     let typed = typed.trim();
     if let Some(run) = typed.strip_prefix('>').map(str::trim) {
-        let text = if run.is_empty() { "a command".into() } else { run.to_string() };
-        return Some(Special { text, about: "run it", then: Then::Run(run.into()) });
+        let text = if run.is_empty() { t!("a command").into() } else { run.to_string() };
+        return Some(Special { text, about: t!("run it"), then: Then::Run(run.into()) });
     }
     if let Ok(timer @ Request::Timer(Some(_))) = Request::parse(typed) {
-        return Some(Special { text: typed.into(), about: "start it", then: Then::Ask(timer) });
+        return Some(Special { text: typed.into(), about: t!("start it"), then: Then::Ask(timer) });
     }
     let text = crate::calc::answer(typed)?;
-    Some(Special { then: Then::Copy(text.clone()), text, about: "copy it" })
+    Some(Special { then: Then::Copy(text.clone()), text, about: t!("copy it") })
 }
 
 pub struct Launcher {
@@ -94,8 +94,9 @@ impl Launcher {
     pub fn new() -> Self {
         let own = OWN.iter().map(|(name, words, command)| App {
             id: format!("{OURS}{command}"),
-            name: name.to_string(),
-            keywords: words.to_string(),
+            name: crate::words::get(name).to_string(),
+            // (In English too: that is how it is in the README.)
+            keywords: format!("{words} {name}"),
             ..Default::default()
         });
         Self::with(apps::all().into_iter().chain(own).collect(), Used::read())
@@ -267,7 +268,7 @@ impl Launcher {
         }
         if self.len() == 0 {
             let r = line(1);
-            p.text("nothing found", Rect::new(r.x + pad, r.y, r.w - 2.0 * pad, r.h), font, color(Color::Dim));
+            p.text(t!("nothing found"), Rect::new(r.x + pad, r.y, r.w - 2.0 * pad, r.h), font, color(Color::Dim));
         }
     }
 }

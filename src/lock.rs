@@ -345,6 +345,7 @@ fn show(file: Option<&Path>, greet: bool) -> Result<bool, Box<dyn std::error::Er
     // (With a mistake in it: as if it were empty. This is no moment to be difficult.)
     let config = crate::config::read(file).or_else(|_| crate::config::under(file));
     let config = config.unwrap_or_default();
+    crate::words::set(&config.language);
     let greet = greet.then(|| Greet::new(&config.greeter));
     let mut fonts = Fonts::new();
     fonts.set(&config.font);
@@ -520,7 +521,7 @@ impl Screen {
             return;
         }
         let c = &self.config;
-        let caps = self.modifiers.caps_lock.then_some("Caps Lock is on");
+        let caps = self.modifiers.caps_lock.then_some(t!("Caps Lock is on"));
         let keys = [caps.unwrap_or(""), &self.layout];
         let words = Words {
             clock: crate::bar::time(&c.lock.clock).unwrap_or_default(),
@@ -599,7 +600,7 @@ fn draw(p: &mut Paper, (w, h): (f32, f32), words: &Words, minute: i64, c: &Confi
         row(p, "", font, line, color(Color::Dim));
         row(p, who, font, line, color(Color::Text));
         row(p, session, font, line, color(Color::Dim));
-        hint = "password";
+        hint = t!("password");
     }
     let at = row(p, "", font, 2.0 * line, color(Color::Text));
     words.entry.draw(p, Rect::new(x, at, wide, 2.0 * line), hint, c, uwc);

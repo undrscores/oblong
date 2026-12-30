@@ -4,6 +4,7 @@ use super::model::{self, App, Item, Kind, PAGES};
 use super::{Row, Settings};
 use crate::config::{rgba, Color, Rgba};
 use crate::draw::{Paper, Rect};
+use crate::words;
 
 /// What the pointer is on. Rows are counted as they are in `Settings::rows`.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -178,33 +179,33 @@ impl Settings {
     /// What can be done with the chosen one, in a line.
     fn hint(&self) -> String {
         if self.confirm.is_some() {
-            return "Enter: keep it   Escape: back".into();
+            return t!("Enter: keep it   Escape: back").into();
         }
         if self.catch.is_some() {
             return String::new();
         }
         if self.field.is_some() {
-            return "Enter: done   Escape: as it was".into();
+            return t!("Enter: done   Escape: as it was").into();
         }
-        let Some(i) = self.chosen() else { return "Escape: show everything again".into() };
+        let Some(i) = self.chosen() else { return t!("Escape: show everything again").into() };
         let what = match i.kind {
-            _ if self.choice.is_some() => "Enter: this one   Escape: as it was",
-            Kind::Flag => "Enter: on or off",
-            Kind::Number { .. } | Kind::Time { .. } => "Left, Right: less, more   Enter: type it",
-            Kind::Words(_) => "Left, Right: another   Enter: all of them",
-            Kind::Color | Kind::Text | Kind::List => "Enter: type it",
-            Kind::Key(_) => "Enter: another key",
-            Kind::Command => return "Enter: type the command".into(),
+            _ if self.choice.is_some() => t!("Enter: this one   Escape: as it was"),
+            Kind::Flag => t!("Enter: on or off"),
+            Kind::Number { .. } | Kind::Time { .. } => t!("Left, Right: less, more   Enter: type it"),
+            Kind::Words(_) => t!("Left, Right: another   Enter: all of them"),
+            Kind::Color | Kind::Text | Kind::List => t!("Enter: type it"),
+            Kind::Key(_) => t!("Enter: another key"),
+            Kind::Command => return t!("Enter: type the command").into(),
         };
         if self.choice.is_some() || !i.changed() {
             return what.into();
         }
         if matches!(i.kind, Kind::Key(_)) && i.default.is_empty() {
-            return format!("{what}   Delete: take it away");
+            return format!("{what}   {}", t!("Delete: take it away"));
         }
         let back = i.default.clone();
-        let back = if back.is_empty() || back == "\"\"" { "nothing".into() } else { i.show(&back) };
-        format!("{what}   Delete: back to {back}")
+        let back = if back.is_empty() || back == "\"\"" { t!("nothing").into() } else { i.show(&back) };
+        format!("{what}   {}", t!("Delete: back to {}", back))
     }
 
     /// The color that a value is, if it is one.
@@ -230,7 +231,12 @@ impl Settings {
                 p.fill(r, line);
                 p.fill(Rect { w: 3.0, ..r }, accent);
             }
-            p.text(name, Rect::new(pad + 3.0, r.y, r.w - 2.0 * pad, high), font, if here { text } else { dim });
+            p.text(
+                words::get(name),
+                Rect::new(pad + 3.0, r.y, r.w - 2.0 * pad, high),
+                font,
+                if here { text } else { dim },
+            );
         }
         p.fill(Rect::new(all.side.w, 0.0, 1.0, size.1), line);
 
@@ -238,7 +244,7 @@ impl Settings {
         if searching {
             self.typing(p, &self.search, s, self.field.is_none());
         } else {
-            p.text("Type to search everything", s, font, dim);
+            p.text(t!("Type to search everything"), s, font, dim);
         }
         p.fill(Rect::new(all.search.x, all.rows.y - 1.0, all.search.w, 1.0), line);
 
@@ -258,14 +264,14 @@ impl Settings {
                         p.fill(Rect { w: 3.0, ..r }, accent);
                     }
                     let inside = Rect { x: name.x + pad, w: name.w - pad, ..name };
-                    p.text(&i.name, inside, font, text);
+                    p.text(words::known(&i.name), inside, font, text);
                     self.draw_value(p, &all, i, r, n == chosen);
                 }
             }
         }
         if rows.is_empty() {
             let r = Self::row(&all, 0);
-            p.text("nothing found", Rect::new(r.x + pad + 3.0, r.y, r.w - 2.0 * pad, r.h), font, dim);
+            p.text(t!("nothing found"), Rect::new(r.x + pad + 3.0, r.y, r.w - 2.0 * pad, r.h), font, dim);
         }
         // More than shows: where in all of it this is.
         let shown = self.lines(&all);
@@ -320,12 +326,12 @@ impl Settings {
         let shown = i.shown();
         let waits = chosen && self.wants_all_keys();
         let nothing = match i.kind {
-            Kind::Key(_) => "no key",
+            Kind::Key(_) => t!("no key"),
             Kind::Command => "",
-            _ => "not set",
+            _ => t!("not set"),
         };
         let (shown, look) = if waits {
-            ("press a key".into(), Color::Accent)
+            (t!("press a key").into(), Color::Accent)
         } else if shown.is_empty() {
             (nothing.into(), Color::Dim)
         } else {

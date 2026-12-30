@@ -45,13 +45,11 @@ pub(super) fn left(until: Instant, now: Instant) -> (String, Instant) {
     let left = until.saturating_duration_since(now);
     let seconds = left.as_secs_f64().ceil() as u64;
     if seconds <= 60 {
-        return (
-            format!("{seconds}s"),
-            until.checked_sub(Duration::from_secs(seconds.saturating_sub(1))).unwrap_or(now),
-        );
+        return (t!("{}s", seconds), until.checked_sub(Duration::from_secs(seconds.saturating_sub(1))).unwrap_or(now));
     }
     let minutes = seconds.div_ceil(60);
-    let text = if minutes < 60 { format!("{minutes}m") } else { format!("{}h {:02}m", minutes / 60, minutes % 60) };
+    let text =
+        if minutes < 60 { t!("{}m", minutes) } else { t!("{}h {}m", minutes / 60, format!("{:02}", minutes % 60)) };
     (text, until.checked_sub(Duration::from_secs((minutes - 1) * 60)).unwrap_or(now))
 }
 
@@ -75,8 +73,8 @@ impl Timers {
         };
         let timer = self.all.first().map(|t| format!("{} {}", t.text, words(t.end.until)).trim().to_string());
         let awake = self.awake.map(|until| match until {
-            Some(e) => format!("awake {}", words(e.until)),
-            None => "awake".into(),
+            Some(e) => t!("awake {}", words(e.until)),
+            None => t!("awake").into(),
         });
         (timer.unwrap_or_default(), awake.unwrap_or_default())
     }
@@ -118,10 +116,10 @@ impl Shell {
         }
         while self.timers.all.first().is_some_and(|t| t.end.until <= now) {
             let t = self.timers.all.remove(0);
-            let summary = if t.text.is_empty() { "The time is up".into() } else { t.text };
+            let summary = if t.text.is_empty() { t!("The time is up").into() } else { t.text };
             let note = Note {
                 id: self.timers.number(),
-                app: "Timer".into(),
+                app: t!("Timer").into(),
                 summary,
                 body: t.what,
                 urgent: true,

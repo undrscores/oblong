@@ -174,7 +174,7 @@ impl Shell {
                 Some(Hit::Zone(name)) if self.state.zones.iter().any(|z| z.saved && z.name == name) => {
                     Some(format!("zone remove {name}"))
                 }
-                Some(Hit::Zone(name)) => return self.say(format!("the zone {name} is in uwc's config")),
+                Some(Hit::Zone(name)) => return self.say(t!("the zone {} is in uwc's config", name)),
                 other => {
                     map.chosen = other;
                     None

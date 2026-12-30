@@ -104,15 +104,15 @@ impl Kind {
         match self {
             Self::Number { min, max, .. } => match typed.replace(',', ".").parse::<f64>() {
                 Ok(n) if (*min..=*max).contains(&n) => Ok(n.to_string()),
-                _ => Err(format!("a number from {min} to {max}")),
+                _ => Err(t!("a number from {} to {}", min, max)),
             },
             Self::Color => {
                 let hex = matches!(typed.len(), 3 | 6 | 8) && typed.chars().all(|c| c.is_ascii_hexdigit());
                 Ok(edit::quoted(&format!("{}{typed}", if hex { "#" } else { "" })))
             }
-            Self::List if typed.contains('"') => {
-                kdl::parse(&format!("x {typed}")).map(|_| typed.to_string()).map_err(|_| "a quote is missing".into())
-            }
+            Self::List if typed.contains('"') => kdl::parse(&format!("x {typed}"))
+                .map(|_| typed.to_string())
+                .map_err(|_| t!("a quote is missing").into()),
             Self::List => {
                 let word = |w: &str| if w.parse::<f64>().is_ok() { w.into() } else { edit::quoted(w) };
                 Ok(typed.split([' ', ',']).filter(|w| !w.is_empty()).map(word).collect::<Vec<_>>().join(" "))
@@ -199,7 +199,8 @@ const UWC: [(usize, &str, &[&str]); 18] = [
 ];
 
 /// The same for oblong's blocks.
-const OBLONG: [(usize, &str, &str); 20] = [
+const OBLONG: [(usize, &str, &str); 21] = [
+    (2, "language", "Text and lines of oblong"),
     (2, "colors", "Colors of oblong"),
     (2, "font", "Text and lines of oblong"),
     (2, "border", "Text and lines of oblong"),
@@ -245,6 +246,16 @@ const NAMES: [(&str, &str); 20] = [
     ("hdr-brightest", "HDR: 100% is"),
     ("dim-by", "How much darker"),
 ];
+
+/// What pages and groups are called, and settings that have a name of their own.
+#[cfg(test)]
+pub fn headings() -> impl Iterator<Item = &'static str> {
+    let groups = UWC.iter().map(|u| u.1).chain(OBLONG.iter().map(|o| o.2));
+    let own = ["Other", "Keyboard", "Mouse", "Touchpad", "A key of your own", "New: run a command"];
+    let monitor = ["Resolution and refresh rate", "Scale", "Turned", "Place", "Variable refresh rate", "Color profile"];
+    let hdr = ["HDR: white", "HDR: brightest"];
+    PAGES.into_iter().chain(groups).chain(own).chain(monitor).chain(hdr).chain(NAMES.map(|n| n.1))
+}
 
 /// "hold-delay" is "Hold delay".
 fn pretty(s: &str) -> String {

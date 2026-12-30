@@ -198,7 +198,7 @@ impl State {
         all.dedup();
         let name = |(window, monitor): &(Option<u32>, &Option<String>)| match (window, monitor) {
             (Some(id), _) => {
-                let name = self.windows.iter().find(|w| w.id == *id).map_or("a window".into(), Window::name);
+                let name = self.windows.iter().find(|w| w.id == *id).map_or(t!("a window").into(), Window::name);
                 if name.chars().count() > 24 {
                     name.chars().take(22).chain("...".chars()).collect()
                 } else {
@@ -206,7 +206,7 @@ impl State {
                 }
             }
             (_, Some(name)) if self.monitors.len() > 1 => name.clone(),
-            _ => "the screen".into(),
+            _ => t!("the screen").into(),
         };
         let names: Vec<_> = all.iter().map(name).collect();
         (names.join(", "), all.iter().find_map(|w| w.0))

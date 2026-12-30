@@ -11,6 +11,7 @@ use crate::list::{Row, View};
 use crate::network::{self, Is, Lock, Net, Network};
 use crate::tray::{self, Item, Tray};
 use crate::uwc::Bind;
+use crate::words;
 
 /// What was done to an item in the bar.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -156,7 +157,7 @@ impl Lists {
 /// The keys that fit what was typed, by what they are about.
 fn key_rows(all: &[Bind], typed: &str) -> Vec<Row> {
     let about = |b: &Bind| match &b.mode {
-        Some(m) => format!("In the mode {m}"),
+        Some(m) => t!("In the mode {}", m),
         None if ["spawn oblong ", "spawn-sh oblong "].iter().any(|o| b.action.starts_with(o)) => "oblong".into(),
         None => b.group.clone(),
     };
@@ -171,12 +172,12 @@ fn key_rows(all: &[Bind], typed: &str) -> Vec<Row> {
     let mut rows = Vec::new();
     for g in groups {
         let fits = |b: &&Bind| {
-            let text = format!("{} {} {g}", b.what, b.keys).to_lowercase();
+            let text = format!("{} {} {g} {}", b.what, b.keys, words::known(&g)).to_lowercase();
             about(b) == g && typed.split_whitespace().all(|w| text.contains(w))
         };
         let mut found = all.iter().filter(fits).peekable();
         if found.peek().is_some() {
-            rows.push(Row { text: g.clone(), ..Row::line() });
+            rows.push(Row { text: words::known(&g).into(), ..Row::line() });
             rows.extend(found.map(|b| Row { right: b.keys.clone(), ..Row::new(first_large(&b.what)) }));
         }
     }
@@ -195,13 +196,13 @@ fn mark(text: impl Into<String>, on: bool, right: String) -> Row {
 
 fn net_row(n: &Net) -> Row {
     let right = match (&n.kind, n.is) {
-        (_, Is::Connecting) => "connecting".into(),
-        (network::Kind::Wired, Is::Off) if !n.ready() => "nothing in it".into(),
+        (_, Is::Connecting) => t!("connecting").into(),
+        (network::Kind::Wired, Is::Off) if !n.ready() => t!("nothing in it").into(),
         (network::Kind::Wifi { strength, .. }, Is::On) => format!("{strength}%"),
-        (network::Kind::Wifi { strength, .. }, _) if n.known() => format!("known, {strength}%"),
-        (network::Kind::Wifi { strength, lock: Lock::Open }, _) => format!("open, {strength}%"),
+        (network::Kind::Wifi { strength, .. }, _) if n.known() => t!("known, {}%", strength),
+        (network::Kind::Wifi { strength, lock: Lock::Open }, _) => t!("open, {}%", strength),
         (network::Kind::Wifi { strength, .. }, _) => format!("{strength}%"),
-        (network::Kind::Vpn, _) => "tunnel".into(),
+        (network::Kind::Vpn, _) => t!("tunnel").into(),
         _ => String::new(),
     };
     Row { dim: !n.ready(), ..mark(n.name.clone(), n.is == Is::On, right) }
@@ -210,7 +211,7 @@ fn net_row(n: &Net) -> Row {
 fn device_row(d: &Device) -> Row {
     let right = match d.battery {
         Some(b) => format!("{b}%"),
-        None if !d.known => "new".into(),
+        None if !d.known => t!("new").into(),
         None => String::new(),
     };
     mark(d.name.clone(), d.is == Is::On, right)
@@ -251,7 +252,7 @@ impl Shell {
 
     pub(super) fn toggle_network(&mut self, output: &str) -> Result<(), String> {
         if self.lists.net.is_none() {
-            return Err("NetworkManager does not run: that is what oblong asks about networks".into());
+            return Err(t!("NetworkManager does not run: that is what oblong asks about networks").into());
         }
         self.toggle_list(What::Network, output);
         Ok(())
@@ -259,7 +260,7 @@ impl Shell {
 
     pub(super) fn toggle_bluetooth(&mut self, output: &str) -> Result<(), String> {
         if self.lists.blue.is_none() {
-            return Err("there is no Bluetooth: no adapter, or its service (bluez) does not run".into());
+            return Err(t!("there is no Bluetooth: no adapter, or its service (bluez) does not run").into());
         }
         self.toggle_list(What::Bluetooth, output);
         Ok(())
@@ -267,7 +268,7 @@ impl Shell {
 
     pub(super) fn toggle_clipboard(&mut self, output: &str) -> Result<(), String> {
         if self.config.clipboard.keep == 0 {
-            return Err("oblong remembers nothing: clipboard { keep 100; } in the config".into());
+            return Err(t!("oblong remembers nothing: {} in the config", "clipboard { keep 100; }"));
         }
         self.toggle_list(What::Clipboard(String::new()), output);
         Ok(())
@@ -301,7 +302,7 @@ impl Shell {
 
     pub(super) fn choose(&mut self, of: Choice, to: &UnixStream) -> Result<(), String> {
         if of.rows.is_empty() {
-            return Err("there is nothing to choose from".into());
+            return Err(t!("there is nothing to choose from").into());
         }
         let to = to.try_clone().map_err(|e| e.to_string())?;
         let output = self.state.selmon.clone();
@@ -376,14 +377,11 @@ impl Shell {
                 if let Some(l) = self.lists.open.as_mut().filter(ours) {
                     l.used = Instant::now();
                     if net.known() || matches!(net.kind, network::Kind::Wifi { lock: Lock::Open, .. }) {
-                        l.note = Some((format!("connecting to {}", net.name), false));
+                        l.note = Some((t!("connecting to {}", net.name), false));
                         self.lists.network.iter().for_each(|n| n.ask(network::Do::Connect(net.clone(), None)));
                     } else {
                         l.note = (!heard).then(|| {
-                            (
-                                format!("{} does not answer. Is the name right? Its password tries anyway.", net.name),
-                                true,
-                            )
+                            (t!("{} does not answer. Is the name right? Its password tries anyway.", net.name), true)
                         });
                         l.typing = Some((Typing::Net(net), Entry::new()));
                     }
@@ -425,11 +423,9 @@ impl Shell {
                 l.used = Instant::now();
                 l.came = l.came.or((!ours).then_some(l.used));
                 let (text, typing) = match &a.wants {
-                    Wants::Same(code) => (format!("{} shows {code}? Enter: yes, Escape: no", a.device), None),
-                    Wants::Allow => (format!("Connect to {}? Enter: yes, Escape: no", a.device), None),
-                    Wants::Code { .. } => {
-                        (format!("Type the code of {}", a.device), Some((Typing::Code, Entry::new())))
-                    }
+                    Wants::Same(code) => (t!("{} shows {}? Enter: yes, Escape: no", a.device, code), None),
+                    Wants::Allow => (t!("Connect to {}? Enter: yes, Escape: no", a.device), None),
+                    Wants::Code { .. } => (t!("Type the code of {}", a.device), Some((Typing::Code, Entry::new()))),
                 };
                 (l.note, l.typing) = (Some((text, false)), typing);
             }
@@ -467,12 +463,12 @@ impl Shell {
             What::Tray => {
                 let row = |i: &Item| Row { icon: i.picture.clone(), ..Row::new(&i.name) };
                 all.extend(self.lists.items().map(|i| (row(i), Act::Item(i.clone()))));
-                "Tray".into()
+                t!("Tray").into()
             }
             What::Menu { item, menu, path, back } => {
                 let here = menu.inside(path);
                 if *back || !path.is_empty() {
-                    let from = here.filter(|_| !path.is_empty()).map_or("Tray", |h| &h.label);
+                    let from = here.filter(|_| !path.is_empty()).map_or(t!("Tray"), |h| &h.label);
                     all.push((Row { dim: true, ..Row::new(format!("< {from}")) }, Act::Back));
                 }
                 let kids = here.map(|h| &h.kids[..]).unwrap_or_default();
@@ -493,14 +489,14 @@ impl Shell {
                     let row = |n: &Net| (net_row(n), Act::Net(Box::new(n.clone())));
                     let mut part: Vec<_> = s.nets.iter().filter(|n| group(n) == g).map(row).collect();
                     if g == 1 && s.wifi == Some(true) {
-                        part.push((mark("Hidden network", false, "by its name".into()), Act::Hidden));
+                        part.push((mark(t!("Hidden network"), false, t!("by its name").into()), Act::Hidden));
                     }
                     if !part.is_empty() && !all.is_empty() {
                         all.push(line());
                     }
                     all.extend(part);
                 }
-                "Network".into()
+                t!("Network").into()
             }
             What::Bluetooth => {
                 let Some(s) = &self.lists.blue else { return (String::new(), all) };
@@ -510,20 +506,20 @@ impl Shell {
                     all.push(line());
                     all.extend(part.into_iter().map(|d| (device_row(d), Act::Device(Box::new(d.clone())))));
                 }
-                "Bluetooth".into()
+                t!("Bluetooth").into()
             }
             What::Clipboard(typed) => {
                 let row =
                     |c: &Arc<Clip>| Row { right: c.about.clone(), picture: c.picture.clone(), ..Row::new(&c.title) };
                 all.extend(self.clips.matching(typed).map(|c| (row(c), Act::Clip(c.clone()))));
-                "Clipboard".into()
+                t!("Clipboard").into()
             }
             What::Keys(typed) => {
                 all.extend(key_rows(&self.lists.keys, typed).into_iter().map(|r| {
                     let act = if r.line { Act::Nothing } else { Act::Key(format!("{} {}", r.right, r.text)) };
                     (r, act)
                 }));
-                "Keys".into()
+                t!("Keys").into()
             }
             What::Choice(typed) => {
                 let Some(c) = &self.lists.choice else { return (String::new(), all) };
@@ -548,25 +544,25 @@ impl Shell {
         let mut note = l.note.clone();
         if note.is_none() && l.typing.is_none() {
             note = match l.what {
-                What::Tray if rows.is_empty() => Some(("nothing is there".into(), false)),
+                What::Tray if rows.is_empty() => Some((t!("nothing is there").into(), false)),
                 What::Clipboard(ref t) if rows.is_empty() && t.is_empty() => {
-                    Some(("nothing was copied yet".into(), false))
+                    Some((t!("nothing was copied yet").into(), false))
                 }
-                What::Keys(_) if self.lists.keys.is_empty() => Some(("one moment".into(), false)),
+                What::Keys(_) if self.lists.keys.is_empty() => Some((t!("one moment").into(), false)),
                 What::Clipboard(_) | What::Keys(_) | What::Choice(_) if rows.is_empty() => {
-                    Some(("nothing like that".into(), false))
+                    Some((t!("nothing like that").into(), false))
                 }
                 What::Bluetooth if rows.len() == 1 && self.lists.blue.as_ref().is_some_and(|b| b.on) => {
-                    Some(("looking for devices".into(), false))
+                    Some((t!("looking for devices").into(), false))
                 }
                 _ => None,
             };
         }
         let entry = l.typing.as_ref().map(|(t, e)| {
             let hint = match t {
-                Typing::Name => "the name of the network".into(),
-                Typing::Net(n) => format!("the password of {}", n.name),
-                Typing::Code => "the code".into(),
+                Typing::Name => t!("the name of the network").into(),
+                Typing::Net(n) => t!("the password of {}", n.name),
+                Typing::Code => t!("the code").into(),
             };
             // (Whose it is stays there to read when something is typed.)
             let mut look = if matches!(t, Typing::Name) { e.open_look() } else { e.look() };
@@ -576,11 +572,11 @@ impl Shell {
             (look, hint)
         });
         let hint = match l.chosen {
-            Act::Net(ref n) if n.known() && matches!(n.kind, network::Kind::Wifi { .. }) => "Delete: forget it",
-            Act::Device(ref d) if d.known => "Delete: forget it",
-            Act::Item(ref i) if i.has_menu() => "Right: its menu",
-            Act::Clip(_) => "Delete: forget it, with Shift: all",
-            Act::Key(_) => "Escape: away with it",
+            Act::Net(ref n) if n.known() && matches!(n.kind, network::Kind::Wifi { .. }) => t!("Delete: forget it"),
+            Act::Device(ref d) if d.known => t!("Delete: forget it"),
+            Act::Item(ref i) if i.has_menu() => t!("Right: its menu"),
+            Act::Clip(_) => t!("Delete: forget it, with Shift: all"),
+            Act::Key(_) => t!("Escape: away with it"),
             _ => "",
         };
         let typed = l.what.typed().cloned();
@@ -681,19 +677,19 @@ impl Shell {
             let Some((typed, _)) = entry.key(e, held) else { return };
             match l.typing.take() {
                 Some((Typing::Name, _)) => {
-                    l.note = Some((format!("looking for {}", typed.text()), false));
+                    l.note = Some((t!("looking for {}", typed.text()), false));
                     if let Some(n) = &self.lists.network {
                         n.ask(network::Do::Find(typed.text().into()));
                     }
                 }
                 Some((Typing::Net(net), _)) => {
-                    l.note = Some((format!("connecting to {}", net.name), false));
+                    l.note = Some((t!("connecting to {}", net.name), false));
                     if let Some(n) = &self.lists.network {
                         n.ask(network::Do::Connect(net, Some(typed)));
                     }
                 }
                 Some((Typing::Code, _)) => {
-                    l.note = l.came.take().is_none().then(|| ("one moment".into(), false));
+                    l.note = l.came.take().is_none().then(|| (t!("one moment").into(), false));
                     if let Some(a) = self.lists.asked.take() {
                         a.yes(typed.text());
                     }
@@ -707,7 +703,7 @@ impl Shell {
                 Keysym::Return | Keysym::KP_Enter if !typed_on => {
                     a.yes("");
                     // (Whether it worked is only told to whoever began it.)
-                    l.note = l.came.take().is_none().then(|| ("one moment".into(), false));
+                    l.note = l.came.take().is_none().then(|| (t!("one moment").into(), false));
                 }
                 Keysym::Escape if l.came.is_some() => return self.close_list(),
                 Keysym::Escape => {
@@ -860,13 +856,13 @@ impl Shell {
                 if n.is != Is::Off {
                     t.ask(network::Do::Disconnect(n));
                 } else if !n.ready() {
-                    l.note = Some(("there is no cable in it".into(), true));
+                    l.note = Some((t!("there is no cable in it").into(), true));
                 } else if account && !n.known() {
-                    l.note = Some(("it wants an account too: nmtui, in a terminal, sets that up".into(), true));
+                    l.note = Some((t!("it wants an account too: nmtui, in a terminal, sets that up").into(), true));
                 } else if locked && !n.known() {
                     l.typing = Some((Typing::Net(n), Entry::new()));
                 } else {
-                    l.note = Some((format!("connecting to {}", n.name), false));
+                    l.note = Some((t!("connecting to {}", n.name), false));
                     t.ask(network::Do::Connect(n, None));
                 }
             }
@@ -875,7 +871,7 @@ impl Shell {
                 if d.is == Is::On {
                     t.ask(bluetooth::Do::Disconnect(d));
                 } else {
-                    l.note = Some((format!("connecting to {}", d.name), false));
+                    l.note = Some((t!("connecting to {}", d.name), false));
                     t.ask(bluetooth::Do::Connect(d));
                 }
             }

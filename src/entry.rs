@@ -56,7 +56,7 @@ impl Entry {
             return None;
         }
         let typed = self.typed.take();
-        self.note = Some(("one moment".into(), false));
+        self.note = Some((t!("one moment").into(), false));
         if let Some(to) = &self.asking {
             self.asks.clear();
             let _ = to.send(typed);

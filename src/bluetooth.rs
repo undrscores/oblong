@@ -289,7 +289,7 @@ fn called(bus: &Connection, m: &Message, to: &Sender<Event>) {
         String::try_from(a.body().deserialize::<zbus::zvariant::OwnedValue>().ok()?).ok()
     };
     let ask = |path: &OwnedObjectPath, wants| {
-        let device = name(path).unwrap_or("a device".into());
+        let device = name(path).unwrap_or(t!("a device").into());
         let _ = to.send(Event::Asked(Box::new(Asked { device, wants, bus: bus.clone(), call: m.clone() })));
     };
     let done = || drop(bus.reply(&head, &()));
@@ -332,8 +332,8 @@ fn called(bus: &Connection, m: &Message, to: &Sender<Event>) {
 }
 
 fn show(to: &Sender<Event>, name: Option<String>, code: &str) {
-    let on = name.unwrap_or("the device".into());
-    let _ = to.send(Event::Show(format!("type {code} on {on}, and Enter")));
+    let on = name.unwrap_or(t!("the device").into());
+    let _ = to.send(Event::Show(t!("type {} on {}, and Enter", code, on)));
 }
 
 #[cfg(test)]

@@ -63,8 +63,7 @@ impl Cell {
 pub struct Contents(pub Vec<Cell>);
 
 pub fn time(format: &str) -> Result<String, String> {
-    let now = jiff::Zoned::now();
-    jiff::fmt::strtime::format(format, &now).map_err(|e| e.to_string())
+    crate::words::time(format, &jiff::Zoned::now())
 }
 
 /// The clock shows seconds.
@@ -175,7 +174,7 @@ impl Facts<'_> {
             "sharing" => {
                 let (what, window) = &self.sharing;
                 let to = window.and_then(|id| uwc(&format!("focus {id}")));
-                let mut c = self.cell(item, format!("sharing {what}"), [to, None, None, None]);
+                let mut c = self.cell(item, t!("sharing {}", what), [to, None, None, None]);
                 c.background = c.background.or(Some(Color::Urgent));
                 return if what.is_empty() { Vec::new() } else { vec![c] };
             }
@@ -189,12 +188,12 @@ impl Facts<'_> {
                 return if c.text.is_empty() { Vec::new() } else { vec![c] };
             }
             "caps-lock" => (
-                if self.state.keyboard_layout.caps_lock { "caps".into() } else { String::new() },
+                if self.state.keyboard_layout.caps_lock { t!("caps").into() } else { String::new() },
                 [None, None, None, None],
             ),
             "battery" => {
                 let Some(b) = self.battery else { return Vec::new() };
-                let text = format!("bat {}%{}", b.full, if b.plugged && b.full < 100 { "+" } else { "" });
+                let text = t!("bat {}%{}", b.full, if b.plugged && b.full < 100 { "+" } else { "" });
                 let mut c = self.cell(item, text, [None, None, None, None]);
                 if b.full <= item.low && !b.plugged {
                     c.background = c.background.or(Some(Color::Urgent));
@@ -218,17 +217,17 @@ impl Facts<'_> {
             "notifications" => {
                 let text = match self.notes {
                     (0, false) => String::new(),
-                    (0, true) => "quiet".into(),
-                    (n, false) => format!("{n} missed"),
-                    (n, true) => format!("quiet, {n} missed"),
+                    (0, true) => t!("quiet").into(),
+                    (n, false) => t!("{} missed", n),
+                    (n, true) => t!("quiet, {} missed", n),
                 };
                 let does = |r| Some(Action::Oblong(r));
                 (text, [does(Request::Notifications), does(Request::Quiet(None)), None, None])
             }
             "volume" => {
                 let text = match self.volume {
-                    Some((_, true)) => "muted".into(),
-                    Some((v, false)) => format!("vol {:.0}%", v * 100.0),
+                    Some((_, true)) => t!("muted").into(),
+                    Some((v, false)) => t!("vol {}%", (v * 100.0).round()),
                     None => String::new(),
                 };
                 let step = self.config.controls.step;
@@ -249,7 +248,7 @@ impl Facts<'_> {
         let all = |names: &[String]| names.iter().flat_map(|n| self.cells(n, m)).collect::<Vec<_>>();
         let mut parts = [all(&bar.left), all(&bar.center), all(&bar.right)];
         if self.broken {
-            let mut c = self.cell(&Item::default(), "config error".into(), [None, None, None, None]);
+            let mut c = self.cell(&Item::default(), t!("config error").into(), [None, None, None, None]);
             c.background = Some(Color::Urgent);
             parts[0].insert(0, c);
         }

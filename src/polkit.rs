@@ -221,7 +221,7 @@ fn talk(
         let text = text.trim().to_string();
         match word {
             "SUCCESS" => return Ok(()),
-            "FAILURE" => return Err("wrong password".into()),
+            "FAILURE" => return Err(t!("wrong password").into()),
             "PAM_PROMPT_ECHO_OFF" | "PAM_PROMPT_ECHO_ON" => {
                 let answer = match first.take_if(|_| word == "PAM_PROMPT_ECHO_OFF") {
                     Some(a) => a,

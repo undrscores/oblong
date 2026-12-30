@@ -45,11 +45,11 @@ pub fn draw(p: &mut Paper, month: Date, today: Date, c: &Config, uwc: Rgba, size
         p.text(text, Rect { x: (r.x + (r.w - wide) / 2.0).round(), w: wide + 1.0, ..r }, c.font_size, of);
     };
     let title = Rect { w: size.w - 2.0 * edge, ..place(0, 0) };
-    middle(p, &month.strftime("%B %Y").to_string(), title, color(Color::Text));
+    middle(p, &crate::words::date("%B %Y", month), title, color(Color::Text));
     let first = c.calendar.first_day;
     for (i, day) in first.cycle_forward().take(7).enumerate() {
         // (Any day of that name.)
-        let name = begin(month, day).strftime("%a").to_string();
+        let name = crate::words::date("%a", begin(month, day));
         middle(p, &name.chars().take(2).collect::<String>(), place(i + numbers, 1), color(Color::Dim));
     }
     let start = begin(month, first);

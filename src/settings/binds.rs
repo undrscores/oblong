@@ -178,7 +178,7 @@ impl Binds {
             kind: Kind::Command,
             value: String::new(),
             default: String::new(),
-            about: "what it runs is typed first, and then you press the key for it".into(),
+            about: t!("what it runs is typed first, and then you press the key for it").into(),
             more: String::new(),
         }];
         let mut add =
@@ -249,7 +249,7 @@ impl Binds {
         let key = bind.key.as_ref().filter(|_| bind.own).and_then(|k| self.trigger(k, bind));
         let first = bind.first.as_ref().and_then(|k| self.trigger(k, bind));
         if let Some(what) = bind.first.as_ref().and_then(|f| self.on(std::slice::from_ref(f), bind)) {
-            return Err(format!("Its key is of \"{what}\" now: give that another one first."));
+            return Err(t!("Its key is of \"{}\" now: give that another one first.", what));
         }
         self.without(text, |t, n| Some(t) == key || (Some(t) == first && is_none(n)))
     }

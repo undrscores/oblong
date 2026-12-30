@@ -97,7 +97,7 @@ impl Shell {
     pub fn found(&mut self, (name, light): Found) {
         // (It failed just now, when somebody wanted something of it.)
         if let (Some(Ok(_)), Err(e)) = (self.lights.get(&name), &light) {
-            self.say(format!("the brightness of {name}: {e}"));
+            self.say(t!("the brightness of {}: {}", name, e));
         }
         self.lights.insert(name, light);
         self.dirty(Kind::Controls);
@@ -115,7 +115,7 @@ impl Shell {
     fn brightness(&self, output: &str) -> Result<f32, String> {
         match self.state.monitor(output).and_then(|m| m.hdr) {
             Some(h) => Ok(h.white / self.config.controls.hdr_brightest),
-            None => self.lights.get(output).cloned().unwrap_or(Err("the monitor has not answered yet".into())),
+            None => self.lights.get(output).cloned().unwrap_or(Err(t!("the monitor has not answered yet").into())),
         }
     }
 
@@ -138,9 +138,9 @@ impl Shell {
     fn value(&self, l: Level, output: &str) -> Result<f32, String> {
         match side(l) {
             Some(s) => self.volume(s).map(|v| v.0).ok_or(match (s, &self.sound) {
-                (_, None) => "there is no sound server (PipeWire with pipewire-pulse)".into(),
-                (Side::Output, _) => "there are no speakers".into(),
-                (Side::Input, _) => "there is no microphone".into(),
+                (_, None) => t!("there is no sound server (PipeWire with pipewire-pulse)").into(),
+                (Side::Output, _) => t!("there are no speakers").into(),
+                (Side::Input, _) => t!("there is no microphone").into(),
             }),
             None => self.brightness(output),
         }
@@ -237,7 +237,7 @@ impl Shell {
 
     pub(super) fn set_night(&mut self, on: Option<bool>) -> Result<(), String> {
         if self.night.manager.is_none() {
-            return Err("this uwc has no night light".into());
+            return Err(t!("this uwc has no night light").into());
         }
         let on = on.unwrap_or(!self.night.on(&self.config.night));
         self.night.set(&self.config.night, on);
@@ -271,12 +271,17 @@ impl Shell {
         let hdr = self.state.monitor(output).and_then(|m| m.hdr).filter(|_| l == Level::Brightness);
         let quiet = side(l).and_then(|s| self.volume(s)).is_some_and(|v| v.1);
         let text = match hdr {
-            _ if quiet => "off".into(),
-            Some(h) => format!("{:.0} nits", h.white),
+            _ if quiet => t!("off").into(),
+            Some(h) => t!("{} nits", h.white.round()),
             None => percent(at),
         };
         let most = if side(l).is_some() { self.config.controls.loudest } else { 1.0 };
-        let label = format!("{l:?}");
+        let label = match l {
+            Level::Volume => t!("Volume"),
+            Level::Microphone => t!("Microphone"),
+            Level::Brightness => t!("Brightness"),
+        };
+        let label = label.to_string();
         Some(Row { what: What::Level(l), label, value: Value::Slider { at: at / most, text, quiet } })
     }
 
@@ -308,7 +313,7 @@ impl Shell {
                     label: p.name.clone(),
                     value: Value::Slider {
                         at: p.volume(),
-                        text: if p.muted { "off".into() } else { percent(p.volume()) },
+                        text: if p.muted { t!("off").into() } else { percent(p.volume()) },
                         quiet: p.muted,
                     },
                 }));
@@ -316,7 +321,7 @@ impl Shell {
         }
         let more = |what, label: &str, text| Row { what, label: label.into(), value: Value::More(text) };
         if let Some(p) = self.media.players.first() {
-            all.push(more(What::Media, if p.playing { "Playing" } else { "Paused" }, p.about()));
+            all.push(more(What::Media, if p.playing { t!("Playing") } else { t!("Paused") }, p.about()));
         }
         all.extend(self.row(Level::Brightness, &c.output));
         let switch = |what, label: &str, on| Row { what, label: label.into(), value: Value::Switch(on) };
@@ -324,28 +329,28 @@ impl Shell {
             all.push(switch(What::Hdr, "HDR", m.hdr.is_some()));
         }
         if self.night.manager.is_some() {
-            all.push(switch(What::Night, "Night light", self.night_on));
+            all.push(switch(What::Night, t!("Night light"), self.night_on));
         }
-        all.push(switch(What::Awake, "Stay awake", self.timers.awake()));
-        all.push(switch(What::Quiet, "Do not disturb", self.notices.notes.quiet));
+        all.push(switch(What::Awake, t!("Stay awake"), self.timers.awake()));
+        all.push(switch(What::Quiet, t!("Do not disturb"), self.notices.notes.quiet));
         if let Some(p) = &self.profiles.now {
-            all.push(more(What::Profile, "Power profile", p.now.replace('-', " ")));
+            all.push(more(What::Profile, t!("Power profile"), crate::words::known(&p.now.replace('-', " ")).into()));
         }
         if let Some(n) = &self.lists.net {
-            let text = Some(n.short()).filter(|t| !t.is_empty()).unwrap_or("connected".into());
-            all.push(more(What::Network, "Network", text));
+            let text = Some(n.short()).filter(|t| !t.is_empty()).unwrap_or(t!("connected").into());
+            all.push(more(What::Network, t!("Network"), text));
         }
         if let Some(b) = &self.lists.blue {
             let on = b.devices.iter().filter(|d| d.is == crate::network::Is::On).map(|d| &d.name[..]);
             let names = on.collect::<Vec<_>>().join(", ");
             let text = if !b.on {
-                "off".into()
+                t!("off").into()
             } else if names.is_empty() {
-                "nothing connected".into()
+                t!("nothing connected").into()
             } else {
                 names
             };
-            all.push(more(What::Bluetooth, "Bluetooth", text));
+            all.push(more(What::Bluetooth, t!("Bluetooth"), text));
         }
         all
     }

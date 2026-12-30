@@ -1703,6 +1703,27 @@ def config():
     check("only one runs", lambda: (second.returncode, "runs already" in second.stderr), (1, True))
 
 
+def language():
+    """What it says in another language: that of the system, and another one while it runs."""
+    os.environ["LC_ALL"] = "nl_NL.UTF-8"
+    start(before=lambda: env.update(LC_ALL="nl_NL.UTF-8"))
+    del os.environ["LC_ALL"]
+    days = lambda all: any(f"{d} {time.gmtime().tm_mday} " in " ".join(bar()) for d in all.split())
+    oblong("bar", "show")
+    check("without a config too", lambda: any(d in bar()[-1].split() for d in "ma di wo do vr za zo".split()))
+    write("config/oblong/config.kdl", 'bar { clock { format "%A %-d %B"; } }\n')
+    check("the day", lambda: days("maandag dinsdag woensdag donderdag vrijdag zaterdag zondag"))
+    oblong("keys")
+    check("a list", lambda: (json.loads(oblong("state").stdout)["list"] or {}).get("title"), "Toetsen")
+    picture("dutch")
+    write("config/oblong/config.kdl", 'language "de"\nbar { clock { format "%A %-d %B"; } }\n')
+    check("the config goes over it", lambda: days("Montag Dienstag Mittwoch Donnerstag Freitag Samstag Sonntag"))
+    write("config/oblong/config.kdl", 'language "en"\nbar { clock { format "%A %-d %B"; } }\n')
+    check("English", lambda: days("Monday Tuesday Wednesday Thursday Friday Saturday Sunday"))
+    write("config/oblong/config.kdl", 'language "xx"')
+    check("one that there is not", lambda: "one of system, en" in (json.loads(oblong("state").stdout)["config_error"] or ""))
+
+
 def keys():
     """The list of the keys: by itself the first time, with what uwc has now, and what is typed finds."""
     start(before=lambda: os.remove(DIR + "/state/oblong/keys-shown"))
@@ -1958,7 +1979,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, plugging, greet, idle, power, again, config, keys, replaced, settings, binds, scale]
+ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, plugging, greet, idle, power, again, config, language, keys, replaced, settings, binds, scale]
 
 
 def one(name):

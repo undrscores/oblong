@@ -46,17 +46,17 @@ impl Clip {
             let names: Vec<_> = files.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).collect();
             let name = |l: &&str| unescape(l.trim().trim_end_matches('/').rsplit('/').next().unwrap_or(l));
             let n = names.len();
-            let about = if n > 1 { format!("{n} files") } else { "file".into() };
+            let about = if n > 1 { t!("{} files", n) } else { t!("file").into() };
             (names.iter().map(name).collect::<Vec<_>>().join(", "), about, None)
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
             let lines = t.trim().lines().count();
             let first = t.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
-            let about = if lines > 1 { format!("{lines} lines") } else { String::new() };
+            let about = if lines > 1 { t!("{} lines", lines) } else { String::new() };
             (first.chars().take(300).collect(), about, None)
         } else if let Some((kind, data)) = image {
             let p = Picture::from_png(data);
             let about = p.as_ref().map_or(kind["image/".len()..].into(), |p| format!("{} x {}", p.w, p.h));
-            ("Picture".into(), about, p.map(|p| Arc::new(p.small(480, 160))))
+            (t!("Picture").into(), about, p.map(|p| Arc::new(p.small(480, 160))))
         } else {
             return None;
         };

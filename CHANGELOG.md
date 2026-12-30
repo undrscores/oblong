@@ -38,7 +38,8 @@ It is one program with a font of your system and few dependencies: no dot files 
 - **Programs in the tray** whose picture is an SVG are there by name.
 - **Brightness of a monitor** needs DDC/CI, which some monitors have off; in HDR mode it is how bright white is.
 - **Films** need wf-recorder or gpu-screen-recorder.
-- **English only**, the names of days and months included.
+- **Dutch, German, French and Spanish** are there besides English, but nobody who grew up with them has read them yet.
+  What options are called and what they do is in English, as in the file, and so is what uwc says itself.
 - **The settings window** cannot write files that something else makes (Home Manager), and has no window
   rules, mouse buttons or bar items of your own: those are in the files.
 - **The config may change** before 1.0.

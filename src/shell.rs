@@ -293,6 +293,7 @@ impl Shell {
     }
 
     fn change(&mut self, c: Config) {
+        crate::words::set(&c.language);
         let items = &c.bar.items;
         self.printed.retain(|name, _| items.get(name).is_some_and(|i| i.run.is_some()));
         // One whose command changed is asked again.
@@ -373,10 +374,10 @@ impl Shell {
         let version = uwc.version.as_deref().unwrap_or("?");
         eprintln!("oblong: uwc {version}, protocol {}", uwc.protocol);
         if let Some(what) = uwc.missing() {
-            self.say(format!("uwc is older than this oblong: {what}"));
+            self.say(t!("uwc is older than this oblong: {}", what));
         }
         if let Err(e) = crate::pam::service() {
-            self.say(format!("the screen cannot be locked: {e}"));
+            self.say(t!("the screen cannot be locked: {}", e));
         }
         if uwc.protocol >= 4 {
             self.greet_with_keys(&uwc.selmon);
@@ -526,7 +527,7 @@ impl Shell {
         }
         match c.spawn() {
             Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
-            Err(e) => self.say(format!("cannot start {program}: {e}")),
+            Err(e) => self.say(t!("cannot start {}: {}", program, e)),
         }
     }
 
@@ -545,7 +546,7 @@ impl Shell {
         let mut words = app.command();
         if app.terminal {
             let Some(terminal) = apps::terminal(&self.config.launcher.terminal) else {
-                self.say(format!("{} needs a terminal: launcher {{ terminal \"...\"; }} in the config", app.name));
+                self.say(t!("{} needs a terminal: {} in the config", app.name, "launcher { terminal \"...\"; }"));
                 return;
             };
             words.splice(0..0, terminal);
@@ -570,7 +571,7 @@ impl Shell {
             Then::Run(command) => self.spawn(&["sh".into(), "-c".into(), command], None),
             Then::Copy(text) => {
                 self.copy(vec![("text/plain;charset=utf-8".into(), text.clone().into_bytes())]);
-                self.tell(format!("{text} is copied"), None);
+                self.tell(t!("{} is copied", text), None);
             }
             Then::Ask(r) => {
                 // (It may open something in its place.)

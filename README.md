@@ -274,6 +274,9 @@ bar {
 
 `oblong set 'bar height=40'` tries something without the file.
 
+It speaks the language of the system (`LANG`), if that is English, Dutch, German, French or Spanish; `language "en"` in
+the config is another one. A new one is a file in [lang](lang) and a line in `src/words.rs`.
+
 Anything that a command can print can be in the bar. The memory in use, for example, or the weather:
 
 ```kdl

@@ -21,6 +21,7 @@ rustPlatform.buildRustPackage {
       ../binds.kdl
       ../config.def.kdl
       ../data
+      ../lang
       ../src
       ../theme.kdl
     ];

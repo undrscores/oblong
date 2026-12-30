@@ -30,7 +30,11 @@ rectangles, kind to OLED monitors, everything configurable, other programs are l
   taking them, `shell/record.rs` films; `shell/services.rs` what other programs tell (`media.rs`: players, `profiles.rs`,
   `battery.rs`) and the calendar (`calendar.rs`); `shell/timers.rs` timers and staying awake; `shell/stays.rs` what goes on
   when oblong is started again; `calc.rs` sums;
-  `uwc.rs` uwc's socket; `ipc.rs` ours; `config.rs` the config; `kdl.rs` is uwc's parser; `wayland.rs` the handlers.
+  `uwc.rs` uwc's socket; `ipc.rs` ours; `config.rs` the config; `kdl.rs` is uwc's parser; `words.rs` other languages; `wayland.rs` the handlers.
+- Text for the screen goes through `t!("...")`, and into every file in `lang/` (a test says which are missing or left
+  over). Not translated: the config, commands, errors on stderr, `oblong doctor`.
+- `settings/` is the settings window (its own process): `model.rs` what is in it, `binds.rs` the keys of uwc, `look.rs`
+  how it looks; `edit.rs` changes a config file without touching the rest of it.
 - A new option: a field with its default, a match arm in `config.rs`, and a line in `config.def.kdl` (tests compare).
 - uwc repeats the pointer's position after every frame: only a change of it may draw a new one.
 - The lock screen must never open by mistake and never lock its owner out: test every change to it with nix/test.nix.

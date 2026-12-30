@@ -411,7 +411,7 @@ pub fn draw_list(
             p.fill(r, color(Color::Line));
         }
     }
-    p.text("Notifications", Rect::new(b + pad, b, l.quiet.x - b - pad, l.quiet.h), font, color(Color::Text));
+    p.text(t!("Notifications"), Rect::new(b + pad, b, l.quiet.x - b - pad, l.quiet.h), font, color(Color::Text));
     p.text(CLEAR, Rect::new(l.clear.x + pad, l.clear.y, l.clear.w - pad, l.clear.h), font, color(Color::Dim));
     let (q, m) = (l.quiet, mark(font));
     let square = Rect::new(q.x + pad, q.y + ((q.h - m) / 2.0).round(), m, m);
@@ -440,7 +440,7 @@ pub fn draw_list(
     }
     if l.cards.is_empty() {
         let r = Rect::new(b + pad, b + l.quiet.h, size.w - 2.0 * (b + pad), l.quiet.h);
-        p.text("nothing missed", r, font, color(Color::Dim));
+        p.text(t!("nothing missed"), r, font, color(Color::Dim));
     }
     p.outline(size, c.border, color(Color::Line));
 }

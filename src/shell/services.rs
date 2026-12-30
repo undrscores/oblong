@@ -41,7 +41,7 @@ impl Shell {
 
     pub(super) fn play(&mut self, d: Do) -> Result<(), String> {
         if self.media.players.is_empty() {
-            return Err("nothing plays".into());
+            return Err(t!("nothing plays").into());
         }
         if let Some(m) = &self.media.it {
             m.ask(d);
@@ -66,9 +66,9 @@ impl Shell {
         let over = !low(&now) && self.battery.as_ref().is_some_and(low);
         self.battery = Some(now);
         if warn {
-            let summary = format!("The battery is at {}%", now.full);
+            let summary = t!("The battery is at {}%", now.full);
             let time = bar::time("%H:%M").unwrap_or_default();
-            let note = Note { id: LOW, app: "Battery".into(), summary, urgent: true, time, ..Default::default() };
+            let note = Note { id: LOW, app: t!("Battery").into(), summary, urgent: true, time, ..Default::default() };
             self.said(crate::bus::Said::Note(Box::new(note)));
         } else if over {
             self.said(crate::bus::Said::Close(LOW));

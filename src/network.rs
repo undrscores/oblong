@@ -24,8 +24,8 @@ const SECURITY: &str = "802-11-wireless-security";
 /// While the list is open: how often to look for networks.
 const SCAN: Duration = Duration::from_secs(12);
 /// How long to call a network that hides, and how often.
-const CALL: Duration = Duration::from_secs(12);
-const AGAIN: Duration = Duration::from_secs(3);
+const CALL: Duration = Duration::from_secs(75);
+const SCANS: u32 = 3;
 /// Those that were called: they look like any other after that, but have to be set up as hidden.
 static HIDDEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// How long a new connection may take.
@@ -100,8 +100,8 @@ impl State {
         let mut words: Vec<&str> = on(|k| matches!(k, Kind::Wifi { .. })).map(|n| n.name.as_str()).collect();
         words.extend(on(|k| *k == Kind::Vpn).map(|n| n.name.as_str()));
         match self.is {
-            Is::Off => "offline".into(),
-            Is::Connecting if words.is_empty() => "connecting".into(),
+            Is::Off => t!("offline").into(),
+            Is::Connecting if words.is_empty() => t!("connecting").into(),
             _ => words.join("  "),
         }
     }
@@ -278,7 +278,7 @@ fn read(s: &Service, o: &Objects, all: bool) -> State {
         let name = get::<String>(d, "Interface").unwrap_or_default();
         nets.push(Net {
             kind: Kind::Wired,
-            name: format!("Cable {name}"),
+            name: t!("Cable {}", name),
             is: a.as_ref().map_or(Is::Off, |a| is(a.1)),
             saved: a.as_ref().and_then(|a| path(a.1, "Connection")),
             device: (state > 20).then(|| device.into()),
@@ -416,15 +416,21 @@ fn act(s: &Service, d: Do, to: &Sender<Event>) {
 /// Calls a hidden network by its name. One that does not answer is likely locked as most are.
 fn find(s: &Service, name: String) -> (Net, bool) {
     HIDDEN.lock().unwrap().push(name.clone());
-    let (began, mut called, mut device) = (Instant::now(), None::<Instant>, None);
+    // A scan can take half a minute while there is a connection, and asking for one during another does nothing: so once
+    // more after each that ends.
+    let (began, mut ended, mut scans, mut device) = (Instant::now(), None, 0, None);
     while began.elapsed() < CALL {
         let Ok(o) = s.objects() else { break };
         if let Some(n) = read(s, &o, true).nets.into_iter().find(|n| strong(n) > 0 && n.name == name) {
             return (n, true);
         }
         device = o.with(WIRELESS).next().map(|(d, _)| d.to_string());
-        if called.is_none_or(|t| t.elapsed() >= AGAIN) {
-            called = Some(Instant::now());
+        let last: Vec<_> = o.with(WIRELESS).map(|(_, w)| get::<i64>(w, "LastScan").unwrap_or(0)).collect();
+        if ended.as_ref() != Some(&last) {
+            scans += u32::from(ended.replace(last).is_some());
+            if scans >= SCANS {
+                break;
+            }
             for (d, _) in o.with(WIRELESS) {
                 let names = Value::from(vec![name.as_bytes().to_vec()]);
                 let _ = s.call(d, WIRELESS, "RequestScan", &(HashMap::from([("ssids", names)]),));
@@ -528,22 +534,22 @@ fn connect(s: &Service, net: &Net, typed: Option<&Secret>) -> Result<(), (String
     // (A stick that was pulled out.)
     let pulled = device.as_str() != "/" && state(device.as_str(), DEVICE).is_none();
     if inside && !pulled {
-        return Err(("it lets you in, but gives no address".into(), false));
+        return Err((t!("it lets you in, but gives no address").into(), false));
     }
     // One that never worked is not kept.
     if let Some((new, _)) = fresh {
         let _ = s.call(new.as_str(), SETTINGS, "Delete", &());
     }
     if pulled {
-        return Err(("its device is gone".into(), false));
+        return Err((t!("its device is gone").into(), false));
     }
     if net.kind == Kind::Vpn {
         // (Which passwords a tunnel wants, only its own program knows.)
-        let ask = format!("if its password is not saved: nmcli --ask connection up \"{}\"", net.name);
-        return Err((format!("it did not connect; {ask}"), false));
+        let ask = format!("nmcli --ask connection up \"{}\"", net.name);
+        return Err((t!("it did not connect; if its password is not saved: {}", ask), false));
     }
     let locked = matches!(net.kind, Kind::Wifi { lock: Lock::Password | Lock::Sae, .. });
-    let why = if locked { "it did not connect: is the password right?" } else { "it did not connect" };
+    let why = if locked { t!("it did not connect: is the password right?") } else { t!("it did not connect") };
     Err((why.into(), locked))
 }
 

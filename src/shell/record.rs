@@ -80,7 +80,7 @@ impl Record {
         let Some(on) = &self.on else { return String::new() };
         let ran = now.saturating_duration_since(on.since).as_secs();
         wake.at(on.since + Duration::from_secs(ran + 1));
-        format!("rec {}:{:02}", ran / 60, ran % 60)
+        t!("rec {}", format!("{}:{:02}", ran / 60, ran % 60))
     }
 }
 
@@ -94,7 +94,7 @@ impl Shell {
         let c = &self.config.record;
         let folder = shots::folder(&c.folder);
         std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-        let file = shots::free(&folder, "Recording", "mp4");
+        let file = shots::free(&folder, t!("Recording"), "mp4");
         // (Where it is among all monitors, in px as programs count them.)
         let origin = self.output(output).and_then(|o| self.outputs.info(&o)).and_then(|i| i.logical_position);
         let (x, y) = origin.unwrap_or_default();
@@ -115,7 +115,7 @@ impl Shell {
             .spawn();
         let child = child.map_err(|e| {
             let _ = std::fs::remove_file(&said);
-            format!("cannot start the recording: {e}")
+            t!("cannot start the recording: {}", e)
         })?;
         let pid = child.id();
         let film = Film { pid, began: began(pid).unwrap_or(0), since, file, said };
@@ -136,11 +136,15 @@ impl Shell {
         let there = on.film.file.metadata().is_ok_and(|m| m.len() > 0);
         if there {
             let name = on.film.file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let but = if right { "" } else { ", which may have no end" };
-            self.tell(format!("{name}{but}. Click to open it"), Some(on.film.file));
+            let text = if right {
+                t!("{}. Click to open it", name)
+            } else {
+                t!("{}, which may have no end. Click to open it", name)
+            };
+            self.tell(text, Some(on.film.file));
         } else {
-            let why = if said.is_empty() { "it made no file".into() } else { said };
-            self.say(format!("nothing was recorded: {why}"));
+            let why = if said.is_empty() { t!("it made no file").into() } else { said };
+            self.say(t!("nothing was recorded: {}", why));
         }
     }
 }

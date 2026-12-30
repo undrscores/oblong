@@ -17,12 +17,17 @@ use crate::config::{self, rgba, Config, Rgba};
 use crate::edit::{self, Way};
 use crate::keys::{key, step, Key};
 use crate::uwc::{News, State, Uwc};
+use crate::words;
 use binds::Bind;
 pub use binds::Binds;
 use field::Field;
 pub use model::Described;
 use model::{App, Item, Kind, PAGES};
 pub use window::run;
+
+/// What pages and groups are called, for words.rs.
+#[cfg(test)]
+pub use model::headings;
 
 /// A key that is held changes a value many times: it is written when that ends.
 const REST: Duration = Duration::from_millis(200);
@@ -158,6 +163,7 @@ impl Settings {
         // (With a mistake in it, oblong goes on with what was there before, and so does this.)
         let file = self.oblong_file.as_deref();
         if let Ok(c) = config::under(file).and_then(|c| c.with(&own)) {
+            words::set(&c.language);
             self.config = c;
         }
         let system = file.and_then(config::system).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
@@ -184,14 +190,14 @@ impl Settings {
             News::Accent(c) => return std::mem::replace(&mut self.accent, c) != c,
             News::State(s) => {
                 if s.protocol < 2 {
-                    let old = "This uwc is older than this oblong: only the settings of oblong are here.";
+                    let old = t!("This uwc is older than this oblong: only the settings of oblong are here.");
                     self.note = Some((old.into(), true));
                 }
                 let read = s.config_rev != self.state.config_rev || s.config_error != self.state.config_error;
                 let turned = |s: &State| s.monitors.iter().map(|m| (m.name.clone(), m.scale)).collect::<Vec<_>>();
                 let monitors = turned(&s) != turned(&self.state);
                 if let Some(e) = s.config_error.as_ref().filter(|e| Some(*e) != self.state.config_error.as_ref()) {
-                    self.note = Some((format!("uwc's config: {e}"), true));
+                    self.note = Some((t!("uwc's config: {}", e), true));
                 }
                 self.state = *s;
                 if read {
@@ -219,7 +225,7 @@ impl Settings {
                 let Some((way, value)) = self.expect.take() else { return true };
                 let now = self.items.iter().find(|i| i.app == App::Uwc && i.way == way);
                 if now.is_some_and(|i| !same(&i.value, &value) && way[0].name == "options") {
-                    let text = "It is in the file now, but something after it sets it too: an included file?";
+                    let text = t!("It is in the file now, but something after it sets it too: an included file?");
                     self.note = Some((text.into(), true));
                 }
             }
@@ -235,7 +241,11 @@ impl Settings {
         let rank = |i: &Item| {
             let name =
                 format!("{} {} {}", i.name, i.group, i.way.iter().map(|s| &*s.name).collect::<Vec<_>>().join(" "));
-            let all = format!("{name} {} {} {}", PAGES[i.page], i.about, i.more).to_lowercase();
+            let all = {
+                let heads = [words::get(PAGES[i.page]), words::known(&i.group), words::known(&i.name)].join(" ");
+                format!("{name} {} {} {} {heads}", PAGES[i.page], i.about, i.more)
+            }
+            .to_lowercase();
             let (name, has) = (name.to_lowercase(), |t: &str| words.iter().all(|w| t.contains(w)));
             if has(&name) {
                 Some(0)
@@ -259,7 +269,9 @@ impl Settings {
         for (rank, page, group, n) in found {
             if last != Some((rank, page, group)) {
                 last = Some((rank, page, group));
-                let head = if words.is_empty() { group.into() } else { format!("{}: {group}", PAGES[page]) };
+                let group = words::known(group);
+                let head =
+                    if words.is_empty() { group.into() } else { format!("{}: {group}", words::get(PAGES[page])) };
                 rows.push(Row::Head(head));
             }
             rows.push(Row::Item(n));
@@ -454,8 +466,11 @@ impl Settings {
     /// The next key that is pressed is for this one.
     fn catch(&mut self, bind: Bind) {
         self.save();
-        let none = if bind.key.is_some() { "   Delete: no key" } else { "" };
-        self.note = Some((format!("Press the key for it, with Super, Ctrl or Alt.   Escape: as it was{none}"), false));
+        let mut text = t!("Press the key for it, with Super, Ctrl or Alt.   Escape: as it was").to_string();
+        if bind.key.is_some() {
+            text = text + "   " + t!("Delete: no key");
+        }
+        self.note = Some((text, false));
         self.catch = Some(Catch::Wait(bind));
     }
 
@@ -475,7 +490,7 @@ impl Settings {
                 Keysym::Escape => (self.catch, self.note) = (None, None),
                 Keysym::Delete | Keysym::KP_Delete | Keysym::BackSpace if bind.key.is_some() => self.give(&bind, None),
                 _ => {
-                    let text = "That key alone is for typing: hold Super, Ctrl or Alt with it.   Escape: as it was";
+                    let text = t!("That key alone is for typing: hold Super, Ctrl or Alt with it.   Escape: as it was");
                     self.note = Some((text.into(), true));
                 }
             }
@@ -487,7 +502,7 @@ impl Settings {
             (self.catch, self.note) = (None, None);
         } else if let Some(other) = self.binds.on(&keys, &bind) {
             let key = self.binds.shown(to);
-            let text = format!("{key} is of \"{other}\", which will have no key.   Enter: yes   Escape: as it was");
+            let text = t!("{} is of \"{}\", which will have no key.   Enter: yes   Escape: as it was", key, other);
             self.note = Some((text, true));
             self.catch = Some(Catch::Sure(bind, to.clone()));
         } else {
@@ -510,7 +525,10 @@ impl Settings {
                 if let Some(k) = &bind.key {
                     line += &format!("{k} {{ none; }} ");
                 }
-                Some((format!("{}. To have it, put this there: binds defaults=true {{ {line}}}", e.what), true))
+                Some((
+                    t!("{}. To have it, put this there: {}", e.what, format!("binds defaults=true {{ {line}}}")),
+                    true,
+                ))
             }
             Err(e) => Some((e.what, true)),
         };
@@ -567,8 +585,12 @@ impl Settings {
             }
             _ => false,
         };
-        let so = if done { "It is like this only for now; to keep it" } else { "To have it" };
-        self.note = Some((format!("{why}. {so}, put this there: {line}"), true));
+        let text = if done {
+            t!("{}. It is like this only for now; to keep it, put this there: {}", why, line)
+        } else {
+            t!("{}. To have it, put this there: {}", why, line)
+        };
+        self.note = Some((text, true));
     }
 
     /// Changes a file. Returns what was in it.
@@ -616,10 +638,10 @@ impl Settings {
             let (bind, binds, name) = (bind.clone(), self.binds.clone(), i.name.clone());
             let change = |text: &str| binds.back(text, &bind);
             self.note = Some(match self.edit(App::Uwc, change) {
-                Ok(was) if was == self.text(App::Uwc) => (format!("{name}: this key is not in your config"), false),
+                Ok(was) if was == self.text(App::Uwc) => (t!("{}: this key is not in your config", name), false),
                 Ok(_) => {
                     self.keep_too(App::Uwc, change);
-                    (format!("{name} is as it comes"), false)
+                    (t!("{} is as it comes", name), false)
                 }
                 Err(e) => (e.what, true),
             });
@@ -629,12 +651,12 @@ impl Settings {
         let to = if default.is_empty() { String::new() } else { format!(": {}", i.show(&default)) };
         let unset = |text: &str| edit::unset(text, &way);
         match self.edit(app, unset) {
-            Ok(was) if was == self.text(app) => self.note = Some((format!("{name} is not in your config"), false)),
+            Ok(was) if was == self.text(app) => self.note = Some((t!("{} is not in your config", name), false)),
             Ok(_) => {
                 if way[0].name != "monitor" {
                     self.keep_too(app, unset);
                 }
-                self.note = Some((format!("{name} is as it comes{to}"), false));
+                self.note = Some((t!("{} is as it comes", name) + &to, false));
             }
             Err(e) if e.read_only => self.only_now(app, &way, &default, &e.what),
             Err(e) => self.note = Some((e.what, true)),
@@ -647,13 +669,13 @@ impl Settings {
         self.save();
         self.confirm = None;
         let Some((app, text)) = self.undo.pop() else {
-            self.note = Some(("There is nothing to undo.".into(), false));
+            self.note = Some((t!("There is nothing to undo.").into(), false));
             return;
         };
         match self.edit(app, |_| Ok(text.clone())) {
             Ok(_) => {
                 self.undo.pop();
-                self.note = Some(("Undone.".into(), false));
+                self.note = Some((t!("Undone.").into(), false));
             }
             Err(e) => self.note = Some((e.what, true)),
         }
@@ -685,7 +707,7 @@ impl Settings {
         if let Some((until, _)) = &self.confirm {
             let left = until.saturating_duration_since(now).as_secs_f32().ceil();
             if left > 0.0 {
-                let text = format!("Is the picture right? Enter keeps it. Without that it goes back in {left} s.");
+                let text = t!("Is the picture right? Enter keeps it. Without that it goes back in {} s.", left);
                 self.note = Some((text, false));
             } else {
                 self.confirmed(false);
@@ -715,5 +737,5 @@ fn check(uwc: &PathBuf, file: &std::path::Path) -> Result<(), String> {
         .filter(|l| !l.starts_with("xkbcommon"))
         .map(|l| l.replace(&format!("{name}:"), "").trim().to_string())
         .collect();
-    Err(format!("uwc would not take that: {}", lines.join(" ")))
+    Err(t!("uwc would not take that: {}", lines.join(" ")))
 }

@@ -73,9 +73,11 @@ fn place(i: usize, c: &Config, width: f32) -> Rect {
     Rect::new(b, b + (c.padding / 2.0).round() + i as f32 * high(c), width - 2.0 * b, high(c))
 }
 
-/// Where the slider itself is, in its row.
+/// Where the slider itself is, in its row: right of the longest name, which is another one in another language.
 fn track(r: Rect, c: &Config) -> Rect {
-    let (left, right) = (c.font_size * 7.5 + c.padding, c.font_size * 4.5 + c.padding);
+    let names = [t!("Microphone"), t!("Brightness"), t!("Night light"), t!("Do not disturb"), t!("Power profile")];
+    let longest = names.iter().map(|n| n.chars().count()).max().unwrap_or(0) as f32;
+    let (left, right) = (c.font_size * (longest * 0.53).max(7.5) + c.padding, c.font_size * 4.5 + c.padding);
     let h = (c.font_size * 0.6).round();
     Rect::new(r.x + left, r.y + ((r.h - h) / 2.0).round(), (r.w - left - right).max(1.0), h)
 }
@@ -124,13 +126,28 @@ fn draw_row(p: &mut Paper, row: &Row, r: Rect, c: &Config, uwc: Rgba) {
             p.text(text, right, font, color(if *quiet { Color::Dim } else { Color::Text }));
         }
         Value::Switch(on) => {
-            p.text(&row.label, Rect::new(r.x + pad, r.y, r.w / 2.0, r.h), font, color(Color::Text));
+            p.text(
+                &row.label,
+                Rect::new(r.x + pad, r.y, track(r, c).x - r.x - 1.5 * pad, r.h),
+                font,
+                color(Color::Text),
+            );
             let s = mark(p, track(r, c).x, *on);
             let word = Rect::new(track(r, c).x + s + pad, r.y, r.w / 2.0, r.h);
-            p.text(if *on { "on" } else { "off" }, word, font, color(if *on { Color::Text } else { Color::Dim }));
+            p.text(
+                if *on { t!("on") } else { t!("off") },
+                word,
+                font,
+                color(if *on { Color::Text } else { Color::Dim }),
+            );
         }
         Value::More(text) => {
-            p.text(&row.label, Rect::new(r.x + pad, r.y, r.w / 2.0, r.h), font, color(Color::Text));
+            p.text(
+                &row.label,
+                Rect::new(r.x + pad, r.y, track(r, c).x - r.x - 1.5 * pad, r.h),
+                font,
+                color(Color::Text),
+            );
             let x = track(r, c).x;
             p.text(text, Rect::new(x, r.y, r.x + r.w - pad - x, r.h), font, color(Color::Dim));
         }

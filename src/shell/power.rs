@@ -146,7 +146,7 @@ impl Shell {
         let from = [q.it.program.as_str(), q.it.action.as_str()];
         let from = from.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("   ");
         let hint =
-            if q.it.own { "your password".into() } else { format!("the password of {}", q.it.user.to_string_lossy()) };
+            if q.it.own { t!("your password").into() } else { t!("the password of {}", q.it.user.to_string_lossy()) };
         Some((lines, from, hint))
     }
 

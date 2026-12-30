@@ -5,7 +5,8 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use std::time::Duration;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use zbus::blocking::{connection::Builder, Connection};
 use zbus::message::Header;
@@ -204,6 +205,17 @@ enum Goes {
 static BROKEN: AtomicBool = AtomicBool::new(false);
 /// The hidden network was called by its name.
 static CALLED: AtomicBool = AtomicBool::new(false);
+/// Since when it scans, whether that calls the hidden network, and how many scans have ended.
+static SCAN: Mutex<(Option<Instant>, bool, i64)> = Mutex::new((None, false, 0));
+
+fn scan() -> MutexGuard<'static, (Option<Instant>, bool, i64)> {
+    let mut s = SCAN.lock().unwrap();
+    if s.0.is_some_and(|t| t.elapsed().as_millis() > 700) {
+        CALLED.fetch_or(s.1, Relaxed);
+        *s = (None, false, s.2 + 1);
+    }
+    s
+}
 
 async fn activate(s: &ObjectServer, saved: &str, name: String, kind: &'static str, goes: Goes) -> OwnedObjectPath {
     let at = format!("{ROOT}/ActiveConnection/{}", LAST.fetch_add(1, Relaxed));
@@ -344,13 +356,24 @@ impl Device {
 impl Wireless {
     fn request_scan(&self, options: Props) {
         println!("scan");
+        let mut scan = scan();
+        if scan.0.is_some() {
+            // (As the real one: this is forgotten.)
+            return;
+        }
+        *scan = (Some(Instant::now()), false, scan.2);
         if let Some(names) = options.get("ssids").and_then(|n| Vec::<Vec<u8>>::try_from(n.try_clone().ok()?).ok()) {
             println!("call {}", String::from_utf8_lossy(&names[0]));
-            CALLED.fetch_or(names[0] == b"Cellar", Relaxed);
+            scan.1 = names[0] == b"Cellar";
         }
     }
     #[zbus(property)]
+    fn last_scan(&self) -> i64 {
+        scan().2
+    }
+    #[zbus(property)]
     fn access_points(&self) -> Vec<OwnedObjectPath> {
+        drop(scan());
         (1..=if CALLED.load(Relaxed) { 5 } else { 4 }).map(|i| path(format!("{ROOT}/AccessPoint/{i}"))).collect()
     }
     #[zbus(property)]

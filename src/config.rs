@@ -274,6 +274,8 @@ pub struct Night {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Config {
     pub colors: Colors,
+    /// "system", or one that oblong has (words.rs).
+    pub language: String,
     pub font: String,
     pub font_size: f32,
     pub border: f32,
@@ -338,6 +340,7 @@ impl Default for Config {
                 urgent: [0xcc, 0x48, 0x48, 255],
                 line: [0x2c, 0x2c, 0x2c, 255],
             },
+            language: "system".into(),
             font: "system".into(),
             font_size: 13.0,
             border: 1.0,
@@ -671,6 +674,13 @@ impl Config {
                         _ => return s.unknown("font"),
                     }
                 }
+            }
+            "language" => {
+                let name = own.text()?;
+                if !crate::words::LANGUAGES.contains(&name.as_str()) {
+                    return own.wants(&format!("one of {}", crate::words::LANGUAGES.join(", ")));
+                }
+                self.language = name;
             }
             "border" => self.border = own.number(0.0, 50.0)?,
             "padding" => self.padding = own.number(0.0, 200.0)?,

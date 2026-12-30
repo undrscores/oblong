@@ -98,9 +98,9 @@ impl Shell {
         if self.shots.open.take().is_some() || self.shots.waits > 0 {
             return Ok(());
         }
-        let Some(manager) = &self.shots.manager else { return Err("uwc gives no pictures of the screen".into()) };
+        let Some(manager) = &self.shots.manager else { return Err(t!("uwc gives no pictures of the screen").into()) };
         if of == Of::Window && !self.state.windows.iter().any(|w| w.focused) {
-            return Err("no window has the focus".into());
+            return Err(t!("no window has the focus").into());
         }
         let only = (of == Of::Screen).then(|| self.state.selmon.clone());
         for m in self.state.monitors.iter().filter(|m| only.as_ref().is_none_or(|o| *o == m.name)) {
@@ -124,7 +124,7 @@ impl Shell {
         let all = std::mem::take(&mut self.shots.got);
         self.shots.frames.clear();
         let Some((of, what)) = self.shots.of.take().filter(|_| !all.is_empty()) else {
-            return self.say("uwc gave no picture of the screen".into());
+            return self.say(t!("uwc gave no picture of the screen").into());
         };
         let size = |s: &Self, name: &str| s.state.monitor(name).map(|m| (m.width, m.height));
         match of {
@@ -146,7 +146,7 @@ impl Shell {
                 let Some(r) = self.on_screen(w) else { return };
                 let cut = p.cut(r, size);
                 if cut.px.is_empty() {
-                    return self.say(format!("{} is not on the screen", w.title));
+                    return self.say(t!("{} is not on the screen", w.title));
                 }
                 self.keep(cut);
             }
@@ -260,7 +260,7 @@ impl Shell {
         let Some([r, g, b, _]) = self.color_at(o) else { return };
         let text = format!("#{r:02x}{g:02x}{b:02x}");
         self.copy(vec![("text/plain;charset=utf-8".into(), text.clone().into_bytes())]);
-        self.tell(format!("{text} is copied"), None);
+        self.tell(t!("{} is copied", text), None);
     }
 
     pub(super) fn draw_shots(&mut self, qh: &QueueHandle<Self>) {
@@ -308,12 +308,16 @@ impl Shell {
             self.copy(vec![("image/png".into(), png)]);
         }
         let text = match &saved {
-            Err(e) => return self.say(format!("the screenshot is not saved: {e}")),
+            Err(e) => return self.say(t!("the screenshot is not saved: {}", e)),
             Ok(Some(f)) => {
                 let name = f.file_name().unwrap_or_default().to_string_lossy();
-                format!("{name}{}. Click to open it", if copied { ", and copied" } else { "" })
+                if copied {
+                    t!("{}, and copied. Click to open it", name)
+                } else {
+                    t!("{}. Click to open it", name)
+                }
             }
-            Ok(None) if copied => "The screenshot is copied".into(),
+            Ok(None) if copied => t!("The screenshot is copied").into(),
             Ok(None) => return,
         };
         self.tell(text, saved.ok().flatten());
@@ -351,7 +355,7 @@ fn save(to: &str, png: &[u8]) -> Result<PathBuf, String> {
     let folder = folder(to);
     let wrong = |e: std::io::Error| format!("{}: {e}", folder.display());
     std::fs::create_dir_all(&folder).map_err(wrong)?;
-    let file = free(&folder, "Screenshot", "png");
+    let file = free(&folder, t!("Screenshot"), "png");
     // (Under its own name when it is all there: other programs watch this folder.)
     let part = file.with_extension("part");
     std::fs::write(&part, png).and_then(|()| std::fs::rename(&part, &file)).map_err(wrong)?;

@@ -1,6 +1,9 @@
 //! oblong: a desktop shell for uwc, made of rectangles. A Wayland client without a toolkit that draws with the CPU, and
 //! only when something that shows has changed.
 
+#[macro_use]
+mod words;
+
 mod apps;
 mod bar;
 mod battery;

@@ -8,7 +8,7 @@ pub const ITEMS: [(&str, &str); 4] =
     [("lock", "Lock"), ("log-out", "Log out"), ("restart", "Restart"), ("shut-down", "Shut down")];
 
 pub fn label(name: &str) -> &str {
-    ITEMS.iter().find(|i| i.0 == name).map_or(name, |i| i.1)
+    ITEMS.iter().find(|i| i.0 == name).map_or(name, |i| crate::words::get(i.1))
 }
 
 fn place(i: usize, c: &Config) -> Rect {

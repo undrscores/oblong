@@ -276,7 +276,7 @@ fn ask(
         let code = pam_authenticate(handle, 0);
         let result = match code {
             SUCCESS => Ok(()),
-            WRONG => Err("wrong password".into()),
+            WRONG => Err(t!("wrong password").into()),
             _ => Err(text(handle, code)),
         };
         if code == SUCCESS {
