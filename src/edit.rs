@@ -77,16 +77,18 @@ fn put(text: &str, at: std::ops::Range<usize>, new: &str) -> String {
     format!("{}{new}{}", &text[..at.start], &text[at.end..])
 }
 
-/// Several lines: a block in a block, and in the last of them the setting.
-fn blocks(way: &[Step], value: &str, before: &str) -> String {
+/// A block in a block, and in the last of them the setting: on lines of their own that begin with `before`, or (None)
+/// all on one.
+fn blocks(way: &[Step], value: &str, before: Option<&str>) -> String {
     let (first, rest) = way.split_first().expect("a way has steps");
     let name = match &first.of {
         Some(of) => format!("{} {}", first.name, quoted(of)),
         None => first.name.clone(),
     };
-    match rest {
-        [] => format!("{before}{} {value}", first.name).trim_end().to_string(),
-        _ => format!("{before}{name} {{\n{}\n{before}}}", blocks(rest, value, &format!("{before}    "))),
+    match (rest, before) {
+        ([], _) => format!("{}{} {value}", before.unwrap_or(""), first.name).trim_end().to_string(),
+        (_, Some(b)) => format!("{b}{name} {{\n{}\n{b}}}", blocks(rest, value, Some(&format!("{b}    ")))),
+        (_, None) => format!("{name} {{ {}; }}", blocks(rest, value, None)),
     }
 }
 
@@ -113,18 +115,19 @@ pub fn set(text: &str, way: &[Step], value: &str) -> Result<String, String> {
                             || format!("{}    ", indent(text, n.at.all.start)),
                             |k| indent(text, k.at.all.start).to_string(),
                         );
-                        put(text, end..end, &format!("\n{}", blocks(rest, value, &before)))
+                        put(text, end..end, &format!("\n{}", blocks(rest, value, Some(&before))))
                     }
                     Some(b) => {
                         let inside = text[b.clone()].trim();
                         let end = if inside.is_empty() || inside.ends_with([';', '}']) { "" } else { ";" };
-                        let new = blocks(rest, value, "").replace('\n', " ");
+                        let new = blocks(rest, value, None);
                         let gap = if inside.is_empty() { "" } else { " " };
-                        put(text, b.clone(), &format!(" {inside}{end}{gap}{new}; "))
+                        let last = if new.ends_with('}') { "" } else { ";" };
+                        put(text, b.clone(), &format!(" {inside}{end}{gap}{new}{last} "))
                     }
                     None => {
                         let before = indent(text, n.at.all.start).to_string();
-                        let inside = blocks(rest, value, &format!("{before}    "));
+                        let inside = blocks(rest, value, Some(&format!("{before}    ")));
                         put(text, n.at.all.end..n.at.all.end, &format!(" {{\n{inside}\n{before}}}"))
                     }
                 }
@@ -137,7 +140,7 @@ pub fn set(text: &str, way: &[Step], value: &str) -> Result<String, String> {
                 } else {
                     "\n\n"
                 };
-                format!("{text}{gap}{}\n", blocks(way, value, ""))
+                format!("{text}{gap}{}\n", blocks(way, value, Some("")))
             }
         },
     };
@@ -149,25 +152,41 @@ pub fn set(text: &str, way: &[Step], value: &str) -> Result<String, String> {
     }
 }
 
-/// The text without it: every place where it is set.
+/// From `start` to `end`, and what only belonged to that: its line, and the comment behind it, if there is nothing else
+/// on that.
+fn with_line(text: &str, start: usize, mut end: usize) -> std::ops::Range<usize> {
+    end += text[end..].len() - text[end..].trim_start_matches([' ', '\t', ';']).len();
+    let line = text[..start].rfind('\n').map_or(0, |i| i + 1);
+    let rest = text[end..].find('\n').map_or(text.len(), |i| end + i);
+    if text[line..start].trim().is_empty() && (rest == end || text[end..].starts_with("//")) {
+        line..(rest + 1).min(text.len())
+    } else {
+        start..end
+    }
+}
+
+/// A block at the end of the way that has nothing in it, not even a comment.
+fn empty<'a>(nodes: &'a [Node], text: &str, way: &[Step]) -> Option<&'a Node> {
+    let (first, rest) = way.split_first()?;
+    nodes.iter().filter(|n| fits(n, first)).find_map(|n| {
+        let bare = n.props.is_empty() && n.args.len() == usize::from(first.of.is_some());
+        let nothing = n.at.block.as_ref().is_some_and(|b| text[b.clone()].trim().is_empty());
+        if rest.is_empty() {
+            (bare && nothing).then_some(n)
+        } else {
+            empty(&n.kids, text, rest)
+        }
+    })
+}
+
+/// The text without it: every place where it is set, and the blocks around it that have nothing else in them.
 pub fn unset(text: &str, way: &[Step]) -> Result<String, String> {
     let mut text = text.to_string();
     for _ in 0..100 {
         let nodes = kdl::parse(&text)?;
         let at = match find(&nodes, way) {
             None => return Ok(text),
-            Some(Found::Line(n)) => {
-                let (start, mut end) = (n.at.all.start, n.at.all.end);
-                end += text[end..].len() - text[end..].trim_start_matches([' ', '\t', ';']).len();
-                let line = text[..start].rfind('\n').map_or(0, |i| i + 1);
-                let rest = text[end..].find('\n').map_or(text.len(), |i| end + i);
-                // With its line, and the comment behind it, if there is nothing else on that.
-                if text[line..start].trim().is_empty() && (rest == end || text[end..].starts_with("//")) {
-                    line..(rest + 1).min(text.len())
-                } else {
-                    start..end
-                }
-            }
+            Some(Found::Line(n)) => with_line(&text, n.at.all.start, n.at.all.end),
             Some(Found::Property(n, i)) => {
                 let value = n.at.props[i].clone();
                 // Its name is before that, and the space before that.
@@ -176,6 +195,17 @@ pub fn unset(text: &str, way: &[Step]) -> Result<String, String> {
             }
         };
         text = put(&text, at, "");
+        for deep in (1..way.len()).rev() {
+            let nodes = kdl::parse(&text)?;
+            let Some(n) = empty(&nodes, &text, &way[..deep]) else { break };
+            let mut at = with_line(&text, n.at.all.start, n.at.all.end);
+            // (And the empty line that came before it.)
+            let rest = &text[at.end..];
+            if text[..at.start].ends_with("\n\n") && (rest.is_empty() || rest.starts_with('\n')) {
+                at.start -= 1;
+            }
+            text = put(&text, at, "");
+        }
     }
     Err("it is in there too often".into())
 }
@@ -296,8 +326,27 @@ options { gap 2; }
         assert_eq!(u(&["canvas", "width"]), FILE.replace("width 500; ", ""));
         assert_eq!(u(&["canvas", "tags"]), FILE.replace("tags false ", ""));
         assert_eq!(u(&["colors", "background"]), FILE.replace(" background=\"#102030\"", ""));
-        assert_eq!(u(&["options", "gap"]), FILE.replace("    gap 1\n", "").replace("gap 2; ", ""));
+        assert_eq!(u(&["options", "gap"]), FILE.replace("options {\n    gap 1\n}\noptions { gap 2; }\n", ""));
         assert_eq!(u(&["not", "there"]), FILE);
+        let u = |text: &str, w: &[&str]| unset(text, &way(w)).unwrap();
+        assert_eq!(u("a {\n    // why\n    b 1\n}\n", &["a", "b"]), "a {\n    // why\n}\n");
+        assert_eq!(u("a c=1 { b 1; }\n", &["a", "b"]), "a c=1 { }\n");
+    }
+
+    #[test]
+    fn as_it_was_after_there_and_back() {
+        for text in [FILE, "", "a 1\n", "bar { left \"x\"; }\n", "monitor \"DP-1\" {\n    scale 1\n}\n"] {
+            for w in
+                [&["idle", "dim"][..], &["bar", "tags", "show"], &["monitor DP-1", "mode"], &["input", "keyboard", "a"]]
+            {
+                let there = set(text, &way(w), "1").unwrap();
+                assert_eq!(unset(&there, &way(w)).unwrap(), text, "{w:?} in\n{there}");
+            }
+        }
+        let one = set("bar { left \"x\"; }", &way(&["bar", "tags", "show"]), "\"all\"").unwrap();
+        assert_eq!(one, "bar { left \"x\"; tags { show \"all\"; } }");
+        let two = set(&one, &way(&["bar", "height"]), "3").unwrap();
+        assert_eq!(two, "bar { left \"x\"; tags { show \"all\"; } height 3; }");
     }
 
     #[test]
