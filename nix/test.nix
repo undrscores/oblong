@@ -1,6 +1,10 @@
 # A virtual machine with NixOS, uwc and oblong, which somebody logs in to.
 #     nix build .#checks.x86_64-linux.session -L
-{ testers, modules }:
+{
+  testers,
+  modules,
+  share,
+}:
 testers.runNixOSTest {
   name = "oblong";
 
@@ -33,6 +37,10 @@ testers.runNixOSTest {
           mv who.new who
         '')
         pkgs.libnotify
+        (pkgs.writers.writePython3Bin "share" {
+          libraries = [ pkgs.python3Packages.jeepney ];
+          doCheck = false;
+        } (builtins.readFile share))
       ];
     };
 
@@ -135,6 +143,22 @@ testers.runNixOSTest {
     machine.screenshot("launcher")
     machine.send_key("ret")
     machine.wait_until_succeeds(alice("uwc msg state") + " | jq -e '.windows | any(.app_id == \"foot\")'", timeout=60)
+
+    # Somebody in a call shares the screen, or a window of it: oblong asks which.
+    def share(want):
+        machine.succeed(alice("sh -c \"rm -f shared; share > shared.new 2>&1; mv shared.new shared\"") + " >&2 &")
+        oblong('.list.title == "Share" and (.list.rows | any(.right == "monitor") and any(.right == "window"))', 60)
+        machine.sleep(2)
+        machine.screenshot("share")
+        for k in want:
+            machine.send_key(k)
+        machine.wait_for_file("/home/alice/shared", timeout=30)
+        said = machine.succeed("cat /home/alice/shared")
+        print(said)
+        return said
+    assert '"source_type": ["u", 1]' in share(["ret"])
+    assert '"source_type": ["u", 2]' in share(["up", "ret"])
+    assert "refused" in share(["esc"])
 
     # A program that needs more rights: polkit asks, and what is typed is that user's password.
     def rights():

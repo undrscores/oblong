@@ -32,10 +32,11 @@ bar {
     // layouts), notifications (how many you missed), volume (click it for the controls, scroll on it), tray (programs that
     // go on without a window), network (the wireless one, tunnels, or that there is none), bluetooth (a battery that is
     // nearly empty), media (what plays: click to pause, not there unless you add it), battery (of a laptop), your own, and
-    // what is only there while it goes on: recording, timer, awake, caps-lock.
+    // what is only there while it goes on: recording, sharing (another program looks at the screen), timer, awake,
+    // caps-lock.
     left "tags" "title"
     center "clock"
-    right "recording" "tray" "timer" "awake" "caps-lock" "zoom" "layout" "keyboard" "notifications" "bluetooth" "network" "volume" "battery"
+    right "recording" "sharing" "tray" "timer" "awake" "caps-lock" "zoom" "layout" "keyboard" "notifications" "bluetooth" "network" "volume" "battery"
 
     // Anything in the bar can have these: color, background ("#rrggbb", or the name of one of the colors above), size
     // (of its text), padding, and commands for click, right-click, scroll-up and scroll-down.

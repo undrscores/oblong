@@ -290,7 +290,7 @@ pub struct Config {
 }
 
 /// What a bar can have without `custom`.
-pub const ITEMS: [&str; 17] = [
+pub const ITEMS: [&str; 18] = [
     "tags",
     "title",
     "clock",
@@ -306,6 +306,7 @@ pub const ITEMS: [&str; 17] = [
     "timer",
     "awake",
     "recording",
+    "sharing",
     "caps-lock",
     "battery",
 ];
@@ -343,6 +344,7 @@ impl Default for Config {
                 center: list(&["clock"]),
                 right: list(&[
                     "recording",
+                    "sharing",
                     "tray",
                     "timer",
                     "awake",

@@ -158,6 +158,12 @@ in
     (lib.mkIf cfg.enable {
       environment.systemPackages = [ cfg.package ] ++ lib.optional (cfg.recorder != null) cfg.recorder;
       hardware.i2c.enable = lib.mkIf cfg.monitorBrightness (lib.mkDefault true);
+      # What a program may see of the screen is asked in a list of oblong. (Without it the portal looks for a menu
+      # program, and refuses when it finds none.)
+      xdg.portal.wlr.settings.screencast = {
+        chooser_type = lib.mkDefault "dmenu";
+        chooser_cmd = lib.mkDefault "${lib.getExe cfg.package} share";
+      };
       # The lock screen asks PAM whether a password is right.
       security.pam.services.oblong = { };
       environment.pathsToLink = [ "/share/oblong" ]; # binds.kdl, theme.kdl

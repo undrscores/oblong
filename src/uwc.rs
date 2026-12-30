@@ -25,6 +25,13 @@ pub struct State {
     pub windows: Vec<Window>,
     pub zones: Vec<Zone>,
     pub keyboard_layout: Keyboard,
+    /// Programs that keep taking pictures of the screen.
+    pub watched: Vec<Watcher>,
+}
+
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Debug)]
+pub struct Watcher {
+    pub pid: i32,
 }
 
 /// A place on the canvas of a tag that has a name.
@@ -168,6 +175,9 @@ impl State {
         }
         if self.protocol < 2 {
             all.push("uwc's options are not in the settings window");
+        }
+        if self.protocol < 3 {
+            all.push("the bar does not say that the screen is shared");
         }
         (!all.is_empty()).then(|| all.join("; "))
     }

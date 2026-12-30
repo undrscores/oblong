@@ -31,6 +31,12 @@ impl Record {
         self.on.as_ref().map(|on| on.film.clone())
     }
 
+    /// Whether this process is there for the film. (Its command may have started others: they are one group.)
+    pub(super) fn makes(&self, pid: i32) -> bool {
+        let group = rustix::process::Pid::from_raw(pid).and_then(|p| rustix::process::getpgid(Some(p)).ok());
+        group.zip(self.on.as_ref()).is_some_and(|(g, on)| g.as_raw_nonzero().get() == on.film.pid as i32)
+    }
+
     /// One that the oblong before this one began.
     pub(super) fn go_on(&mut self, film: &Film) {
         if began(film.pid) != Some(film.began) {

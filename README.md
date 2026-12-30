@@ -158,6 +158,24 @@ Films need [wf-recorder](https://github.com/ammen99/wf-recorder) or
 [gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder/about/), which is lighter while a game runs;
 `record { program "..."; }` chooses, or runs a command of your own.
 
+## Sharing the screen
+
+When a browser, a call or OBS wants to see the screen, oblong shows a list of the monitors and windows it may see; Escape
+is no. For as long as a program looks, the bar says "sharing". On NixOS that is set up. Elsewhere tell the portal, in `~/.config/xdg-desktop-portal-wlr/config` (0.8 or newer for
+windows):
+
+```ini
+[screencast]
+chooser_type=dmenu
+chooser_cmd=oblong share
+```
+
+`oblong choose` is that list for your own scripts: it reads lines, and prints the one you choose.
+
+```sh
+systemctl --user restart "$(systemctl --user list-units --plain --no-legend | cut -d ' ' -f 1 | oblong choose Restart)"
+```
+
 ## Timers, staying awake
 
 `oblong timer 10m tea`, or `oblong timer 18:30 train`: the bar counts down, and when the time is up there is a notification

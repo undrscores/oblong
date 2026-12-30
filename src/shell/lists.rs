@@ -1,4 +1,4 @@
-//! The lists: the tray and its menus, networks and Bluetooth. What is in them, and what keys and clicks do there.
+//! The lists: the tray and its menus, networks, Bluetooth, and what a program lets you choose from. What is in them, and what keys and clicks do there.
 
 use std::sync::Arc;
 
@@ -6,6 +6,7 @@ use super::*;
 use crate::bluetooth::{self, Asked, Bluetooth, Device, Wants};
 use crate::clipboard::Clip;
 use crate::entry::Entry;
+use crate::ipc::Choice;
 use crate::list::{Row, View};
 use crate::network::{self, Is, Lock, Net, Network};
 use crate::tray::{self, Item, Tray};
@@ -37,6 +38,23 @@ enum What {
     Bluetooth,
     /// What was typed: only what matches shows.
     Clipboard(String),
+    Choice(String),
+}
+
+impl What {
+    fn typed(&self) -> Option<&String> {
+        match self {
+            Self::Clipboard(t) | Self::Choice(t) => Some(t),
+            _ => None,
+        }
+    }
+}
+
+/// `oblong choose`: what there is, and who waits for the number of one of them.
+struct Waits {
+    of: Choice,
+    to: UnixStream,
+    since: Instant,
 }
 
 /// What a row is for.
@@ -51,6 +69,7 @@ enum Act {
     Power(bool),
     Device(Box<Device>),
     Clip(Arc<Clip>),
+    Line(usize),
 }
 
 impl Act {
@@ -62,6 +81,7 @@ impl Act {
             (Self::Net(a), Self::Net(b)) => a.same(b),
             (Self::Device(a), Self::Device(b)) => a.path() == b.path(),
             (Self::Clip(a), Self::Clip(b)) => Arc::ptr_eq(a, b),
+            (Self::Line(a), Self::Line(b)) => a == b,
             _ => std::mem::discriminant(self) == std::mem::discriminant(other),
         }
     }
@@ -105,6 +125,7 @@ pub struct Lists {
     pub blue: Option<bluetooth::State>,
     /// What a device that pairs wants to know.
     asked: Option<Asked>,
+    choice: Option<Waits>,
     /// Whether the two know that somebody looks.
     looking: (bool, bool),
 }
@@ -199,8 +220,21 @@ impl Shell {
         Ok(())
     }
 
+    pub(super) fn choose(&mut self, of: Choice, to: &UnixStream) -> Result<(), String> {
+        if of.rows.is_empty() {
+            return Err("there is nothing to choose from".into());
+        }
+        let to = to.try_clone().map_err(|e| e.to_string())?;
+        let output = self.state.selmon.clone();
+        self.list(What::Choice(String::new()), &output, None);
+        self.lists.choice = Some(Waits { of, to, since: Instant::now() });
+        self.dirty(Kind::List);
+        Ok(())
+    }
+
+    /// (Whoever waits for a choice hears that there is none.)
     pub(super) fn close_list(&mut self) {
-        self.lists.open = None;
+        (self.lists.open, self.lists.choice) = (None, None);
         if let Some(a) = self.lists.asked.take() {
             a.no();
         }
@@ -374,6 +408,17 @@ impl Shell {
                 all.extend(self.clips.matching(typed).map(|c| (row(c), Act::Clip(c.clone()))));
                 "Clipboard".into()
             }
+            What::Choice(typed) => {
+                let Some(c) = &self.lists.choice else { return (String::new(), all) };
+                let typed = typed.to_lowercase();
+                let fits = |r: &(String, String)| {
+                    let row = format!("{} {}", r.0, r.1).to_lowercase();
+                    typed.split_whitespace().all(|w| row.contains(w))
+                };
+                let rows = c.of.rows.iter().enumerate().filter(|r| fits(r.1));
+                all.extend(rows.map(|(i, r)| (Row { right: r.1.clone(), ..Row::new(&r.0) }, Act::Line(i))));
+                c.of.title.clone()
+            }
         };
         (title, all)
     }
@@ -390,7 +435,7 @@ impl Shell {
                 What::Clipboard(ref t) if rows.is_empty() && t.is_empty() => {
                     Some(("nothing was copied yet".into(), false))
                 }
-                What::Clipboard(_) if rows.is_empty() => Some(("nothing like that".into(), false)),
+                What::Clipboard(_) | What::Choice(_) if rows.is_empty() => Some(("nothing like that".into(), false)),
                 What::Bluetooth if rows.len() == 1 && self.lists.blue.as_ref().is_some_and(|b| b.on) => {
                     Some(("looking for devices".into(), false))
                 }
@@ -416,13 +461,12 @@ impl Shell {
             Act::Clip(_) => "Delete: forget it, with Shift: all",
             _ => "",
         };
-        let typed = if let What::Clipboard(t) = &l.what { Some(t.clone()) } else { None };
+        let typed = l.what.typed().cloned();
         let view = View { title, typed, hint: hint.into(), rows, note, entry };
         // (Not on the switch, so that Enter does not turn it off, and not on the way back.)
         if !l.moved {
-            let first = |(r, a): (&Row, &Act)| {
-                !r.dim && matches!(a, Act::Net(_) | Act::Device(_) | Act::Item(_) | Act::Entry { .. } | Act::Clip(_))
-            };
+            let first =
+                |(r, a): (&Row, &Act)| !r.dim && !matches!(a, Act::Nothing | Act::Back | Act::Wifi(_) | Act::Power(_));
             l.at = view.rows.iter().zip(&acts).position(first).unwrap_or(0);
             l.chosen = Act::Nothing;
         }
@@ -544,9 +588,9 @@ impl Shell {
             self.lists.asked = None;
             return;
         }
-        let typing = matches!(l.what, What::Clipboard(_));
+        let typing = l.what.typed().is_some();
         let k = key(e.keysym, held, typing);
-        if let (What::Clipboard(typed), None) = (&mut l.what, k) {
+        if let (What::Clipboard(typed) | What::Choice(typed), None) = (&mut l.what, k) {
             let was = typed.clone();
             match e.keysym {
                 Keysym::BackSpace => drop(typed.pop()),
@@ -577,7 +621,7 @@ impl Shell {
             Some(Key::Choose) => self.list_choose(false),
             Some(Key::Right) => self.list_choose(true),
             Some(Key::Left) => self.list_back(),
-            Some(Key::Remove) if typing && held.shift => self.clips.clear(),
+            Some(Key::Remove) if held.shift && matches!(l.what, What::Clipboard(_)) => self.clips.clear(),
             Some(Key::Remove) => self.list_forget(),
             None if e.keysym == Keysym::Menu => self.list_choose(true),
             None if e.keysym == Keysym::BackSpace => self.list_back(),
@@ -661,6 +705,16 @@ impl Shell {
                 self.copy_again(&c);
             }
             _ if more => (),
+            Act::Line(i) => {
+                // (It came by itself, and what was done just then was meant for something else.)
+                if self.lists.choice.as_ref().is_some_and(|c| c.of.sudden && c.since.elapsed() < STILL) {
+                    return;
+                }
+                if let Some(mut c) = self.lists.choice.take() {
+                    let _ = writeln!(c.to, "{i}");
+                }
+                self.close_list();
+            }
             Act::Wifi(on) => self.lists.network.iter().for_each(|t| t.ask(network::Do::Wifi(!on))),
             Act::Power(on) => self.lists.bluetooth.iter().for_each(|t| t.ask(bluetooth::Do::Power(!on))),
             Act::Net(n) => {

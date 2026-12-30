@@ -806,10 +806,17 @@ def tools():
             uwc(f"set root-color \"#4060{40 + i}\"")
             time.sleep(0.1)
         check("a film grows", lambda: len(set(films()) - was), 1)
+        check("uwc knows that it is watched", lambda: len(uwc("state")["watched"]), 1)
+        check("which is no news", lambda: "sharing" in bar(), False)
         click(cell("rec "), 14)
         check("a click ends it", lambda: "rec " in " ".join(bar()), False)
         film = subprocess.run(["ffmpeg", "-i", f"{DIR}/Videos/Recordings/{(set(films()) - was).pop()}"], capture_output=True, text=True)
         check("it is a film", size, (W, H) if not how else (200, 150))
+    other = spawn(["wf-recorder", "-f", DIR + "/other.mkv", "-c", "libx264"], stdin=subprocess.DEVNULL)
+    check("another program looks: that shows", lambda: "sharing" in bar())
+    picture("sharing")
+    other.kill(), other.wait()
+    check("until it ends", lambda: "sharing" in bar(), False)
 
 
 def lists():
@@ -1017,8 +1024,11 @@ def shots():
     subprocess.run(["xdotool", "mouseup", "1"], env=env)
     im = taken(2)
     check("is what was drawn", lambda: (im.size, im.getpixel((5, 5)), im.getpixel((65, 85))), ((70, 90), BACK, WINDOW))
+    poll(lambda: "oblong-screenshot" not in str(uwc("state")["keyboard_focus"]))
     oblong("screenshot")
     check("a third time", lambda: px(600, 700), half(BACK))
+    # (Not the one before, which may still be on the screen: Escape would go elsewhere.)
+    poll(lambda: "oblong-screenshot" in str(uwc("state")["keyboard_focus"]))
     press(ESC)
     check("Escape", lambda: (panels("shot"), len(names())), ([], 2))
     oblong("screenshot", "screen")
@@ -1052,6 +1062,55 @@ def shots():
                 g = g.convert("RGB")
             return g.size, im.size, [b for b in [ImageChops.difference(g, im).getbbox() if g.size == im.size else 0] if b]
         check("the same as grim's", lambda: (off()[0] == im.size, off()[2]), (True, []))
+
+
+def choose():
+    """`oblong choose` for scripts, and `oblong share`, which the portal asks what a program may see."""
+    start()
+    state = lambda: json.loads(oblong("state").stdout)["list"]
+    rows = lambda: [r["text"] for r in (state() or {"rows": []})["rows"]]
+    press = lambda c: (key(c, True), key(c, False))
+    down, enter = 108, 28
+    def ask(lines, *command):
+        """And the list has the keyboard."""
+        p = spawn([OBLONG, *command], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p.stdin.write(lines.encode()), p.stdin.close()
+        poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
+        return p
+    def said(p):
+        p.wait(TIMEOUT)
+        p.said = getattr(p, "said", None) or p.stdout.read().decode()
+        return p.said, p.returncode
+    p = ask("one\ntwo words\n\nthree\n", "choose", "Which one")
+    check("the lines, and what they are", lambda: (state()["title"], rows()), ("Which one", ["one", "two words", "three"]))
+    press(down), press(enter)
+    check("Enter chooses, at once", lambda: said(p), ("two words\n", 0))
+    check("and it closes", state, None)
+    p = ask("one\ntwo\nthree\n", "choose")
+    press(20), press(35)   # "th"
+    check("type to find it", rows, ["three"])
+    press(enter)
+    check("that one", lambda: said(p), ("three\n", 0))
+    p = ask("one\n", "choose")
+    press(ESC)
+    check("Escape: nothing", lambda: said(p), ("", 1))
+    p = ask("one\n", "choose")
+    oblong("tray")
+    check("another list instead: nothing", lambda: said(p), ("", 1))
+    oblong("tray")
+    p = subprocess.run([OBLONG, "choose"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT)
+    check("there has to be something", lambda: b"nothing to choose from" in p.stderr)
+
+    window = "Window: Mail (2) \u00e9 (0123456789abcdef0123456789abcdef)"
+    p = ask("Monitor: HEADLESS-1 uwc output\n" + window + "\nWindow:  (f00)\n", "share")
+    press(enter)
+    stays("somebody was typing: that is no yes", lambda: len(rows()), 3, 0.3)
+    check("monitors and windows", rows, ["HEADLESS-1 uwc output", "Mail (2) \u00e9", "without a title"])
+    check("which is which", lambda: [r["right"] for r in state()["rows"]], ["monitor", "window", "window"])
+    picture("share")
+    time.sleep(1)
+    press(down), press(enter)
+    check("the line as it was", lambda: said(p), (window + "\n", 0))
 
 
 def clipboard():
@@ -1605,7 +1664,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, lock, monitors, greet, idle, power, again, config, settings, scale]
+ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, greet, idle, power, again, config, settings, scale]
 
 
 def one(name):

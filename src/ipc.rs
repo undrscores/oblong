@@ -11,7 +11,7 @@ use crate::media;
 use crate::shell::Of;
 
 /// Every command, for `--help`.
-pub const COMMANDS: [(&str, &str); 30] = [
+pub const COMMANDS: [(&str, &str); 32] = [
     ("bar [show|hide]", "have the bar on the screen always, or not (without a word: the other of the two)"),
     ("launcher", "start an application, or put the launcher away"),
     ("controls", "volume, speakers, microphone, brightness, HDR and night light, or put them away"),
@@ -41,6 +41,8 @@ pub const COMMANDS: [(&str, &str); 30] = [
     ("record [screen|part]", "make a film of the screen, or of a part that you choose; once more ends it"),
     ("color", "copy the color of a point on the screen"),
     ("canvas", "the map of the canvas, or put it away"),
+    ("choose [TITLE]", "a list of the lines that it reads; prints the one you choose: ls | oblong choose File"),
+    ("share", "the same for xdg-desktop-portal-wlr, which asks what a program may see of the screen"),
     ("set 'SETTINGS'", "change settings until the config is read again: set 'bar height=40'"),
     ("reload", "read the config again (saving it does that too)"),
     ("state", "what is on the screen, as JSON"),
@@ -76,6 +78,16 @@ pub enum Awake {
     For(Duration),
 }
 
+/// What there is to choose from.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Choice {
+    pub title: String,
+    /// Each with what is at the other end of the line.
+    pub rows: Vec<(String, String)>,
+    /// A program asks, while somebody may be doing something else.
+    pub sudden: bool,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Request {
     /// None: the other way around.
@@ -105,6 +117,8 @@ pub enum Request {
     /// Of a part that is chosen first; None: end it, or of the monitor.
     Record(Option<Of>),
     Color,
+    /// The answer comes when something is chosen.
+    Choose(Choice),
     Set(String),
     Reload,
     State,
@@ -179,6 +193,18 @@ impl Request {
             ("calendar", "") => Self::Calendar,
             ("lock", "") => Self::Lock,
             ("canvas", "") => Self::Canvas,
+            (word @ ("choose" | "share"), all) => {
+                let mut all = all.split(NEXT);
+                let title = all.next().unwrap_or("").trim().to_string();
+                let row =
+                    |r: &str| r.split_once(OTHER_END).map_or((r.into(), String::new()), |r| (r.0.into(), r.1.into()));
+                let sudden = word == "share";
+                Self::Choose(Choice {
+                    title: if sudden { "Share".into() } else { title },
+                    rows: all.map(row).collect(),
+                    sudden,
+                })
+            }
             ("set", s) if !s.is_empty() => Self::Set(s.into()),
             ("reload", "") => Self::Reload,
             ("state", "") => Self::State,
@@ -187,6 +213,10 @@ impl Request {
         })
     }
 }
+
+/// Between the lines of `choose`, and between the ends of one.
+const NEXT: char = '\u{1e}';
+const OTHER_END: char = '\u{1f}';
 
 /// How long it is until the clock says this, today or tomorrow.
 fn until(clock: &str, now: &jiff::Zoned) -> Option<Duration> {
@@ -250,6 +280,23 @@ pub fn ask(command: &str) -> Result<String, String> {
     }
 }
 
+/// The number of the row that somebody chose, if they did. The command is `share`, or `choose` with a title.
+pub fn choose(command: &str, rows: &[(String, String)]) -> Result<Option<usize>, String> {
+    let clean = |s: &str| s.replace(|c: char| c.is_control(), " ");
+    let row = |(text, right): &(String, String)| format!("{NEXT}{}{OTHER_END}{}", clean(text), clean(right));
+    let all: String = rows.iter().map(row).collect();
+    Ok(ask(&format!("{} {all}", clean(command)))?.trim().parse().ok())
+}
+
+/// How a line of xdg-desktop-portal-wlr is shown: "Monitor: DP-1 and what it is", "Window: its title (some number)".
+pub fn shared(line: &str) -> (String, String) {
+    let Some(w) = line.strip_prefix("Window: ") else {
+        return (line.strip_prefix("Monitor: ").unwrap_or(line).into(), "monitor".into());
+    };
+    let title = w.rsplit_once(" (").map_or(w, |w| w.0).trim();
+    (if title.is_empty() { "without a title" } else { title }.into(), "window".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +314,11 @@ mod tests {
             Ok(Request::Timer(Some((s(600), "10m".into(), "green tea".into()))))
         );
         assert_eq!(Request::parse("awake 45m"), Ok(Request::Awake(Some(Awake::For(s(2700))))));
+        let two = vec![("a b".into(), "c".into()), ("d".into(), String::new())];
+        let two = Choice { title: "Of two".into(), rows: two, sudden: false };
+        assert_eq!(Request::parse("choose Of two \u{1e}a b\u{1f}c\u{1e}d"), Ok(Request::Choose(two)));
+        let (monitor, window) = (shared("Monitor: DP-1 Dell"), shared("Window: Mail (2) (a8f)"));
+        assert_eq!((&*monitor.0, &*monitor.1, &*window.0, &*window.1), ("DP-1 Dell", "monitor", "Mail (2)", "window"));
         let now: jiff::Zoned =
             jiff::civil::date(2026, 12, 30).at(18, 29, 30, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
         assert_eq!((until("18:30", &now), until("18:29", &now)), (Some(s(30)), Some(s(86400 - 30))));

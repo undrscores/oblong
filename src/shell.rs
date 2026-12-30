@@ -384,8 +384,13 @@ impl Shell {
 
     pub fn asked(&mut self, mut from: UnixStream) {
         let Some(line) = crate::ipc::read(&from) else { return };
-        let answer = match Request::parse(&line).and_then(|r| self.request(r)) {
-            Ok(s) => s,
+        let answer = match Request::parse(&line).and_then(|r| match r {
+            Request::Choose(c) => self.choose(c, &from).map(|()| None),
+            r => self.request(r).map(Some),
+        }) {
+            // (It comes later.)
+            Ok(None) => return,
+            Ok(Some(s)) => s,
             Err(e) => format!("error: {e}\n"),
         };
         let _ = from.write_all(answer.as_bytes());
@@ -423,6 +428,7 @@ impl Shell {
             Request::Tray => self.toggle_tray(&self.state.selmon.clone()),
             Request::Network => self.toggle_network(&self.state.selmon.clone())?,
             Request::Bluetooth => self.toggle_bluetooth(&self.state.selmon.clone())?,
+            Request::Choose(..) => return Err("nobody waits for what is chosen".into()),
             Request::Set(text) => {
                 let c = self.config.with(&text)?;
                 self.change(c);
@@ -1025,6 +1031,7 @@ impl Shell {
             timer,
             awake,
             recording: self.record.text(now, wake),
+            sharing: self.state.watched.iter().any(|w| !self.record.makes(w.pid)),
             battery: self.battery,
             config: &self.config,
             state: &self.state,

@@ -45,6 +45,7 @@ mod watch;
 mod wayland;
 mod white;
 
+use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -69,6 +70,27 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Prints the line that is chosen of those that it reads.
+fn choose(command: &str, share: bool) -> Result<ExitCode, String> {
+    let input = std::io::stdin();
+    if input.is_terminal() {
+        return Err("it reads what there is to choose from: ls | oblong choose File".into());
+    }
+    let mut all = Vec::new();
+    input.lock().read_to_end(&mut all).map_err(|e| e.to_string())?;
+    let all = String::from_utf8_lossy(&all);
+    let lines: Vec<&str> = all.lines().filter(|l| !l.trim().is_empty()).collect();
+    let row = |l: &&str| if share { ipc::shared(l) } else { ((*l).into(), String::new()) };
+    let chosen = ipc::choose(command, &lines.iter().map(row).collect::<Vec<_>>())?;
+    Ok(match chosen.and_then(|i| lines.get(i)) {
+        Some(line) => {
+            println!("{line}");
+            ExitCode::SUCCESS
+        }
+        None => ExitCode::FAILURE,
+    })
 }
 
 fn start(args: &[String]) -> Result<ExitCode, String> {
@@ -122,6 +144,9 @@ fn start(args: &[String]) -> Result<ExitCode, String> {
                     Some("--screen") => lock::screen(Some(&file), true),
                     Some(a) => return Err(format!("`greet` takes no `{a}`")),
                 });
+            }
+            "choose" | "share" => {
+                return choose(&args.join(" "), a == "share");
             }
             _ => {
                 print!("{}", ipc::ask(&args.join(" "))?);

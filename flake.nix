@@ -16,13 +16,16 @@
         "aarch64-linux"
       ];
       test =
-        file: system:
-        nixpkgs.legacyPackages.${system}.callPackage file {
-          modules = [
-            uwc.nixosModules.default
-            self.nixosModules.default
-          ];
-        };
+        file: more: system:
+        nixpkgs.legacyPackages.${system}.callPackage file (
+          {
+            modules = [
+              uwc.nixosModules.default
+              self.nixosModules.default
+            ];
+          }
+          // more
+        );
       commit = self.shortRev or self.dirtyShortRev or null;
     in
     {
@@ -31,9 +34,9 @@
       });
       nixosModules.default = import ./nix/module.nix self;
       checks = each (system: {
-        session = test ./nix/test.nix system;
-        devices = test ./nix/devices.nix system;
-        greeter = test ./nix/greeter.nix system;
+        session = test ./nix/test.nix { share = "${uwc}/nix/share.py"; } system;
+        devices = test ./nix/devices.nix { } system;
+        greeter = test ./nix/greeter.nix { } system;
       });
     };
 }

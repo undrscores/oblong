@@ -82,6 +82,8 @@ pub struct Facts<'a> {
     pub timer: String,
     pub awake: String,
     pub recording: String,
+    /// A program sees the screen, and not to make the film that oblong asked it for.
+    pub sharing: bool,
     pub battery: Option<Battery>,
 }
 
@@ -161,6 +163,11 @@ impl Facts<'_> {
             "awake" => {
                 let off = Some(Action::Oblong(Request::Awake(Some(Awake::Off))));
                 (self.awake.clone(), [off, None, None, None])
+            }
+            "sharing" => {
+                let mut c = self.cell(item, "sharing".into(), [None, None, None, None]);
+                c.background = c.background.or(Some(Color::Urgent));
+                return if self.sharing { vec![c] } else { Vec::new() };
             }
             "recording" => {
                 let mut c = self.cell(
@@ -339,6 +346,7 @@ mod tests {
             timer: String::new(),
             awake: String::new(),
             recording: String::new(),
+            sharing: false,
             battery: None,
         };
         f.contents(&state.monitors[0], width, 1.0, &mut Fonts::new()).0
