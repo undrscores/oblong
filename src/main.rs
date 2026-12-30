@@ -10,6 +10,7 @@ mod config;
 mod controls;
 mod doctor;
 mod draw;
+mod edit;
 mod entry;
 mod greet;
 mod ipc;
@@ -29,6 +30,7 @@ mod panel;
 mod polkit;
 mod power;
 mod session;
+mod settings;
 mod shell;
 mod shot;
 mod sound;
@@ -46,6 +48,7 @@ const HELP: &str = "oblong: a desktop shell for uwc
   oblong                    start it
   oblong -c FILE            with this config instead of ~/.config/oblong/config.kdl
   oblong -t [-c FILE]       only say whether the config is right
+  oblong settings [WORDS]   a window with all settings of oblong and uwc; at a page, or what is found with these words
   oblong doctor             look what is missing on this computer, and what does not work without it
   oblong --version
 
@@ -99,6 +102,12 @@ fn start(args: &[String]) -> Result<ExitCode, String> {
             }
             "doctor" | "--check" => {
                 return Ok(if doctor::run(file.as_deref()) { ExitCode::SUCCESS } else { ExitCode::FAILURE });
+            }
+            // (A window, and a program of its own.)
+            "settings" => {
+                let open = rest.map(String::as_str).collect::<Vec<_>>().join(" ");
+                settings::run(file, &open).map_err(|e| e.to_string())?;
+                return done;
             }
             "greet" => {
                 let file = file.filter(|_| args.iter().any(|a| a == "-c")).unwrap_or(greet::CONFIG.into());

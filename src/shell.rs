@@ -303,6 +303,7 @@ impl Shell {
 
     pub fn news(&mut self, news: News) {
         match news {
+            News::Described(_) => (),
             News::Accent(c) => {
                 if std::mem::replace(&mut self.accent, c) != c {
                     self.redraw();

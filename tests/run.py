@@ -25,13 +25,16 @@ DIR = env = ipc = lines = None
 started, failed = [], 0
 
 
-def poll(fn, want=None, saw=None):
+ANYTHING = object()   # that counts as true
+
+
+def poll(fn, want=ANYTHING, saw=None):
     end = time.monotonic() + TIMEOUT
     while True:
         got = fn()
         if saw is not None and got not in saw:
             saw.append(got)
-        if (got == want if want is not None else got) or time.monotonic() > end:
+        if (got == want if want is not ANYTHING else got) or time.monotonic() > end:
             return got
         time.sleep(0.03)
 
@@ -649,6 +652,8 @@ def lists():
     press = lambda c: (key(c, True), key(c, False))
     up, down, enter, right, left, delete = 103, 108, 28, 106, 105, 111
     def choose(text):
+        # (It is told as open before it is on the screen, and only then it has the keyboard.)
+        poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
         for _ in range(20):
             if chosen() == text:
                 return
@@ -1216,6 +1221,99 @@ def config():
     check("only one runs", lambda: (second.returncode, "runs already" in second.stderr), (1, True))
 
 
+def settings():
+    """The window with all settings: it changes both config files, and only what it should."""
+    start("// Mine.\nbar {\n    height 30 // px\n}\n")
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
+    move(640, 5)
+    of = lambda: next((w for w in uwc("state")["windows"] if w["app_id"] == "oblong-settings"), None)
+    def open_(*words):
+        spawn([OBLONG, "settings", *words])
+        check("the window has the keyboard", lambda: (w := of()) and w["focused"] and uwc("state")["keyboard_focus"] == {"window": w["id"]})
+    def typed(text):
+        subprocess.run(["xdotool", "type", text], env=env, check=True)
+    def press(*names):
+        subprocess.run(["xdotool", "key", *names], env=env, check=True)
+    def file(name):
+        return open(f"{DIR}/{name}").read()
+    own, theirs = (lambda: file("config/oblong/config.kdl")), (lambda: file("uwc.kdl"))
+    at_first = theirs()
+    option = lambda name: uwc(f"get {name}").get("value")
+    open_()
+    picture("settings")
+    # uwc's.
+    typed("corner radius")
+    press("Right")
+    check("an arrow key: one more", lambda: option("corner-radius"), 11)
+    check("in uwc's file, next to what was there", theirs, at_first.replace("; }", "; corner-radius 11; }"))
+    press("Return", "ctrl+u")
+    typed("999")
+    press("Return")
+    picture("settings-wrong")
+    stays("too much is not taken", lambda: option("corner-radius"), 11)
+    press("ctrl+u")
+    typed("4,5")
+    press("Return")
+    check("typed", lambda: option("corner-radius"), 4.5)
+    press("Delete")
+    check("as it comes: without the line", theirs, at_first)
+    check("and uwc knows", lambda: option("corner-radius"), 10)
+    press("ctrl+z")
+    check("undone", lambda: option("corner-radius"), 4.5)
+    press("Escape")
+    typed("background grid")
+    press("Return")
+    picture("settings-choices")
+    press("Down", "Return")
+    check("one of a few words", lambda: option("background-grid"), "dots")
+    press("Escape")
+    # oblong's.
+    typed("bar height")
+    press("Right", "Right")
+    check("two more, and the comments stay", own, "// Mine.\nbar {\n    height 32 // px\n}\n")
+    check("the bar is higher", lambda: panels("bar")[0]["height"], 32)
+    press("Escape")
+    typed("bar left")
+    press("Return", "ctrl+u")
+    typed("title, nonsense")
+    press("Return")
+    picture("settings-error")
+    stays("what oblong would not take is not written", lambda: "nonsense" in own(), False)
+    press("ctrl+u")
+    typed("title tags")
+    press("Return")
+    check("it was still there to be made right", lambda: 'left "title" "tags"' in own())
+    press("Escape")
+    typed("colors text")
+    press("Return", "ctrl+u")
+    typed("ff8800")
+    press("Return")
+    check("a color", lambda: 'colors {\n    text "#ff8800"\n}' in own())
+    press("Escape")
+    # A monitor: it goes back when nobody says that the picture is right.
+    name = uwc("state")["monitors"][0]["name"]
+    was = theirs()
+    typed("monitors scale")
+    press("Return", "ctrl+u")
+    typed("1.5")
+    press("Return")
+    check("another scale", lambda: uwc("state")["monitors"][0]["scale"], 1.5)
+    picture("settings-keep")
+    press("Escape")
+    check("not right: it goes back", lambda: (uwc("state")["monitors"][0]["scale"], theirs()), (1, was))
+    # Only one of it, and what somebody else writes shows in it.
+    i = of()["id"]
+    check("once more: the same window", lambda: oblong("settings").returncode, 0)
+    check("there is one", lambda: [w["id"] for w in uwc("state")["windows"]], [i])
+    press("Escape", "Escape")
+    check("away with it", of, None)
+    # A config that is not ours to change.
+    os.chmod(DIR + "/config/oblong", 0o500)
+    if os.access(DIR + "/config/oblong", os.W_OK):
+        print("  (root can write everywhere: the read-only config is not tried)")
+    os.chmod(DIR + "/config/oblong", 0o700)
+
+
 def scale():
     """A clock with seconds, and a scale that is not whole."""
     start('bar { clock format="%H:%M:%S"; }')
@@ -1231,7 +1329,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, light, notes, lists, shots, clipboard, lock, greet, idle, power, config, scale]
+ALL = [shows, clicks, canvas, launcher, controls, light, notes, lists, shots, clipboard, lock, greet, idle, power, config, settings, scale]
 
 
 def one(name):

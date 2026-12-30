@@ -33,8 +33,9 @@ It is a systemd service: `systemctl --user restart oblong`, `journalctl --user -
 ## Elsewhere
 
 `cargo build --release` needs Rust 1.88, libxkbcommon and PAM (with their headers); `fc-match` (fontconfig) finds your
-system's font. Start `target/release/oblong` from uwc's startup script. uwc has to be from 30 December 2026 or later for
-holding Mod to show the hidden bar, and for the brightness of HDR.
+system's font. Start `target/release/oblong` from uwc's startup script; `data/oblong-settings.desktop` belongs in
+`~/.local/share/applications`. uwc has to be from 30 December 2026 or later for
+holding Mod to show the hidden bar, for the brightness of HDR, and for its settings in the settings window.
 
 Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 
@@ -51,6 +52,7 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | a click on a notification | what its program wants then, or else to its window. A right click: gone. While the pointer is on them they stay |
 | Mod+Escape | lock the screen. Type your password and Enter; Escape takes back all of it |
 | Mod+X | the power menu: lock, log out, restart, shut down. Arrows and Enter, or a click; Escape closes |
+| Mod+comma, or "Settings" in the launcher | the settings of oblong and uwc: monitors, keyboard and mouse, looks, everything. See [below](#settings) |
 | Mod+Shift+A, or a click on the volume | the controls: volume, speakers, microphone, brightness, HDR, night light, network, Bluetooth. Pull, scroll or use the arrows; Enter, or a right click on a slider, switches |
 | scroll on the volume, right click | louder and softer, silent |
 | click a tag, right click | show it, show it as well |
@@ -74,6 +76,22 @@ include "/run/current-system/sw/share/oblong/theme.kdl"
 ```
 
 `oblong --help` has the commands behind the keys.
+
+## Settings
+
+`oblong settings` is a window with everything that can be set, in oblong and in uwc. Type to search all of it; Tab goes from
+page to page. Left and Right change what is chosen, Enter types it or shows the choices, Delete makes it as it comes, Ctrl+Z
+takes the last change back. What differs from the default has a mark on the left.
+
+It changes that one line in `~/.config/oblong/config.kdl` or `~/.config/uwc/config.kdl` and nothing else: your comments and
+the rest stay as you wrote them, and what you write there shows in the window. Nothing is written that oblong or uwc would not
+take. After another resolution or scale it asks whether the picture is right, and goes back when nobody says so.
+
+If something else makes those files (Home Manager), it cannot write them: a change is only for now then, and the window
+says which line to put there. Key binds, window rules, your own bar items and settings for one input device are only in the
+files.
+
+`oblong settings night` opens it with what is found for that, `oblong settings bar` at that page.
 
 ## Locking
 

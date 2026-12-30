@@ -10,6 +10,8 @@
 //! to comment out a node or an entry, `\` line continuation. Not supported: type annotations, raw
 //! strings, multi-line strings. A bare word as a value is read as a string.
 
+use std::ops::Range;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Val {
     Str(String),
@@ -41,6 +43,20 @@ pub struct Node {
     pub args: Vec<Val>,
     pub props: Vec<(String, Val)>,
     pub kids: Vec<Node>,
+    pub at: Place,
+}
+
+/// Where a node is in the text, in bytes: for changing it there (edit.rs).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Place {
+    /// From its name to its last value or brace.
+    pub all: Range<usize>,
+    /// Its values, from the first to the last; empty after the name if it has none.
+    pub args: Range<usize>,
+    /// The value of each property, in the order of `props`.
+    pub props: Vec<Range<usize>>,
+    /// What is between its braces.
+    pub block: Option<Range<usize>>,
 }
 
 impl Node {
@@ -190,7 +206,10 @@ impl Parser<'_> {
     /// One node, at its name.
     fn node(&mut self) -> R<Node> {
         let mut node = Node { line: self.line, ..Default::default() };
+        let start = self.p;
         node.name = if self.at(0) == b'"' { self.quoted()? } else { self.bare()? };
+        node.at.all = start..self.p;
+        node.at.args = self.p..self.p;
         loop {
             self.skipws()?;
             if matches!(self.at(0), 0 | b'\n' | b';' | b'}') {
@@ -208,12 +227,15 @@ impl Parser<'_> {
                     return Err(format!("blocks nested more than {MAX_DEPTH} deep"));
                 }
                 self.depth += 1;
+                let inside = self.p;
                 let kids = self.nodes(true);
                 self.depth -= 1;
                 let kids = kids?;
                 if slash {
                     continue;
                 }
+                node.at.block = Some(inside..self.p - 1);
+                node.at.all.end = self.p;
                 // What comes after its block on the same line is the next node, not more of this one.
                 node.kids = kids;
                 break;
@@ -226,9 +248,12 @@ impl Parser<'_> {
             let key = if self.at(0) == b'"' { self.quoted()? } else { self.bare()? };
             if self.at(0) == b'=' {
                 self.p += 1;
+                let start = self.p;
                 let v = self.value()?;
                 if !slash {
                     node.props.push((key, v));
+                    node.at.props.push(start..self.p);
+                    node.at.all.end = self.p;
                 }
                 continue;
             }
@@ -236,6 +261,11 @@ impl Parser<'_> {
             self.line = line;
             let v = self.value()?;
             if !slash {
+                if node.args.is_empty() {
+                    node.at.args.start = save;
+                }
+                node.at.args.end = self.p;
+                node.at.all.end = self.p;
                 node.args.push(v);
             }
         }

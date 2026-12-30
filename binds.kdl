@@ -17,6 +17,7 @@ binds defaults=true {
     Print title="Screenshot of a part, a window or all" { spawn "oblong" "screenshot"; }
     Shift+Print title="Screenshot of this monitor" { spawn "oblong" "screenshot" "screen"; }
     Mod+Print title="Screenshot of the window" { spawn "oblong" "screenshot" "window"; }
+    Mod+comma title="Settings" { spawn "oblong" "settings"; }
     Mod+Shift+A title="Volume, brightness, HDR, night light" { spawn "oblong" "controls"; }
 
     // uwc's own do the same with wpctl and brightnessctl, but show nothing, and know no monitor but a laptop's.

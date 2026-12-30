@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+GenericName=Settings of uwc and oblong
+Comment=Monitors, keyboard, looks, the bar: everything of the desktop
+Exec=oblong settings
+Icon=preferences-system
+Categories=Settings;DesktopSettings;
+Keywords=preferences;options;monitor;resolution;scale;keyboard;mouse;colors;theme;
+StartupNotify=false

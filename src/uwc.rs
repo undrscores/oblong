@@ -16,6 +16,7 @@ pub struct State {
     /// The monitor that the pointer is on.
     pub selmon: String,
     pub config_rev: u32,
+    pub config_error: Option<String>,
     /// `DISPLAY` of its Xwayland.
     pub x11_display: Option<String>,
     /// (Missing in a uwc from before 30 December 2026.)
@@ -51,6 +52,20 @@ pub struct Monitor {
     /// When it is in HDR mode.
     pub hdr: Option<Hdr>,
     pub hdr_capable: bool,
+    // (For the settings.)
+    pub scale: f32,
+    pub vrr: String,
+    pub modes: Vec<Mode>,
+}
+
+#[derive(Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Mode {
+    pub width: u32,
+    pub height: u32,
+    pub refresh: f64,
+    pub current: bool,
+    pub preferred: bool,
 }
 
 #[derive(Deserialize, Default, Clone, Copy, PartialEq, Debug)]
@@ -150,6 +165,9 @@ impl State {
         if self.protocol < 1 {
             all.push("the map has no zones, and HDR is forgotten when uwc's config is read again");
         }
+        if self.protocol < 2 {
+            all.push("uwc's options are not in the settings window");
+        }
         (!all.is_empty()).then(|| all.join("; "))
     }
 
@@ -170,6 +188,8 @@ impl State {
 pub enum News {
     State(Box<State>),
     Accent(Rgba),
+    /// Its options, to who asked for them with `describe`.
+    Described(Box<crate::settings::Described>),
 }
 
 pub struct Uwc {
@@ -234,6 +254,7 @@ enum Line {
         name: String,
         value: serde_json::Value,
     },
+    Described(Box<crate::settings::Described>),
     /// (Answers to commands are lines too.)
     #[serde(other)]
     Other,
@@ -245,6 +266,7 @@ fn news(line: &[u8]) -> Option<News> {
         Line::Option { name, value } if name == "focus-color" => {
             crate::config::rgba(value.as_str()?).map(|[r, g, b, _]| News::Accent([r, g, b, 255]))
         }
+        Line::Described(d) => Some(News::Described(d)),
         _ => None,
     }
 }

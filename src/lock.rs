@@ -327,6 +327,7 @@ impl Screen {
     fn news(&mut self, n: News) {
         match n {
             News::Accent(c) => self.accent = c,
+            News::Described(_) => return,
             News::State(s) => {
                 let k = &s.keyboard_layout;
                 let name = if k.count > 1 { k.name.clone() } else { String::new() };

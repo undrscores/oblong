@@ -13,7 +13,8 @@ program. It is made to be tinkered with, and looks good untouched.
 3. **Everything can be changed** in `~/.config/oblong/config.kdl`, written like uwc's config and read again when it is
    saved: colors, font, sizes, what is where, and parts of your own. It works without one. A mistake in it says where it
    is, and what was there before stays.
-4. **Other programs are left alone.** It never writes their files, and changes nothing by itself.
+4. **Other programs are left alone.** It never writes their files, and changes nothing by itself. (Only what you change
+   in the settings window goes into uwc's config.)
 5. **The system's font, and few dependencies.** It talks to PipeWire, D-Bus and PAM itself instead of calling programs.
 6. **It sleeps** while nothing changes.
 
@@ -31,7 +32,9 @@ program. It is made to be tinkered with, and looks good untouched.
 | 7 | **Tray** with the menus of its programs, **network** (NetworkManager), **Bluetooth** (BlueZ): lists | done |
 | 8 | **Screenshots** of the screen, a window or an area; **clipboard history** | done |
 | 9 | **Greeter**: the lock screen as login screen, with greetd | done |
+| 10 | **Settings**: a window for everything that can be set, in oblong and in uwc. It changes one line in your config and leaves the rest as you wrote it | done |
 
 Not planned, because uwc has them: a window switcher, a wallpaper, a list of the key binds.
 
-Needed in uwc: `mod_held` in its state (done), and changing `hdr-white` while it runs (done).
+Needed in uwc: `mod_held` in its state (done), changing `hdr-white` while it runs (done), and `describe`, which tells what all its
+options are (done).

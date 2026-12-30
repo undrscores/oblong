@@ -20,6 +20,7 @@ rustPlatform.buildRustPackage {
       ../Cargo.toml
       ../binds.kdl
       ../config.def.kdl
+      ../data
       ../src
       ../theme.kdl
     ];
@@ -38,6 +39,7 @@ rustPlatform.buildRustPackage {
 
   postInstall = ''
     install -Dm644 -t $out/share/oblong binds.kdl config.def.kdl theme.kdl
+    install -Dm644 -t $out/share/applications data/*.desktop
   '';
   # `fc-match` says which font is the system's.
   postFixup = ''
