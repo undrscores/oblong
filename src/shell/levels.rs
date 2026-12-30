@@ -13,7 +13,7 @@ pub(super) struct Controls {
     /// The row that the keys are for.
     pub at: usize,
     /// The slider that the pointer holds.
-    drag: Option<Level>,
+    drag: Option<What>,
 }
 
 /// uwc takes nothing darker.
@@ -144,6 +144,46 @@ impl Shell {
         self.dirty(Kind::Level);
     }
 
+    /// What the slider of a row is at, and the most that it goes to.
+    fn slider(&self, w: &What, output: &str) -> Option<(f32, f32)> {
+        match w {
+            What::Level(l) => {
+                let most = if side(*l).is_some() { self.config.controls.loudest } else { 1.0 };
+                Some((self.value(*l, output).ok()?, most))
+            }
+            What::Program(name) => {
+                let p = self.sound.as_ref()?.programs.iter().find(|p| p.name == *name)?;
+                Some((p.volume(), 1.0))
+            }
+            _ => None,
+        }
+    }
+
+    fn slide(&mut self, w: &What, output: &str, to: f32) {
+        match (w, &mut self.sound) {
+            (What::Level(l), _) => self.set_value(*l, output, to),
+            (What::Program(name), Some(s)) => {
+                s.set_program(name, to.clamp(0.0, 1.0));
+                self.dirty(Kind::Controls);
+            }
+            _ => (),
+        }
+    }
+
+    /// A step of a key or of the wheel.
+    fn nudge(&mut self, w: &What, output: &str, by: f32) {
+        match (w, self.slider(w, output)) {
+            (What::Level(l), _) => drop(self.change_level(*l, Change::By(by))),
+            (What::Program(name), Some((was, most))) => {
+                self.slide(w, output, (was + by).min(most.max(was)));
+                if let Some(s) = self.sound.as_mut().filter(|_| by > 0.0) {
+                    s.mute_program(name, false);
+                }
+            }
+            _ => (),
+        }
+    }
+
     /// A key or a command: do it, and show it for a moment.
     pub(super) fn change_level(&mut self, l: Level, change: Change) -> Result<(), String> {
         let output = self.controls.as_ref().map_or(&self.state.selmon, |c| &c.output).clone();
@@ -250,6 +290,21 @@ impl Shell {
                     value: Value::Choice(used == Some(&d.name)),
                 }));
             }
+            if l == Level::Volume {
+                all.extend(s.programs.iter().map(|p| Row {
+                    what: What::Program(p.name.clone()),
+                    label: p.name.clone(),
+                    value: Value::Slider {
+                        at: p.volume(),
+                        text: if p.muted { "off".into() } else { percent(p.volume()) },
+                        quiet: p.muted,
+                    },
+                }));
+            }
+        }
+        let more = |what, label: &str, text| Row { what, label: label.into(), value: Value::More(text) };
+        if let Some(p) = self.media.players.first() {
+            all.push(more(What::Media, if p.playing { "Playing" } else { "Paused" }, p.about()));
         }
         all.extend(self.row(Level::Brightness, &c.output));
         let switch = |what, label: &str, on| Row { what, label: label.into(), value: Value::Switch(on) };
@@ -259,7 +314,11 @@ impl Shell {
         if self.night.manager.is_some() {
             all.push(switch(What::Night, "Night light", self.night_on));
         }
-        let more = |what, label: &str, text| Row { what, label: label.into(), value: Value::More(text) };
+        all.push(switch(What::Awake, "Stay awake", self.timers.awake()));
+        all.push(switch(What::Quiet, "Do not disturb", self.notices.notes.quiet));
+        if let Some(p) = &self.profiles.now {
+            all.push(more(What::Profile, "Power profile", p.now.replace('-', " ")));
+        }
         if let Some(n) = &self.lists.net {
             let text = Some(n.short()).filter(|t| !t.is_empty()).unwrap_or("connected".into());
             all.push(more(What::Network, "Network", text));
@@ -291,8 +350,28 @@ impl Shell {
                 }
                 Ok(())
             }
+            What::Program(name) => {
+                let muted = |s: &Sound| s.programs.iter().any(|p| p.name == *name && p.muted);
+                if let Some(s) = &mut self.sound {
+                    s.mute_program(name, !muted(s));
+                }
+                Ok(())
+            }
+            What::Media => self.play(crate::media::Do::Toggle),
             What::Hdr => self.set_hdr(&output, None),
             What::Night => self.set_night(None),
+            What::Awake => {
+                self.set_awake(None);
+                Ok(())
+            }
+            What::Quiet => {
+                self.set_quiet(None);
+                Ok(())
+            }
+            What::Profile => {
+                self.next_profile(1);
+                Ok(())
+            }
             What::Network => self.toggle_network(&output),
             What::Bluetooth => self.toggle_bluetooth(&output),
         };
@@ -308,11 +387,20 @@ impl Shell {
         c.used = Instant::now();
         c.at = c.at.min(rows.len().saturating_sub(1));
         let row = rows.get(c.at).cloned();
-        let by = self.config.controls.step;
+        let output = c.output.clone();
+        let forward = key == Key::Right;
+        let by = self.config.controls.step * if forward { 1.0 } else { -1.0 };
         match (key, row) {
             (Key::Close, _) => self.controls = None,
-            (Key::Left, Some(Row { what: What::Level(l), .. })) => drop(self.change_level(l, Change::By(-by))),
-            (Key::Right, Some(Row { what: What::Level(l), .. })) => drop(self.change_level(l, Change::By(by))),
+            (Key::Left | Key::Right, Some(Row { what, value: Value::Slider { .. }, .. })) => {
+                self.nudge(&what, &output, by);
+            }
+            (Key::Left | Key::Right, Some(Row { what: What::Media, .. })) => {
+                drop(self.play(if forward { crate::media::Do::Next } else { crate::media::Do::Previous }));
+            }
+            (Key::Left | Key::Right, Some(Row { what: What::Profile, .. })) => {
+                self.next_profile(if forward { 1 } else { -1 });
+            }
             (Key::Choose, Some(r)) => self.press(&r),
             // (Into what is behind it.)
             (Key::Right, Some(r)) if matches!(r.value, Value::More(_)) => self.press(&r),
@@ -328,13 +416,12 @@ impl Shell {
         c.drag = None;
         let Some(i) = controls::row_at(p.1, rows.len(), &self.config).filter(|_| down) else { return };
         c.at = i;
-        match (&rows[i].what, left) {
-            (What::Level(l), true) => {
-                c.drag = Some(*l);
-                self.controls_moved(p);
-            }
-            (What::Level(_), false) | (_, true) => self.press(&rows[i]),
-            _ => (),
+        let slides = matches!(rows[i].value, Value::Slider { .. });
+        if slides && left {
+            c.drag = Some(rows[i].what.clone());
+            self.controls_moved(p);
+        } else if slides || left {
+            self.press(&rows[i]);
         }
     }
 
@@ -343,27 +430,27 @@ impl Shell {
         let n = self.rows().len();
         let Some(c) = &mut self.controls else { return };
         c.used = Instant::now();
-        let Some(l) = c.drag else {
+        let Some(what) = c.drag.clone() else {
             c.at = controls::row_at(p.1, n, &self.config).unwrap_or(c.at);
             return self.dirty(Kind::Controls);
         };
         let output = c.output.clone();
-        let most = if side(l).is_some() { self.config.controls.loudest } else { 1.0 };
+        let Some((was, most)) = self.slider(&what, &output) else { return };
         // (Whole percents.)
         let to = (controls::value_at(p.0, &self.config) * most * 100.0).round() / 100.0;
-        if self.value(l, &output).is_ok_and(|was| (was - to).abs() > 0.001) {
-            self.set_value(l, &output, to);
+        if (was - to).abs() > 0.001 {
+            self.slide(&what, &output, to);
         }
     }
 
     pub(super) fn controls_scroll(&mut self, p: (f32, f32), steps: i32) {
         let rows = self.rows();
         let Some(i) = controls::row_at(p.1, rows.len(), &self.config) else { return };
-        if let (What::Level(l), Some(c)) = (&rows[i].what, &mut self.controls) {
-            c.used = Instant::now();
-            // Down is less.
-            let _ = self.change_level(*l, Change::By(-steps as f32 * self.config.controls.step));
-        }
+        let Some(c) = &mut self.controls else { return };
+        c.used = Instant::now();
+        let output = c.output.clone();
+        // Down is less.
+        self.nudge(&rows[i].what, &output, -steps as f32 * self.config.controls.step);
     }
 
     /// For `oblong state`.

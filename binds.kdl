@@ -17,14 +17,21 @@ binds defaults=true {
     Print title="Screenshot of a part, a window or all" { spawn "oblong" "screenshot"; }
     Shift+Print title="Screenshot of this monitor" { spawn "oblong" "screenshot" "screen"; }
     Mod+Print title="Screenshot of the window" { spawn "oblong" "screenshot" "window"; }
+    Ctrl+Print title="Film the screen, or end that" { spawn "oblong" "record"; }
+    Ctrl+Shift+Print title="Film a part of the screen" { spawn "oblong" "record" "part"; }
+    Mod+Shift+Print title="Copy the color of a point" { spawn "oblong" "color"; }
     Mod+comma title="Settings" { spawn "oblong" "settings"; }
-    Mod+Shift+A title="Volume, brightness, HDR, night light" { spawn "oblong" "controls"; }
+    Mod+Shift+A title="Volume, brightness, HDR, night light and more" { spawn "oblong" "controls"; }
 
-    // uwc's own do the same with wpctl and brightnessctl, but show nothing, and know no monitor but a laptop's.
+    // uwc's own do the same with wpctl, playerctl and brightnessctl, but show nothing, and know no monitor but a laptop's.
     XF86AudioRaiseVolume title="Volume up" allow-when-locked=true repeat=true { spawn "oblong" "volume" "+5"; }
     XF86AudioLowerVolume title="Volume down" allow-when-locked=true repeat=true { spawn "oblong" "volume" "-5"; }
     XF86AudioMute title="Sound off / on" allow-when-locked=true { spawn "oblong" "volume" "mute"; }
     XF86AudioMicMute title="Microphone off / on" allow-when-locked=true { spawn "oblong" "microphone" "mute"; }
+    XF86AudioPlay title="Play / pause" allow-when-locked=true { spawn "oblong" "media" "toggle"; }
+    XF86AudioPause title="Play / pause" allow-when-locked=true { spawn "oblong" "media" "toggle"; }
+    XF86AudioNext title="Next track" allow-when-locked=true { spawn "oblong" "media" "next"; }
+    XF86AudioPrev title="Previous track" allow-when-locked=true { spawn "oblong" "media" "previous"; }
     XF86MonBrightnessUp title="Screen brighter" allow-when-locked=true repeat=true { spawn "oblong" "brightness" "+5"; }
     XF86MonBrightnessDown title="Screen darker" allow-when-locked=true repeat=true { spawn "oblong" "brightness" "-5"; }
 }

@@ -112,6 +112,14 @@ testers.runNixOSTest {
             time.sleep(0.3)
         raise Exception("not chosen: " + text)
 
+    def answer(text):
+        """An answer. The keyboard of the machine loses keys when it is slow, and they come fast."""
+        oblong(".list.letters == 0")
+        for i, letter in enumerate(text):
+            machine.send_chars(letter)
+            oblong(f".list.letters == {i + 1}")
+        machine.send_key("ret")
+
     def row(text, what, timeout=60):
         oblong(f'.list.rows | any(.text == "{text}" and {what})', timeout)
 
@@ -123,18 +131,17 @@ testers.runNixOSTest {
     machine.succeed(alice("oblong network"))
     choose("Home")
     machine.send_key("ret")
-    oblong(".list.letters == 0")
-    machine.send_chars("wrong horse\n")
+    answer("wrong horse")
     oblong('.list.note == "Home: it did not connect: is the password right?" and .list.letters == 0', 90)
     machine.screenshot("wrong")
     assert "Home" not in machine.succeed("nmcli -g NAME connection show")
-    machine.send_chars("correct horse\n")
+    answer("correct horse")
     row("Home", ".on")
     oblong(bar % "Home")
     machine.succeed("nmcli -g GENERAL.STATE device show wlan0 | grep -w 100")
     choose("Without address")
     machine.send_key("ret")
-    machine.send_chars("battery staple\n")
+    answer("battery staple")
     oblong('.list.note == "Without address: it lets you in, but gives no address"', 90)
     machine.screenshot("network")
     # One that is known asks for nothing.

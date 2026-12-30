@@ -31,17 +31,19 @@ bar {
     // What is in it: tags, title, clock, zoom (when it is not 100%), layout (on a tiled tag), keyboard (with several
     // layouts), notifications (how many you missed), volume (click it for the controls, scroll on it), tray (programs that
     // go on without a window), network (the wireless one, tunnels, or that there is none), bluetooth (a battery that is
-    // nearly empty), and your own.
+    // nearly empty), media (what plays: click to pause, not there unless you add it), battery (of a laptop), your own, and
+    // what is only there while it goes on: recording, timer, awake, caps-lock.
     left "tags" "title"
     center "clock"
-    right "tray" "zoom" "layout" "keyboard" "notifications" "bluetooth" "network" "volume"
+    right "recording" "tray" "timer" "awake" "caps-lock" "zoom" "layout" "keyboard" "notifications" "bluetooth" "network" "volume" "battery"
 
     // Anything in the bar can have these: color, background ("#rrggbb", or the name of one of the colors above), size
     // (of its text), padding, and commands for click, right-click, scroll-up and scroll-down.
     title { color "dim"; }
     tags { show "used"; }       // or "all"
     clock { format "%a %-d %b  %H:%M"; } // as in `date`; with %S it counts the seconds
-    // clock { click "foot -e cal -y"; }
+    battery { low 15; }         // from here on it is red, and there is a notification
+    // clock { click "foot -e cal -y"; } // instead of `oblong calendar`
 
     // Your own: it shows the first line that a command prints, and nothing while that is empty. Without `every` it runs
     // once. It only runs while the bar is there to see.
@@ -56,7 +58,7 @@ canvas {                        // the map: `oblong canvas`, or a click on the z
     timeout "10s"               // it goes away when it is not used for this long
 }
 
-launcher {                      // `oblong launcher`
+launcher {                      // `oblong launcher`. It also calculates (12.5 * 3, 5 km in mi), and runs what is after a >
     width 600
     lines 10                    // how many applications show at once
     terminal "auto"             // for programs without a window: a command, or "auto": $TERMINAL, or one that is there
@@ -123,6 +125,23 @@ screenshot {                    // `oblong screenshot`
     folder "$PICTURES/Screenshots" // $PICTURES is your folder for pictures
     save true
     copy true                   // to the clipboard
+}
+
+record {                        // `oblong record`: films of the screen
+    folder "$VIDEOS/Recordings" // $VIDEOS is your folder for films
+    program "auto"              // gpu-screen-recorder or wf-recorder, the first there is; or a command, which gets $FILE,
+                                // $MONITOR, $AREA (x,y WIDTHxHEIGHT, or nothing) and $SOUND, and ends when it is interrupted
+    sound true                  // with what the speakers play
+}
+
+timer {                         // `oblong timer 10m tea`, or `timer 10m tea` in the launcher
+    sound true                  // three tones when the time is up
+}
+
+calendar {                      // `oblong calendar`, or a click on the clock
+    first-day "monday"
+    week-numbers true
+    timeout "30s"               // it goes away when it is not used for this long
 }
 
 clipboard {                     // `oblong clipboard`: what you copied. It is only in memory: gone when you log out

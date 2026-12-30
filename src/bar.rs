@@ -2,10 +2,12 @@
 
 use std::collections::HashMap;
 
+use crate::battery::Battery;
 use crate::config::{Color, Config, Item, Rgba};
 use crate::controls::Level;
 use crate::draw::{Fonts, Paper, Rect};
-use crate::ipc::{Change, Request};
+use crate::ipc::{Awake, Change, Request};
+use crate::media::{Do, Player};
 use crate::shell::Click;
 use crate::tray::Item as Program;
 use crate::uwc::{Monitor, State};
@@ -64,6 +66,12 @@ pub struct Facts<'a> {
     /// What there is to say about them.
     pub network: String,
     pub bluetooth: String,
+    pub media: Option<&'a Player>,
+    /// Empty when there is none.
+    pub timer: String,
+    pub awake: String,
+    pub recording: String,
+    pub battery: Option<Battery>,
 }
 
 impl Facts<'_> {
@@ -127,7 +135,44 @@ impl Facts<'_> {
                 let text = focused.map(name).unwrap_or_default().replace(|c: char| c.is_control(), " ");
                 (text, [None, None, None, None])
             }
-            "clock" => (time(&item.format).unwrap_or_default(), [None, None, None, None]),
+            "clock" => {
+                (time(&item.format).unwrap_or_default(), [Some(Action::Oblong(Request::Calendar)), None, None, None])
+            }
+            "media" => {
+                let Some(p) = self.media else { return Vec::new() };
+                let does = |d| Some(Action::Oblong(Request::Media(d)));
+                let does = [does(Do::Toggle), does(Do::Next), None, None];
+                let color = if p.playing { Color::Text } else { Color::Dim };
+                let color = item.look.color.unwrap_or(color);
+                return vec![Cell { gives: true, color, ..self.cell(item, p.about(), does) }];
+            }
+            "timer" => (self.timer.clone(), [None, Some(Action::Oblong(Request::StopTimer)), None, None]),
+            "awake" => {
+                let off = Some(Action::Oblong(Request::Awake(Some(Awake::Off))));
+                (self.awake.clone(), [off, None, None, None])
+            }
+            "recording" => {
+                let mut c = self.cell(
+                    item,
+                    self.recording.clone(),
+                    [Some(Action::Oblong(Request::Record(None))), None, None, None],
+                );
+                c.background = c.background.or(Some(Color::Urgent));
+                return if c.text.is_empty() { Vec::new() } else { vec![c] };
+            }
+            "caps-lock" => (
+                if self.state.keyboard_layout.caps_lock { "caps".into() } else { String::new() },
+                [None, None, None, None],
+            ),
+            "battery" => {
+                let Some(b) = self.battery else { return Vec::new() };
+                let text = format!("bat {}%{}", b.full, if b.plugged && b.full < 100 { "+" } else { "" });
+                let mut c = self.cell(item, text, [None, None, None, None]);
+                if b.full <= item.low && !b.plugged {
+                    c.background = c.background.or(Some(Color::Urgent));
+                }
+                return vec![c];
+            }
             "zoom" => {
                 let percent = (m.viewport.zoom * 100.0).round();
                 let text = if percent == 100.0 { String::new() } else { format!("{percent}%") };
@@ -275,6 +320,11 @@ mod tests {
             tray: Vec::new(),
             network: String::new(),
             bluetooth: String::new(),
+            media: None,
+            timer: String::new(),
+            awake: String::new(),
+            recording: String::new(),
+            battery: None,
         };
         f.contents(&state.monitors[0], width, 1.0, &mut Fonts::new()).0
     }

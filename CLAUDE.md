@@ -27,7 +27,8 @@ rectangles, kind to OLED monitors, everything configurable, other programs are l
   is there, `session.rs` logind;
   `list.rs` a panel with a list, `shell/lists.rs` what is in them: `tray.rs`, `network.rs`, `bluetooth.rs` (each a thread;
   `objects.rs` is what the last two share), and `clipboard.rs` (`shell/clips.rs`); `shot.rs` pictures, `shell/shots.rs`
-  taking them;
+  taking them, `shell/record.rs` films; `shell/services.rs` what other programs tell (`media.rs`: players, `profiles.rs`,
+  `battery.rs`) and the calendar (`calendar.rs`); `shell/timers.rs` timers and staying awake; `calc.rs` sums;
   `uwc.rs` uwc's socket; `ipc.rs` ours; `config.rs` the config; `kdl.rs` is uwc's parser; `wayland.rs` the handlers.
 - A new option: a field with its default, a match arm in `config.rs`, and a line in `config.def.kdl` (tests compare).
 - uwc repeats the pointer's position after every frame: only a change of it may draw a new one.

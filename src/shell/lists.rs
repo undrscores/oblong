@@ -434,16 +434,7 @@ impl Shell {
         let (view, _) = self.listing()?;
         let l = self.lists.open.as_ref()?;
         wake.at(l.used + timeout);
-        let size = view.size(&self.config);
-        let mut p =
-            Place { size, anchor: Anchor::empty(), margin: 0, x: 0, zone: 0, layer: Layer::Overlay, keyboard: true };
-        if let Some((near, m)) = l.near.zip(self.state.monitor(&l.output)) {
-            // Next to the bar, where it was clicked.
-            p.anchor = Anchor::LEFT | if self.config.bar.bottom { Anchor::BOTTOM } else { Anchor::TOP };
-            p.x = near.min(m.width - size.0 as f32).max(0.0) as i32;
-            p.margin = if self.always() { 0 } else { self.config.bar.height as i32 };
-        }
-        Some((l.output.clone(), p))
+        Some((l.output.clone(), self.beside_bar(view.size(&self.config), &l.output, l.near)))
     }
 
     /// NetworkManager and BlueZ look for what is there only while somebody wants to see it.

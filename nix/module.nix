@@ -40,6 +40,16 @@ in
     };
   };
 
+  options.programs.oblong.recorder = lib.mkOption {
+    type = lib.types.nullOr lib.types.package;
+    default = pkgs.wf-recorder;
+    defaultText = lib.literalExpression "pkgs.wf-recorder";
+    description = ''
+      What films the screen for `oblong record`, or null for nothing. With `programs.gpu-screen-recorder.enable` oblong
+      uses that one, which is lighter while a game runs.
+    '';
+  };
+
   options.programs.oblong.greeter = {
     enable = lib.mkEnableOption "the login screen of oblong. greetd shows it: turn off the one you have (SDDM, GDM)";
 
@@ -95,7 +105,7 @@ in
       ];
     })
     (lib.mkIf cfg.enable {
-      environment.systemPackages = [ cfg.package ];
+      environment.systemPackages = [ cfg.package ] ++ lib.optional (cfg.recorder != null) cfg.recorder;
       hardware.i2c.enable = lib.mkIf cfg.monitorBrightness (lib.mkDefault true);
       # The lock screen asks PAM whether a password is right.
       security.pam.services.oblong = { };

@@ -10,7 +10,10 @@ mod levels;
 mod lists;
 mod notes;
 mod power;
+mod record;
+mod services;
 mod shots;
+mod timers;
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -50,6 +53,7 @@ use crate::uwc::{Monitor, News, State, Uwc};
 use crate::white::Whites;
 pub use lists::Click;
 pub use notes::Ticket;
+pub use record::recorder;
 pub use shots::Of;
 
 /// How long the bar waits for a pointer that touched the edge, or has just left it.
@@ -143,6 +147,12 @@ pub struct Shell {
     pub lists: lists::Lists,
     pub clips: clips::Clips,
     pub shots: shots::Shots,
+    pub record: record::Record,
+    pub media: services::Playing,
+    pub profiles: services::Power,
+    battery: Option<crate::battery::Battery>,
+    calendar: Option<services::Month>,
+    timers: timers::Timers,
     /// Where in the bar the click is that is being handled.
     near: Option<f32>,
     /// Whether it asks here.
@@ -231,6 +241,12 @@ impl Shell {
             lists: lists::Lists::default(),
             clips: clips::Clips::default(),
             shots: shots::Shots::default(),
+            record: record::Record::default(),
+            media: services::Playing::default(),
+            profiles: services::Power::default(),
+            battery: None,
+            calendar: None,
+            timers: timers::Timers::default(),
             near: None,
             polkit: false,
             checks: None,
@@ -392,7 +408,17 @@ impl Shell {
             Request::Lock => self.lock(),
             Request::Power => self.toggle_power(&self.state.selmon.clone()),
             Request::Clipboard => self.toggle_clipboard(&self.state.selmon.clone())?,
-            Request::Screenshot(of) => self.shoot(of)?,
+            Request::Screenshot(of, after) => self.shoot_in(of, after)?,
+            Request::Color => self.shoot(Of::Part, shots::For::Color)?,
+            Request::Record(None) if self.recording() => self.stop_recording(),
+            Request::Record(Some(_)) if self.recording() => return Err("it records already".into()),
+            Request::Record(Some(Of::Part)) => self.shoot(Of::Part, shots::For::Recording)?,
+            Request::Record(_) => self.record(&self.state.selmon.clone(), None)?,
+            Request::Media(d) => self.play(d)?,
+            Request::Awake(to) => self.set_awake(to),
+            Request::Timer(t) => return Ok(self.timer(t)),
+            Request::StopTimer => self.stop_timer()?,
+            Request::Calendar => self.toggle_calendar(&self.state.selmon.clone()),
             Request::Tray => self.toggle_tray(&self.state.selmon.clone()),
             Request::Network => self.toggle_network(&self.state.selmon.clone())?,
             Request::Bluetooth => self.toggle_bluetooth(&self.state.selmon.clone())?,
@@ -415,7 +441,10 @@ impl Shell {
                     if let (Kind::Launcher, Some(s)) = (p.kind, &self.search) {
                         v["typed"] = s.it.typed.clone().into();
                         v["applications"] = s.it.names(self.config.launcher.lines).into();
-                        v["chosen"] = s.it.chosen().map(|a| a.name.clone()).into();
+                        v["chosen"] = s.it.chosen().into();
+                    }
+                    if let (Kind::Calendar, Some(c)) = (p.kind, &self.calendar) {
+                        v["month"] = c.month.strftime("%Y-%m").to_string().into();
                     }
                     if p.kind == Kind::List {
                         v["x"] = p.left.into();
@@ -448,6 +477,7 @@ impl Shell {
             Action::Canvas => self.toggle_map(output),
             Action::Oblong(Request::Controls) => self.toggle_controls(output),
             Action::Oblong(Request::Power) => self.toggle_power(output),
+            Action::Oblong(Request::Calendar) => self.toggle_calendar(output),
             Action::Oblong(Request::Notifications) => self.toggle_inbox(output),
             Action::Tray(item, click) => self.tray_click(item, click, output),
             Action::Oblong(r) => {
@@ -521,6 +551,16 @@ impl Shell {
             Then::Stay => return,
             Then::Close => (),
             Then::Start(app) => self.launch(&app),
+            Then::Run(command) => self.spawn(&["sh".into(), "-c".into(), command], None),
+            Then::Copy(text) => {
+                self.copy(vec![("text/plain;charset=utf-8".into(), text.clone().into_bytes())]);
+                self.tell(format!("{text} is copied"), None);
+            }
+            Then::Ask(r) => {
+                // (It may open something in its place.)
+                let output = self.search.take().map(|s| s.output).unwrap_or_default();
+                return self.act(Action::Oblong(r), &output);
+            }
         }
         self.search = None;
     }
@@ -532,7 +572,7 @@ impl Shell {
     /// Of the panels that have the keyboard there is one at a time.
     fn close_all(&mut self) {
         (self.map, self.search, self.controls, self.notices.inbox) = (None, None, None, None);
-        self.power = None;
+        (self.power, self.calendar) = (None, None);
         self.close_list();
     }
 
@@ -558,6 +598,7 @@ impl Shell {
                     | Kind::Controls
                     | Kind::Inbox
                     | Kind::Power
+                    | Kind::Calendar
                     | Kind::Password
                     | Kind::List
                     | Kind::Outside
@@ -648,6 +689,12 @@ impl Shell {
                     self.list_scroll(if by < 0.0 { -n } else { n });
                 }
             }
+            Kind::Calendar => {
+                let n = steps(&mut self.scrolled, by) as i32;
+                if n > 0 {
+                    self.turn_page(Some(if by < 0.0 { -n } else { n }));
+                }
+            }
             Kind::Controls => {
                 let n = steps(&mut self.scrolled, by) as i32;
                 if n > 0 {
@@ -700,6 +747,9 @@ impl Shell {
         }
         if self.power.is_some() {
             return k.map_or((), |k| self.power_key(k));
+        }
+        if self.calendar.is_some() {
+            return k.map_or((), |k| self.calendar_key(k));
         }
         if self.panels.iter().any(|p| p.kind == Kind::List) {
             return self.list_key(e);
@@ -824,6 +874,9 @@ impl Shell {
                 Place { keyboard: true, ..place(crate::power::size(&self.config), Anchor::empty(), Layer::Overlay) };
             all.push((Kind::Power, m.output.clone(), p));
         }
+        if let Some((output, p)) = self.calendar_panel(now, wake) {
+            all.push((Kind::Calendar, output, p));
+        }
         if let Some((output, p)) = self.list_panel(now, wake) {
             all.push((Kind::List, output, p));
         }
@@ -919,6 +972,8 @@ impl Shell {
         }
         self.listen(now, &mut wake);
         self.turn_night(qh, &mut wake);
+        self.turn_timers(now, &mut wake);
+        self.turn_shots(now, &mut wake);
         self.turn_idle();
         self.turn_clips(qh);
         let night = self.night.on(&self.config.night) && !self.night.failed();
@@ -948,9 +1003,17 @@ impl Shell {
         let list = self.listed();
         let password = self.password_look();
         let listing = self.list_look();
+        let month = self.calendar.as_ref().map(|c| c.month);
         let menu = self.power.as_ref().map_or(0, |m| m.at);
         let (rows, row, chosen) = (self.rows(), self.level_row(), self.controls.as_ref().map_or(0, |c| c.at));
+        let now = Instant::now();
+        let (timer, awake) = self.timers.texts(now, wake);
         let facts = Facts {
+            media: self.media.players.first(),
+            timer,
+            awake,
+            recording: self.record.text(now, wake),
+            battery: self.battery,
             config: &self.config,
             state: &self.state,
             custom: &self.printed,
@@ -1013,6 +1076,11 @@ impl Shell {
                     }
                 }
                 (Kind::Power, _) => crate::power::draw(paper, menu, config, accent, all),
+                (Kind::Calendar, _) => {
+                    if let Some(month) = month {
+                        crate::calendar::draw(paper, month, jiff::Zoned::now().date(), config, accent, all);
+                    }
+                }
                 (Kind::List, _) => {
                     if let Some((v, at)) = &listing {
                         v.draw(paper, *at, config, accent, all);

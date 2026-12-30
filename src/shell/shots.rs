@@ -18,6 +18,16 @@ pub enum Of {
     Window,
 }
 
+/// What the part that is chosen is for.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum For {
+    #[default]
+    Picture,
+    Recording,
+    /// Not a part: what color one point of it has.
+    Color,
+}
+
 /// How long the choice stays without use: it covers everything.
 const PATIENCE: Duration = Duration::from_secs(60);
 
@@ -37,6 +47,7 @@ struct Taken {
 
 /// Where the choice is made.
 struct Choosing {
+    what: For,
     all: Vec<Taken>,
     used: Instant,
     /// The corner that the button went down at.
@@ -50,7 +61,9 @@ pub struct Shots {
     pub manager: Option<ZwlrScreencopyManagerV1>,
     /// To tell the shell how saving it went.
     pub done: Option<Sender<Done>>,
-    of: Option<Of>,
+    of: Option<(Of, For)>,
+    /// To be made then.
+    due: Option<(Instant, Of)>,
     waits: usize,
     frames: Vec<Frame>,
     got: Vec<(String, Picture)>,
@@ -61,7 +74,27 @@ pub struct Shots {
 pub type Done = (Option<Vec<u8>>, Result<Option<PathBuf>, String>);
 
 impl Shell {
-    pub(super) fn shoot(&mut self, of: Of) -> Result<(), String> {
+    /// Now, or after a while: to open a menu first.
+    pub(super) fn shoot_in(&mut self, of: Of, after: Duration) -> Result<(), String> {
+        if after.is_zero() {
+            return self.shoot(of, For::Picture);
+        }
+        self.shots.due = Some((Instant::now() + after, of));
+        Ok(())
+    }
+
+    pub(super) fn turn_shots(&mut self, now: Instant, wake: &mut Wake) {
+        if let Some((_, of)) = self.shots.due.take_if(|d| d.0 <= now) {
+            if let Err(e) = self.shoot(of, For::Picture) {
+                self.say(e);
+            }
+        }
+        if let Some((at, _)) = self.shots.due {
+            wake.at(at);
+        }
+    }
+
+    pub(super) fn shoot(&mut self, of: Of, what: For) -> Result<(), String> {
         if self.shots.open.take().is_some() || self.shots.waits > 0 {
             return Ok(());
         }
@@ -77,7 +110,7 @@ impl Shell {
                 self.shots.waits += 1;
             }
         }
-        self.shots.of = Some(of);
+        self.shots.of = Some((of, what));
         Ok(())
     }
 
@@ -90,16 +123,17 @@ impl Shell {
         }
         let all = std::mem::take(&mut self.shots.got);
         self.shots.frames.clear();
-        let Some(of) = self.shots.of.take().filter(|_| !all.is_empty()) else {
+        let Some((of, what)) = self.shots.of.take().filter(|_| !all.is_empty()) else {
             return self.say("uwc gave no picture of the screen".into());
         };
         let size = |s: &Self, name: &str| s.state.monitor(name).map(|m| (m.width, m.height));
         match of {
             Of::Part => {
                 let Ok(pool) = SlotPool::new(4096, &self.shm) else { return };
-                let taken = |(output, bright): (String, Picture)| Taken { output, dark: bright.dark(), bright };
+                let dark = |p: &Picture| if what == For::Color { p.clone() } else { p.dark() };
+                let taken = |(output, bright): (String, Picture)| Taken { output, dark: dark(&bright), bright };
                 let all = all.into_iter().map(taken).collect();
-                self.shots.open = Some(Choosing { all, used: Instant::now(), from: None, pool });
+                self.shots.open = Some(Choosing { what, all, used: Instant::now(), from: None, pool });
             }
             Of::Screen => {
                 let Some((_, p)) = all.into_iter().next() else { return };
@@ -164,10 +198,16 @@ impl Shell {
             Key::Close => self.shots.open = None,
             Key::Choose => {
                 let on = self.at.as_ref().filter(|a| a.kind == Kind::Shot).map_or(&self.state.selmon, |a| &a.output);
-                let open = self.shots.open.take();
-                let all = open.map(|o| o.all).unwrap_or_default();
-                if let Some(t) = all.into_iter().find(|t| t.output == *on) {
-                    self.keep(t.bright);
+                let on = on.clone();
+                let Some(o) = self.shots.open.take() else { return };
+                match o.what {
+                    For::Picture => {
+                        if let Some(t) = o.all.into_iter().find(|t| t.output == on) {
+                            self.keep(t.bright);
+                        }
+                    }
+                    For::Recording => self.begin_recording(&on, None),
+                    For::Color => self.pick(&o),
                 }
             }
             _ => (),
@@ -187,12 +227,40 @@ impl Shell {
             let choice = self.choice(&at.output);
             let size = self.state.monitor(&at.output).map(|m| (m.width, m.height));
             let Some(o) = self.shots.open.take() else { return };
+            match o.what {
+                For::Picture => (),
+                For::Recording => return self.begin_recording(&at.output, choice.map(|c| c.part)),
+                For::Color => return self.pick(&o),
+            }
             let picture = o.all.iter().find(|t| t.output == at.output);
             if let Some(((c, size), t)) = choice.zip(size).zip(picture) {
                 self.keep(t.bright.cut(c.part, size));
             }
         }
         self.dirty(Kind::Shot);
+    }
+
+    fn begin_recording(&mut self, output: &str, part: Option<Rect>) {
+        let all = self.state.monitor(output).map(|m| Rect::new(0.0, 0.0, m.width, m.height));
+        // (Only what is on the screen, and all of it is no part.)
+        let part = part.zip(all).map(|(p, all)| p.cut(&all)).filter(|p| Some(*p) != all);
+        if let Err(e) = self.record(output, part) {
+            self.say(e);
+        }
+    }
+
+    /// The color under the pointer.
+    fn color_at(&self, o: &Choosing) -> Option<Rgba> {
+        let at = self.at.as_ref().filter(|a| a.kind == Kind::Shot)?;
+        let m = self.state.monitor(&at.output)?;
+        o.all.iter().find(|t| t.output == at.output)?.bright.color(at.p, (m.width, m.height))
+    }
+
+    fn pick(&mut self, o: &Choosing) {
+        let Some([r, g, b, _]) = self.color_at(o) else { return };
+        let text = format!("#{r:02x}{g:02x}{b:02x}");
+        self.copy(vec![("text/plain;charset=utf-8".into(), text.clone().into_bytes())]);
+        self.tell(format!("{text} is copied"), None);
     }
 
     pub(super) fn draw_shots(&mut self, qh: &QueueHandle<Self>) {
@@ -203,6 +271,8 @@ impl Shell {
             }
             let output = p.output.clone();
             let choice = self.choice(&output);
+            let color = self.shots.open.as_ref().filter(|o| o.what == For::Color).map(|o| self.color_at(o));
+            let on = self.at.as_ref().filter(|a| a.kind == Kind::Shot && a.output == output).map(|a| a.p);
             let Some(o) = &mut self.shots.open else { return };
             let Some(t) = o.all.iter().find(|t| t.output == output) else { continue };
             let p = &mut self.panels[i];
@@ -210,8 +280,9 @@ impl Shell {
             p.scale = t.bright.w as f32 / p.size.0.max(1.0);
             let all = Rect::new(0.0, 0.0, p.size.0, p.size.1);
             let (config, accent) = (&self.config, self.accent);
-            p.draw(&mut o.pool, &mut self.fonts, qh, |paper| {
-                shot::draw(paper, (&t.bright, &t.dark), choice, config, accent, all);
+            p.draw(&mut o.pool, &mut self.fonts, qh, |paper| match color {
+                Some(color) => shot::draw_color(paper, &t.bright, color.zip(on), config, accent, all),
+                None => shot::draw(paper, (&t.bright, &t.dark), choice, config, accent, all),
             });
         }
     }
@@ -249,27 +320,38 @@ impl Shell {
     }
 }
 
-/// `$PICTURES` is the folder for pictures, `~` is home.
-fn folder(name: &str) -> PathBuf {
+/// `$PICTURES` is the folder for pictures, `$VIDEOS` that for films, `~` is home.
+pub(super) fn folder(name: &str) -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
-    let pictures = || {
+    let named = |variable: &str, or: &str| {
         let config = std::env::var("XDG_CONFIG_HOME").unwrap_or(format!("{home}/.config"));
         let dirs = std::fs::read_to_string(format!("{config}/user-dirs.dirs")).unwrap_or_default();
-        let line = dirs.lines().find_map(|l| l.trim().strip_prefix("XDG_PICTURES_DIR=")).map(|v| v.trim_matches('"'));
-        line.map_or(format!("{home}/Pictures"), |l| l.replace("$HOME", &home))
+        let line = dirs.lines().find_map(|l| l.trim().strip_prefix(variable)).map(|v| v.trim_matches('"'));
+        line.map_or(format!("{home}/{or}"), |l| l.replace("$HOME", &home))
     };
-    let name = if name.contains("$PICTURES") { name.replace("$PICTURES", &pictures()) } else { name.into() };
+    let name = if name.contains("$PICTURES") {
+        name.replace("$PICTURES", &named("XDG_PICTURES_DIR=", "Pictures"))
+    } else if name.contains("$VIDEOS") {
+        name.replace("$VIDEOS", &named("XDG_VIDEOS_DIR=", "Videos"))
+    } else {
+        name.into()
+    };
     name.strip_prefix("~/").map_or(PathBuf::from(&name), |rest| PathBuf::from(&home).join(rest))
+}
+
+/// A name with the time in it that nothing has yet.
+pub(super) fn free(folder: &std::path::Path, what: &str, end: &str) -> PathBuf {
+    let now = format!("{what} {}", jiff::Zoned::now().strftime("%Y-%m-%d %H.%M.%S"));
+    // (Two in a second.)
+    let names = std::iter::once(now.clone()).chain((2..).map(|i| format!("{now} {i}")));
+    names.map(|n| folder.join(format!("{n}.{end}"))).find(|f| !f.exists()).expect("there is always a next one")
 }
 
 fn save(to: &str, png: &[u8]) -> Result<PathBuf, String> {
     let folder = folder(to);
     let wrong = |e: std::io::Error| format!("{}: {e}", folder.display());
     std::fs::create_dir_all(&folder).map_err(wrong)?;
-    let now = jiff::Zoned::now().strftime("Screenshot %Y-%m-%d %H.%M.%S").to_string();
-    // (Two in a second.)
-    let names = std::iter::once(now.clone()).chain((2..).map(|i| format!("{now} {i}")));
-    let file = names.map(|n| folder.join(n + ".png")).find(|f| !f.exists()).expect("there is always a next one");
+    let file = free(&folder, "Screenshot", "png");
     // (Under its own name when it is all there: other programs watch this folder.)
     let part = file.with_extension("part");
     std::fs::write(&part, png).and_then(|()| std::fs::rename(&part, &file)).map_err(wrong)?;

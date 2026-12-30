@@ -190,7 +190,7 @@ const UWC: [(usize, &str, &[&str]); 17] = [
 ];
 
 /// The same for oblong's blocks.
-const OBLONG: [(usize, &str, &str); 17] = [
+const OBLONG: [(usize, &str, &str); 20] = [
     (2, "colors", "Colors of oblong"),
     (2, "font", "Text and lines of oblong"),
     (2, "border", "Text and lines of oblong"),
@@ -203,6 +203,9 @@ const OBLONG: [(usize, &str, &str); 17] = [
     (7, "notifications", "Notifications"),
     (7, "lists", "Lists: tray, networks, Bluetooth"),
     (7, "screenshot", "Screenshots"),
+    (7, "record", "Films of the screen"),
+    (7, "calendar", "Calendar"),
+    (7, "timer", "Timer"),
     (7, "clipboard", "Clipboard"),
     (7, "power", "Power menu"),
     (8, "idle", "When nobody is there"),
@@ -566,7 +569,7 @@ pub fn input(text: &str) -> Vec<Item> {
     let speed = Kind::Number { min: -1.0, max: 1.0, step: 0.1 };
     let factor = Kind::Number { min: 0.1, max: 10.0, step: 0.1 };
     let profile = word(&["adaptive", "flat"]);
-    for (g, b, natural) in [("Mouse", "mouse", "false"), ("Touchpad", "touchpad", "false")] {
+    for (g, b, natural) in [("Mouse", "mouse", "false"), ("Touchpad", "touchpad", "true")] {
         add(g, b, "accel-speed", speed.clone(), "0", "how fast the pointer is, from -1 to 1");
         add(
             g,
@@ -581,7 +584,7 @@ pub fn input(text: &str) -> Vec<Item> {
         add(g, b, "left-handed", Kind::Flag, "false", "the buttons the other way round");
     }
     let (g, b) = ("Touchpad", "touchpad");
-    add(g, b, "tap", Kind::Flag, "false", "a tap is a click");
+    add(g, b, "tap", Kind::Flag, "true", "a tap is a click");
     add(g, b, "tap-and-drag", Kind::Flag, "true", "a tap and then a touch holds it");
     add(g, b, "disable-while-typing", Kind::Flag, "true", "");
     add(g, b, "scroll-method", word(&["two-finger", "edge", "on-button-down", "none"]), "\"two-finger\"", "");

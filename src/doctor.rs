@@ -65,6 +65,11 @@ pub fn run(file: Option<&Path>) -> bool {
         Some(words) => r.say(Is::Good, "terminal", &words.join(" ")),
         None => r.say(Is::Less, "terminal", "none: programs without a window cannot be started from the launcher"),
     }
+    match crate::shell::recorder() {
+        _ if config.record.program != "auto" => r.say(Is::Good, "recording", &config.record.program),
+        Some(p) => r.say(Is::Good, "recording", p),
+        None => r.say(Is::Less, "recording", "no wf-recorder or gpu-screen-recorder: no films of the screen"),
+    }
     println!("\n{}", if r.0 { "What says NO has to be repaired." } else { "Everything that oblong needs is there." });
     !r.0
 }
@@ -113,6 +118,7 @@ fn check_bus(r: &mut Report) -> Option<Connection> {
         ("polkit", "org.freedesktop.PolicyKit1", "polkit", "programs cannot ask for more rights"),
         ("network", "org.freedesktop.NetworkManager", "NetworkManager", "no list of networks"),
         ("Bluetooth", "org.bluez", "BlueZ", "no list of devices"),
+        ("profiles", "net.hadess.PowerProfiles", "power-profiles-daemon", "no choice of power profile"),
     ];
     match system {
         Ok(bus) => {

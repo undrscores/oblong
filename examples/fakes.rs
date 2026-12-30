@@ -1,4 +1,4 @@
-//! For tests/run.py: a program in the tray, a NetworkManager and a BlueZ that only pretend, on the buses that the
+//! For tests/run.py: programs in the tray, a player, a NetworkManager, a BlueZ and power profiles that only pretend, on the buses that the
 //! environment names. What they are asked to do goes to standard output.
 
 #![allow(clippy::needless_pass_by_value, clippy::type_complexity)]
@@ -539,8 +539,76 @@ fn bluetooth() -> zbus::Result<Connection> {
         .build()
 }
 
+// ---- a player, and power-profiles-daemon --------------------------------------------------------
+
+struct Player {
+    playing: bool,
+    song: u32,
+}
+
+#[interface(name = "org.mpris.MediaPlayer2.Player")]
+impl Player {
+    async fn play_pause(&mut self, #[zbus(signal_emitter)] e: zbus::object_server::SignalEmitter<'_>) {
+        println!("player PlayPause");
+        self.playing = !self.playing;
+        let _ = self.playback_status_changed(&e).await;
+    }
+    async fn next(&mut self, #[zbus(signal_emitter)] e: zbus::object_server::SignalEmitter<'_>) {
+        println!("player Next");
+        self.song += 1;
+        let _ = self.metadata_changed(&e).await;
+    }
+    fn previous(&self) {
+        println!("player Previous");
+    }
+    #[zbus(property)]
+    fn playback_status(&self) -> &str {
+        if self.playing {
+            "Playing"
+        } else {
+            "Paused"
+        }
+    }
+    #[zbus(property)]
+    fn metadata(&self) -> Props {
+        let artist = vec!["Someone".to_string(), "Else".into()];
+        Props::from([("xesam:title".into(), own(format!("Song {}", self.song))), ("xesam:artist".into(), own(artist))])
+    }
+}
+
+struct Profiles(String);
+
+#[interface(name = "net.hadess.PowerProfiles")]
+impl Profiles {
+    #[zbus(property)]
+    fn active_profile(&self) -> &str {
+        &self.0
+    }
+    #[zbus(property)]
+    fn set_active_profile(&mut self, to: String) {
+        println!("profile {to}");
+        self.0 = to;
+    }
+    #[zbus(property)]
+    fn profiles(&self) -> Vec<Props> {
+        ["power-saver", "balanced", "performance"].map(|p| Props::from([("Profile".into(), own(p))])).to_vec()
+    }
+}
+
+fn others() -> zbus::Result<(Connection, Connection)> {
+    let player = Builder::session()?
+        .serve_at("/org/mpris/MediaPlayer2", Player { playing: true, song: 1 })?
+        .name("org.mpris.MediaPlayer2.fake")?
+        .build()?;
+    let profiles = Builder::system()?
+        .serve_at("/net/hadess/PowerProfiles", Profiles("balanced".into()))?
+        .name("net.hadess.PowerProfiles")?
+        .build()?;
+    Ok((player, profiles))
+}
+
 fn main() -> zbus::Result<()> {
-    let _all = (tray("Radio")?, tray("Mail")?, network()?, bluetooth()?);
+    let _all = (tray("Radio")?, tray("Mail")?, network()?, bluetooth()?, others()?);
     println!("ready");
     loop {
         std::thread::park();

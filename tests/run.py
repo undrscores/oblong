@@ -141,7 +141,7 @@ def bar():
 
 def cell(text):
     """The middle of what shows this in the bar."""
-    c = next(c for c in panels("bar")[0]["contents"] if text in c["text"])
+    c = poll(lambda: next((c for c in panels("bar")[0]["contents"] if text in c["text"]), None)) or sys.exit(f"no {text} in the bar")
     return c["x"] + c["width"] / 2
 
 
@@ -457,19 +457,10 @@ def levels():
 def controls():
     """Volume, speakers and a microphone in a real PulseAudio: keys, sliders, and what others change. (PipeWire is in
     nix/test.nix.)"""
-    def server():
-        env.pop("PULSE_SERVER", None)
-        env.update(DBUS_SESSION_BUS_ADDRESS="disabled:")
-        spawn(["pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--use-pid-file=no", "-L", "module-native-protocol-unix",
-               *(a for n in ("One", "Two") for a in ("-L", f"module-null-sink sink_name={n} sink_properties=device.description={n}")),
-               "-L", "module-null-source source_name=mic description=Mic"])
-        poll(lambda: "Server Name" in pactl("info"))
-        pactl("set-default-sink", "One"), pactl("set-default-source", "mic")
-        check("the server", lambda: pactl("get-default-sink").strip(), "One")
     start("bar { right \"volume\"; }")
     check("without a sound server there is no volume", lambda: ("vol" in " ".join(bar()), levels()["output"]) == (False, None))
     check("and a command says so", lambda: "no sound server" in oblong("volume", "+5").stderr)
-    server()
+    pulse("One", "Two")
     pactl("set-sink-volume", "One", "40%")
     check("one that starts later is found", lambda: levels()["output"], {"volume": 40, "muted": False})
     check("in the bar", lambda: "vol 40%" in bar())
@@ -497,11 +488,11 @@ def controls():
     click(cell("vol"), 14)
     c = lambda: (panels("controls") or [{}])[0]
     row = lambda label: next((r for r in c().get("rows", []) if r["label"] == label), {})
-    check("a click: the controls", lambda: [r["label"] for r in c().get("rows", [])], ["Volume", "One", "Two", "Microphone", "Night light"])
+    check("a click: the controls", lambda: [r["label"] for r in c().get("rows", [])], ["Volume", "One", "Two", "Microphone", "Night light", "Stay awake", "Do not disturb"])
     check("which speakers", lambda: (row("One").get("on"), row("Two").get("on")), (True, False))
     picture("controls")
     p = c()
-    left, top, high = (W - p["width"]) / 2, 28 + (H - 28 - p["height"]) / 2, (p["height"] - 12) / 5
+    left, top, high = (W - p["width"]) / 2, 28 + (H - 28 - p["height"]) / 2, (p["height"] - 12) / 7
     at = lambda i: top + 6 + (i + 0.5) * high
     end = left + p["width"] - 65
     move(left + 130, at(0))
@@ -631,18 +622,195 @@ def notes():
     check("is not kept", lambda: "Passing" not in str(all_()))
 
 
+def fakes():
+    """The programs of examples/fakes.rs, on two buses. What they are asked to do goes to the file `said`."""
+    for kind in ("session", "system"):
+        at = f"unix:path={DIR}/run/{kind}"
+        # (The session's rules for both: a system bus lets nobody but root have a name.)
+        spawn(["dbus-daemon", "--session", "--nofork", f"--address={at}"])
+        env[f"DBUS_{kind.upper()}_BUS_ADDRESS"] = at
+        poll(lambda: os.path.exists(f"{DIR}/run/{kind}"))
+    spawn([os.path.dirname(OBLONG) + "/examples/fakes"], stdout=open(DIR + "/said", "w"))
+
+
+def pulse(*sinks):
+    """A real PulseAudio with these speakers, and a microphone."""
+    env.pop("PULSE_SERVER", None)
+    spawn(["pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--use-pid-file=no", "-L", "module-native-protocol-unix",
+           *(a for n in sinks for a in ("-L", f"module-null-sink sink_name={n} sink_properties=device.description={n}")),
+           "-L", "module-null-source source_name=mic description=Mic"], env={**env, "DBUS_SESSION_BUS_ADDRESS": "disabled:"})
+    poll(lambda: "Server Name" in pactl("info"))
+    pactl("set-default-sink", sinks[0]), pactl("set-default-source", "mic")
+    check("the server", lambda: pactl("get-default-sink").strip(), sinks[0])
+
+
+def media():
+    """What plays, how loud each program is, the power profile, a battery, and the calendar."""
+    def before():
+        battery = {"type": "Battery", "status": "Discharging", "capacity": "12"}
+        os.makedirs(DIR + "/power/BAT0")
+        for name, text in battery.items():
+            write("power/BAT0/" + name, text + "\n")
+        env["OBLONG_POWER_SUPPLY"] = DIR + "/power"
+        fakes()
+    said = lambda: open(DIR + "/said").read()
+    start('bar { left "media"; right "caps-lock" "battery"; }', before=before)
+    pulse("One")
+    check("who plays what", lambda: "Someone, Else - Song 1" in bar())
+    check("the battery", lambda: "bat 12%" in bar())
+    check("and that it is low", lambda: [n["summary"] for n in json.loads(oblong("state").stdout)["notifications"]], ["The battery is at 12%"])
+    oblong("dismiss")
+    click(cell("Song"), 14, 3)
+    check("a right click: the next one", lambda: "Someone, Else - Song 2" in bar())
+    oblong("media", "previous")
+    check("a command", lambda: "player Previous" in said())
+    check("no such command", lambda: "takes toggle" in oblong("media", "louder").stderr)
+    key(58, True), key(58, False)
+    check("Caps Lock", lambda: "caps" in bar())
+    key(58, True), key(58, False)
+    check("and off", lambda: "caps" in bar(), False)
+
+    spawn(["pacat", "--client-name=Radio", "--volume=32768", "/dev/zero"])
+    spawn(["pacat", "--client-name=Ding", "--property=media.role=event", "/dev/zero"])
+    c = lambda: (panels("controls") or [{}])[0]
+    row = lambda label: next((r for r in c().get("rows", []) if r["label"] == label), {})
+    labels = lambda: [r["label"] for r in c().get("rows", [])]
+    press = lambda c, n=1: [(key(c, True), key(c, False)) for _ in range(n)]
+    up, down, enter, right, left = 103, 108, 28, 106, 105
+    oblong("controls")
+    check("everything there is", labels, ["Volume", "Radio", "Microphone", "Playing", "Night light", "Stay awake", "Do not disturb",
+                                          "Power profile", "Network", "Bluetooth"])
+    check("how loud that program is", lambda: row("Radio").get("text"), "50%")
+    picture("media")
+    poll(lambda: "oblong-controls" in str(uwc("state")["keyboard_focus"]))
+    loud = lambda: re.findall(r"(\d+)%", pactl("list", "sink-inputs").split('"Radio"')[0].split("Sink Input")[-1])[:1]
+    press(down), press(right, 2)
+    check("the arrows", lambda: (row("Radio").get("text"), loud()), ("60%", ["60"]))
+    press(enter)
+    check("Enter: no sound", lambda: row("Radio").get("quiet"))
+    press(right)
+    check("louder is sound again", lambda: (row("Radio").get("quiet"), row("Radio").get("text")), (False, "65%"))
+    radio = pactl("list", "sink-inputs").split('"Radio"')[0].split("Sink Input #")[-1]
+    pactl("set-sink-input-volume", radio.split()[0], "20%")
+    check("what another program changes", lambda: row("Radio").get("text"), "20%")
+    press(down, 2), press(enter)
+    check("it pauses", lambda: row("Paused").get("text"), "Someone, Else - Song 2")
+    press(left)
+    check("the one before", lambda: said().count("Previous"), 2)
+    press(down, 4), press(right)
+    check("another power profile", lambda: (row("Power profile").get("text"), "profile performance" in said()), ("performance", True))
+    press(right)
+    check("around", lambda: row("Power profile").get("text"), "power saver")
+    press(up), press(enter)
+    check("do not disturb", lambda: (row("Do not disturb").get("on"), json.loads(oblong("state").stdout)["quiet"]), (True, True))
+    press(ESC)
+
+    oblong("set", 'bar { clock format="%H o\'clock"; }')
+    click(cell("clock"), 14)
+    month = lambda: (panels("calendar") or [{}])[0].get("month")
+    this = time.strftime("%Y-%m", time.gmtime())
+    check("a click on the clock", month, this)
+    picture("calendar")
+    poll(lambda: "oblong-calendar" in str(uwc("state")["keyboard_focus"]))
+    press(right, 12)
+    check("a year later", month, f"{int(this[:4]) + 1}{this[4:]}")
+    press(enter)
+    check("back to today", month, this)
+    press(ESC)
+    check("and away", month, None)
+
+
+def tools():
+    """What the launcher does besides programs, timers, staying awake, colors, later screenshots, and films."""
+    os.environ["PATH"] += os.pathsep + "/usr/sbin"
+    start('idle { dim "1s"; lock "never"; screen-off "never"; }; timer { sound false; }')
+    paste = lambda *a: subprocess.run(["wl-paste", "-n", *a], env=env, capture_output=True, timeout=TIMEOUT).stdout
+    typed = lambda text: subprocess.run(["xdotool", "type", text], env=env)
+    enter = lambda: (key(ENTER, True), key(ENTER, False))
+    names = lambda: (panels("launcher") or [{}])[0].get("applications")
+    message = lambda: [n["summary"] for n in json.loads(oblong("state").stdout)["notifications"]]
+    def launch(text):
+        oblong("launcher")
+        poll(lambda: "oblong-launcher" in str(uwc("state")["keyboard_focus"]))
+        typed(text)
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
+    launch("12.5 * 3")
+    check("a calculation", names, ["37.5"])
+    enter()
+    check("Enter copies it", lambda: paste(), b"37.5")
+    launch("5 km in mi")
+    check("units", names, ["3.106856 mi"])
+    key(ESC, True), key(ESC, False)
+    launch("> touch $HOME/ran")
+    enter()
+    check("a command", lambda: os.path.exists(DIR + "/ran"))
+    launch("stay aw")
+    check("what oblong can do", names, ["Stay awake"])
+    enter()
+    check("in the bar", lambda: "awake" in bar())
+    move(640, 400)
+    stays("it is not dimmed", lambda: panels("dim"), [], 2)
+    oblong("awake", "45m")
+    check("for some time", lambda: "awake 45m" in bar())
+    click(cell("awake"), 14)
+    check("a click ends it", lambda: "awake" in " ".join(bar()), False)
+    check("and it is dimmed", lambda: len(panels("dim")), 1)
+    oblong("set", 'idle { dim "never"; }')
+
+    launch("timer 10m green tea")
+    enter()
+    check("a timer", lambda: "green tea 10m" in bar())
+    check("said by a command", lambda: oblong("timer").stdout, "10m green tea\n")
+    oblong("timer", "1s", "egg")
+    check("the time is up", message, ["egg"])
+    check("the other one goes on", lambda: "green tea 10m" in bar())
+    click(cell("tea"), 14, 3)
+    check("a right click stops it", lambda: oblong("timer").stdout, "")
+    oblong("dismiss")
+
+    move(640, 400)
+    oblong("color")
+    check("the screen stands still", lambda: len(panels("shot")), 1)
+    picture("color")
+    poll(lambda: "oblong-screenshot" in str(uwc("state")["keyboard_focus"]))
+    move(641, 420)
+    subprocess.run(["xdotool", "click", "1"], env=env)
+    check("the color of a point", lambda: paste(), b"#406040")
+    check("and it moves again", lambda: len(panels("shot")), 0)
+    oblong("screenshot", "screen", "1s")
+    check("a screenshot, later", lambda: paste("-t", "image/png")[:4], b"\x89PNG")
+
+    films = lambda: [f for f in (os.listdir(DIR + "/Videos/Recordings") if os.path.isdir(DIR + "/Videos/Recordings") else [])]
+    size = lambda: tuple(int(v) for v in re.findall(r"(\d{2,5})x(\d{2,5})", film.stderr)[0])
+    if not shutil.which("wf-recorder") or not shutil.which("ffmpeg"):
+        print("  skipped: films (no wf-recorder or ffmpeg)")
+        return
+    for what, how in (("the screen", []), ("a part", ["part"])):
+        was = set(films())
+        oblong("record", *how)
+        if how:
+            check("to choose", lambda: len(panels("shot")), 1)
+            poll(lambda: "oblong-screenshot" in str(uwc("state")["keyboard_focus"]))
+            move(100, 100)
+            subprocess.run(["xdotool", "mousedown", "1"], env=env)
+            move(200, 200), move(301, 251)
+            subprocess.run(["xdotool", "mouseup", "1"], env=env)
+        check(f"{what}: it records", lambda: "rec " in " ".join(bar()))
+        # (Something has to change on the screen.)
+        for i in range(12):
+            uwc(f"set root-color \"#4060{40 + i}\"")
+            time.sleep(0.1)
+        check("a film grows", lambda: len(set(films()) - was), 1)
+        click(cell("rec "), 14)
+        check("a click ends it", lambda: "rec " in " ".join(bar()), False)
+        film = subprocess.run(["ffmpeg", "-i", f"{DIR}/Videos/Recordings/{(set(films()) - was).pop()}"], capture_output=True, text=True)
+        check("it is a film", size, (W, H) if not how else (200, 150))
+
+
 def lists():
     """The tray, networks and Bluetooth, with examples/fakes.rs as the programs that oblong asks."""
     said = lambda: open(DIR + "/said").read().split("\n")
-    def bus():
-        for kind in ("session", "system"):
-            at = f"unix:path={DIR}/run/{kind}"
-            # (The session's rules for both: a system bus lets nobody but root have a name.)
-            spawn(["dbus-daemon", "--session", "--nofork", f"--address={at}"])
-            env[f"DBUS_{kind.upper()}_BUS_ADDRESS"] = at
-            poll(lambda: os.path.exists(f"{DIR}/run/{kind}"))
-        spawn([os.path.dirname(OBLONG) + "/examples/fakes"], stdout=open(DIR + "/said", "w"))
-    start('bar { right "tray" "bluetooth" "network"; }', before=bus)
+    start('bar { right "tray" "bluetooth" "network"; }', before=fakes)
     state = lambda: json.loads(oblong("state").stdout)["list"]
     title = lambda: (state() or {}).get("title")
     rows = lambda: [r and r["text"] for r in (state() or {"rows": []})["rows"]]
@@ -1145,7 +1313,8 @@ def light():
     check("never black", lambda: monitor()["hdr"]["white"], 40)
     oblong("controls")
     labels = lambda: [(r["label"], r.get("on")) for r in (panels("controls") or [{}])[0].get("rows", [])]
-    check("the controls", labels, [("Brightness", None), ("HDR", True), ("Night light", False)])
+    rest = [("Stay awake", False), ("Do not disturb", False)]
+    check("the controls", labels, [("Brightness", None), ("HDR", True), ("Night light", False), *rest])
     kept = lambda: open(DIR + "/state/oblong/hdr-brightness").read() if os.path.exists(DIR + "/state/oblong/hdr-brightness") else ""
     check("written down", kept, f"{monitor()['name']} 203 40\n")
     oblong("hdr", "off")
@@ -1155,7 +1324,7 @@ def light():
     check("day", blue, 1)
     oblong("night")
     check("night: less blue", lambda: 0.3 < blue() < 0.7)
-    check("the switch", labels, [("HDR", False), ("Night light", True)])
+    check("the switch", labels, [("HDR", False), ("Night light", True), *rest])
     was = blue()
     oblong("set", "night { temperature 5000; }")
     check("another temperature", lambda: blue() > was + 0.1)
@@ -1241,25 +1410,26 @@ def settings():
     own, theirs = (lambda: file("config/oblong/config.kdl")), (lambda: file("uwc.kdl"))
     at_first = theirs()
     option = lambda name: uwc(f"get {name}").get("value")
+    comes = option("corner-radius")
     open_()
     picture("settings")
     # uwc's.
     typed("corner radius")
     press("Right")
-    check("an arrow key: one more", lambda: option("corner-radius"), 11)
-    check("in uwc's file, next to what was there", theirs, at_first.replace("; }", "; corner-radius 11; }"))
+    check("an arrow key: one more", lambda: option("corner-radius"), comes + 1)
+    check("in uwc's file, next to what was there", theirs, at_first.replace("; }", f"; corner-radius {comes + 1:g}; }}"))
     press("Return", "ctrl+u")
     typed("999")
     press("Return")
     picture("settings-wrong")
-    stays("too much is not taken", lambda: option("corner-radius"), 11)
+    stays("too much is not taken", lambda: option("corner-radius"), comes + 1)
     press("ctrl+u")
     typed("4,5")
     press("Return")
     check("typed", lambda: option("corner-radius"), 4.5)
     press("Delete")
     check("as it comes: without the line", theirs, at_first)
-    check("and uwc knows", lambda: option("corner-radius"), 10)
+    check("and uwc knows", lambda: option("corner-radius"), comes)
     press("ctrl+z")
     check("undone", lambda: option("corner-radius"), 4.5)
     press("Escape")
@@ -1331,7 +1501,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, light, notes, lists, shots, clipboard, lock, greet, idle, power, config, settings, scale]
+ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, lock, greet, idle, power, config, settings, scale]
 
 
 def one(name):

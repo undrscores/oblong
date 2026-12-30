@@ -42,7 +42,7 @@ testers.runNixOSTest {
 
     shown()
     machine.screenshot("greeter")
-    machine.send_chars("wrong\n")
+    machine.send_chars("wrong\n", delay=0.1)
     machine.wait_until_succeeds("journalctl -b | grep -i 'authentication failure.*alice'", timeout=30)
     machine.sleep(3) # (PAM waits a moment before it says no.)
     machine.screenshot("wrong")
@@ -67,7 +67,7 @@ testers.runNixOSTest {
     machine.wait_until_fails("pgrep -u alice -f -- '--backend udev'", timeout=60)
     shown()
     machine.send_key("down")
-    machine.send_chars("hidden\n")
+    machine.send_chars("hidden\n", delay=0.1)
     machine.wait_until_succeeds("pgrep -u bob -f -- '--backend udev'", timeout=60)
     machine.succeed("grep -x bob /var/lib/oblong-greeter/last")
 

@@ -131,6 +131,7 @@ pub struct Window {
 pub struct Keyboard {
     pub name: String,
     pub count: u32,
+    pub caps_lock: bool,
 }
 
 /// Of a tag, by its number.

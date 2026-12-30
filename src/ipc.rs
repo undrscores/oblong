@@ -5,11 +5,13 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::config::time;
 use crate::controls::Level;
+use crate::media;
 use crate::shell::Of;
 
 /// Every command, for `--help`.
-pub const COMMANDS: [(&str, &str); 23] = [
+pub const COMMANDS: [(&str, &str); 30] = [
     ("bar [show|hide]", "have the bar on the screen always, or not (without a word: the other of the two)"),
     ("launcher", "start an application, or put the launcher away"),
     ("controls", "volume, speakers, microphone, brightness, HDR and night light, or put them away"),
@@ -18,6 +20,11 @@ pub const COMMANDS: [(&str, &str); 23] = [
     ("brightness +5|-5|50", "of the monitor that the pointer is on (in HDR mode: how bright white is)"),
     ("hdr [on|off]", "HDR mode on the monitor that the pointer is on"),
     ("night [on|off]", "the night light, until the schedule says something else"),
+    ("media toggle|next|previous", "what plays: go on or pause, the next one, the one before; `play` and `pause` too"),
+    ("awake [on|off|TIME]", "do not dim, lock or turn off the screen: until it is off again, or for a time like 45m"),
+    ("timer TIME [TEXT]", "say it when the time is up: 10m, 1h, or a clock time like 18:30; alone it lists them"),
+    ("timer stop", "stop the next one"),
+    ("calendar", "the month, or put it away"),
     ("notifications", "those you missed, or put them away"),
     ("dismiss", "you have seen the notifications that show"),
     ("quiet [on|off]", "do not disturb: only urgent notifications show, the others are in the list"),
@@ -27,7 +34,12 @@ pub const COMMANDS: [(&str, &str); 23] = [
     ("network", "wireless networks, cables and tunnels: connect, disconnect"),
     ("bluetooth", "devices: connect, disconnect, pair new ones"),
     ("clipboard", "what you copied: type to search, Enter copies it again"),
-    ("screenshot", "... of a part or a window that you choose; or: screenshot screen, screenshot window"),
+    (
+        "screenshot",
+        "... of a part or a window that you choose; or: screenshot screen, screenshot window; with 3s: later",
+    ),
+    ("record [screen|part]", "make a film of the screen, or of a part that you choose; once more ends it"),
+    ("color", "copy the color of a point on the screen"),
     ("canvas", "the map of the canvas, or put it away"),
     ("set 'SETTINGS'", "change settings until the config is read again: set 'bar height=40'"),
     ("reload", "read the config again (saving it does that too)"),
@@ -56,6 +68,14 @@ impl Change {
     }
 }
 
+/// How long the screen stays on without use.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Awake {
+    On,
+    Off,
+    For(Duration),
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Request {
     /// None: the other way around.
@@ -66,6 +86,12 @@ pub enum Request {
     Level(Level, Change),
     Hdr(Option<bool>),
     Night(Option<bool>),
+    Media(media::Do),
+    Awake(Option<Awake>),
+    /// How long, as it was written, and what for. None: only say which there are.
+    Timer(Option<(Duration, String, String)>),
+    StopTimer,
+    Calendar,
     Notifications,
     Dismiss,
     Quiet(Option<bool>),
@@ -75,7 +101,10 @@ pub enum Request {
     Network,
     Bluetooth,
     Clipboard,
-    Screenshot(Of),
+    Screenshot(Of, Duration),
+    /// Of a part that is chosen first; None: end it, or of the monitor.
+    Record(Option<Of>),
+    Color,
     Set(String),
     Reload,
     State,
@@ -113,9 +142,41 @@ impl Request {
             ("network", "") => Self::Network,
             ("bluetooth", "") => Self::Bluetooth,
             ("clipboard", "") => Self::Clipboard,
-            ("screenshot", "") => Self::Screenshot(Of::Part),
-            ("screenshot", "screen") => Self::Screenshot(Of::Screen),
-            ("screenshot", "window") => Self::Screenshot(Of::Window),
+            ("screenshot", words) => {
+                let mut words: Vec<_> = words.split_whitespace().collect();
+                let after = words.last().and_then(|w| time(w));
+                words.truncate(words.len() - usize::from(after.is_some()));
+                let of = match words[..] {
+                    [] => Of::Part,
+                    ["screen"] => Of::Screen,
+                    ["window"] => Of::Window,
+                    _ => return Err("screenshot, screenshot screen or screenshot window; and a time, like 3s".into()),
+                };
+                Self::Screenshot(of, after.unwrap_or_default())
+            }
+            ("record", "") => Self::Record(None),
+            ("record", "screen") => Self::Record(Some(Of::Screen)),
+            ("record", "part") => Self::Record(Some(Of::Part)),
+            ("color", "") => Self::Color,
+            ("media", "toggle") => Self::Media(media::Do::Toggle),
+            ("media", "play") => Self::Media(media::Do::Play),
+            ("media", "pause") => Self::Media(media::Do::Pause),
+            ("media", "next") => Self::Media(media::Do::Next),
+            ("media", "previous") => Self::Media(media::Do::Previous),
+            ("media", _) => return Err("`media` takes toggle, play, pause, next or previous".into()),
+            ("awake", "") => Self::Awake(None),
+            ("awake", "on") => Self::Awake(Some(Awake::On)),
+            ("awake", "off") => Self::Awake(Some(Awake::Off)),
+            ("awake", t) => Self::Awake(Some(Awake::For(time(t).ok_or("`awake` takes on, off, or a time like 45m")?))),
+            ("timer", "") => Self::Timer(None),
+            ("timer", "stop") => Self::StopTimer,
+            ("timer", words) => {
+                let (when, text) = words.split_once(char::is_whitespace).unwrap_or((words, ""));
+                let after = time(when).or_else(|| until(when, &jiff::Zoned::now()));
+                let after = after.ok_or(format!("`{when}` is no time: 90s, 10m, 1h, or a clock time like 18:30"))?;
+                Self::Timer(Some((after, when.into(), text.trim().into())))
+            }
+            ("calendar", "") => Self::Calendar,
             ("lock", "") => Self::Lock,
             ("canvas", "") => Self::Canvas,
             ("set", s) if !s.is_empty() => Self::Set(s.into()),
@@ -125,6 +186,17 @@ impl Request {
             _ => return Err(format!("there is no command `{}` (oblong --help lists them)", line.trim())),
         })
     }
+}
+
+/// How long it is until the clock says this, today or tomorrow.
+fn until(clock: &str, now: &jiff::Zoned) -> Option<Duration> {
+    let (h, m) = clock.split_once(':')?;
+    let at = |day: jiff::Zoned| {
+        day.with().hour(h.parse().ok()?).minute(m.parse().ok()?).second(0).subsec_nanosecond(0).build().ok()
+    };
+    let today = at(now.clone())?;
+    let then = if today > *now { today } else { at(now.tomorrow().ok()?)? };
+    Duration::try_from(now.duration_until(&then)).ok()
 }
 
 /// One for each uwc.
@@ -188,6 +260,15 @@ mod tests {
         assert_eq!(Request::parse("set bar  height=4"), Ok(Request::Set("bar  height=4".into())));
         assert_eq!(Request::parse("volume +5"), Ok(Request::Level(Level::Volume, Change::By(0.05))));
         assert_eq!(Request::parse("brightness 50%"), Ok(Request::Level(Level::Brightness, Change::To(0.5))));
+        let s = Duration::from_secs;
+        assert_eq!(Request::parse("screenshot window 3s"), Ok(Request::Screenshot(Of::Window, s(3))));
+        assert_eq!(
+            Request::parse("timer 10m  green tea"),
+            Ok(Request::Timer(Some((s(600), "10m".into(), "green tea".into()))))
+        );
+        assert_eq!(Request::parse("awake 45m"), Ok(Request::Awake(Some(Awake::For(s(2700))))));
+        let now: jiff::Zoned = "2026-12-30T18:29:30[UTC]".parse().unwrap();
+        assert_eq!((until("18:30", &now), until("18:29", &now)), (Some(s(30)), Some(s(86400 - 30))));
         assert_eq!(
             Request::parse("microphone mute on"),
             Ok(Request::Level(Level::Microphone, Change::Mute(Some(true))))
@@ -203,6 +284,11 @@ mod tests {
             "bar up",
             "set",
             "quit now",
+            "timer 25:00",
+            "timer soon",
+            "awake maybe",
+            "media",
+            "screenshot part 3s",
             "what",
         ] {
             assert!(Request::parse(bad).is_err(), "{bad}");
@@ -212,6 +298,7 @@ mod tests {
             let value = match word {
                 "set" => " x",
                 "volume" | "microphone" | "brightness" => " 50",
+                "media" => " next",
                 _ => "",
             };
             assert!(Request::parse(&format!("{word}{value}")).is_ok(), "{c}");

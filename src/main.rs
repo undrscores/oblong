@@ -3,8 +3,11 @@
 
 mod apps;
 mod bar;
+mod battery;
 mod bluetooth;
 mod bus;
+mod calc;
+mod calendar;
 mod clipboard;
 mod config;
 mod controls;
@@ -21,6 +24,7 @@ mod light;
 mod list;
 mod lock;
 mod map;
+mod media;
 mod network;
 mod night;
 mod notes;
@@ -29,6 +33,7 @@ mod pam;
 mod panel;
 mod polkit;
 mod power;
+mod profiles;
 mod session;
 mod settings;
 mod shell;

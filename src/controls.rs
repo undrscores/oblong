@@ -18,8 +18,16 @@ pub enum What {
     /// Use these speakers, or this microphone: the name the sound server has for it.
     Output(String),
     Input(String),
+    /// How loud this program is.
+    Program(String),
+    /// What plays: Enter goes on or pauses, the arrows go to the one before and after.
+    Media,
     Hdr,
     Night,
+    Awake,
+    Quiet,
+    /// The power profile.
+    Profile,
     Network,
     Bluetooth,
 }

@@ -1,6 +1,10 @@
-// The look of oblong for uwc's windows: `include` this file in ~/.config/uwc/config.kdl if you want them to match. It has
-// nothing but looks, and what you write after that line wins.
+// The look of oblong for uwc: `include` this file in ~/.config/uwc/config.kdl if you want the canvas and the windows to
+// match the bar. It has nothing but looks, and what you write after that line wins.
 
 options {
-    corner-radius 0             // rectangles
+    root-color "#000000"        // the canvas is black: an OLED monitor turns those pixels off
+    border-color "#2c2c2c"      // the lines are those of oblong's panels
+    border-width 1
+    corner-radius 0             // rectangles, without shadows (uwc's own default too)
+    shadow-size 0
 }

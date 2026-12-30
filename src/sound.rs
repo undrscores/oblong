@@ -3,11 +3,13 @@
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
+use std::future::Future;
 use std::io::{Error, ErrorKind, Read, Result, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
 use pulseaudio::protocol::{self as pa, Command, CommandTag};
+use pulseaudio::AsPlaybackSource;
 
 /// Speakers and the like, or a microphone.
 #[derive(Clone, PartialEq, Debug)]
@@ -21,18 +23,68 @@ pub struct Device {
 
 const FULL: f32 = 0x10000 as f32;
 
+/// Louder or softer, with the same balance: the loudest is this loud then.
+fn scale(channels: &mut [u32], to: f32) {
+    let (was, to) = (channels.iter().max().map_or(0.0, |v| *v as f32 / FULL), to.max(0.0));
+    for c in channels {
+        *c = if was > 0.0 { (*c as f32 * to / was).round() } else { to * FULL } as u32;
+    }
+}
+
+fn volume(channels: &[u32]) -> pa::ChannelVolume {
+    let mut volume = pa::ChannelVolume::empty();
+    channels.iter().for_each(|c| volume.push(pa::Volume::from_u32_clamped(*c)));
+    volume
+}
+
+/// By program, in the order in which they began. (The sound of a click or a message is no program that plays.)
+fn programs(all: &[pa::SinkInputInfo]) -> Vec<Program> {
+    let mut programs: Vec<Program> = Vec::new();
+    for s in all {
+        let get = |p| {
+            let value = s.props.get(p)?;
+            let text = String::from_utf8_lossy(value).trim_end_matches('\0').trim().to_string();
+            Some(text).filter(|t| !t.is_empty())
+        };
+        if get(pa::Prop::MediaRole).as_deref() == Some("event") {
+            continue;
+        }
+        let name = get(pa::Prop::ApplicationName).unwrap_or_else(|| text(&s.name));
+        let stream = (s.index, s.cvolume.channels().iter().map(pa::Volume::as_u32).collect());
+        match programs.iter_mut().find(|p| p.name == name) {
+            Some(p) => {
+                p.streams.push(stream);
+                p.muted &= s.muted;
+            }
+            None => programs.push(Program { name, streams: vec![stream], muted: s.muted }),
+        }
+    }
+    programs
+}
+
 impl Device {
     /// That of its loudest channel; 1 is 100%.
     pub fn volume(&self) -> f32 {
         self.channels.iter().max().map_or(0.0, |v| *v as f32 / FULL)
     }
 
-    /// Louder or softer, with the same balance.
     fn set(&mut self, to: f32) {
-        let (was, to) = (self.volume(), to.max(0.0));
-        for c in &mut self.channels {
-            *c = if was > 0.0 { (*c as f32 * to / was).round() } else { to * FULL } as u32;
-        }
+        scale(&mut self.channels, to);
+    }
+}
+
+/// A program that plays something, with all that it plays.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Program {
+    pub name: String,
+    /// The number of each stream, with how loud its channels are.
+    streams: Vec<(u32, Vec<u32>)>,
+    pub muted: bool,
+}
+
+impl Program {
+    pub fn volume(&self) -> f32 {
+        self.streams.iter().flat_map(|s| &s.1).max().map_or(0.0, |v| *v as f32 / FULL)
     }
 }
 
@@ -59,6 +111,7 @@ enum Asked {
     Auth,
     Server,
     Devices(Side),
+    Programs,
 }
 
 pub struct Sound {
@@ -73,6 +126,7 @@ pub struct Sound {
     again: bool,
     pub output: Devices,
     pub input: Devices,
+    pub programs: Vec<Program>,
 }
 
 fn text(s: &CStr) -> String {
@@ -110,6 +164,7 @@ impl Sound {
             again: false,
             output: Devices::default(),
             input: Devices::default(),
+            programs: Vec::new(),
         };
         let version = pa::MAX_VERSION;
         let auth = pa::AuthParams { version, supports_shm: false, supports_memfd: false, cookie: cookie() };
@@ -134,7 +189,8 @@ impl Sound {
         }
         self.ask(&Command::GetServerInfo, Some(Asked::Server))?;
         self.ask(&Command::GetSinkInfoList, Some(Asked::Devices(Side::Output)))?;
-        self.ask(&Command::GetSourceInfoList, Some(Asked::Devices(Side::Input)))
+        self.ask(&Command::GetSourceInfoList, Some(Asked::Devices(Side::Input)))?;
+        self.ask(&Command::GetSinkInputInfoList, Some(Asked::Programs))
     }
 
     /// What has arrived: whether something is different now. `Err` when the server is gone.
@@ -184,7 +240,10 @@ impl Sound {
                 let mut props = pa::Props::new();
                 props.set(pa::Prop::ApplicationName, c"oblong");
                 self.ask(&Command::SetClientName(props), None)?;
-                let mask = pa::SubscriptionMask::SINK | pa::SubscriptionMask::SOURCE | pa::SubscriptionMask::SERVER;
+                let mask = pa::SubscriptionMask::SINK
+                    | pa::SubscriptionMask::SOURCE
+                    | pa::SubscriptionMask::SERVER
+                    | pa::SubscriptionMask::SINK_INPUT;
                 self.ask(&Command::Subscribe(mask), None)?;
                 self.again = true;
                 false
@@ -204,6 +263,15 @@ impl Sound {
                     let was = &mut self.side(side).all;
                     let news = *was != all;
                     *was = all;
+                    news
+                }
+                _ => false,
+            },
+            Asked::Programs => match pa::read_reply_message::<pa::SinkInputInfoList>(&mut &m[..], self.version) {
+                Ok((_, all)) if !old => {
+                    let all = programs(&all);
+                    let news = self.programs != all;
+                    self.programs = all;
                     news
                 }
                 _ => false,
@@ -254,8 +322,7 @@ impl Sound {
         let used = self.side(side).used.clone();
         let Some(d) = self.side(side).all.iter_mut().find(|d| d.name == used) else { return };
         d.set(to);
-        let mut volume = pa::ChannelVolume::empty();
-        d.channels.iter().for_each(|c| volume.push(pa::Volume::from_u32_clamped(*c)));
+        let volume = volume(&d.channels);
         let p = pa::SetDeviceVolumeParams { device_index: None, device_name: CString::new(used).ok(), volume };
         self.change(&match side {
             Side::Output => Command::SetSinkVolume(p),
@@ -274,6 +341,26 @@ impl Sound {
         });
     }
 
+    /// Of everything that this program plays.
+    pub fn set_program(&mut self, name: &str, to: f32) {
+        let Some(p) = self.programs.iter_mut().find(|p| p.name == name) else { return };
+        for (_, channels) in &mut p.streams {
+            scale(channels, to);
+        }
+        for (index, channels) in p.streams.clone() {
+            let volume = volume(&channels);
+            self.change(&Command::SetSinkInputVolume(pa::SetStreamVolumeParams { index, volume }));
+        }
+    }
+
+    pub fn mute_program(&mut self, name: &str, mute: bool) {
+        let Some(p) = self.programs.iter_mut().find(|p| p.name == name) else { return };
+        p.muted = mute;
+        for (index, _) in p.streams.clone() {
+            self.change(&Command::SetSinkInputMute(pa::SetStreamMuteParams { index, mute }));
+        }
+    }
+
     /// Use this one from now on; the server moves what plays to it.
     pub fn choose(&mut self, side: Side, name: &str) {
         let Ok(c) = CString::new(name) else { return };
@@ -282,6 +369,68 @@ impl Sound {
             Side::Output => Command::SetDefaultSink(c),
             Side::Input => Command::SetDefaultSource(c),
         });
+    }
+}
+
+/// Three short tones: a timer is over. In a thread of its own, and over a connection of its own.
+pub fn beep() {
+    std::thread::spawn(|| {
+        if let Err(e) = play() {
+            eprintln!("oblong: no sound for the timer: {e}");
+        }
+    });
+}
+
+fn play() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    const RATE: usize = 48000;
+    let tone = (0..RATE / 6).map(|i| {
+        let (t, left) = (i as f32 / RATE as f32, (RATE / 6 - i) as f32 / RATE as f32);
+        // (It begins and ends softly: otherwise it clicks.)
+        let loud = (t.min(left) / 0.01).min(1.0) * 0.25;
+        ((t * 880.0 * std::f32::consts::TAU).sin() * loud * f32::from(i16::MAX)) as i16
+    });
+    let one = tone.chain(std::iter::repeat_n(0, RATE / 8));
+    let mut samples = std::iter::repeat_n(one, 3).flatten();
+    let source = move |to: &mut [u8]| {
+        let mut n = 0;
+        for (place, sample) in to.as_chunks_mut::<2>().0.iter_mut().zip(&mut samples) {
+            *place = sample.to_le_bytes();
+            n += 2;
+        }
+        n
+    };
+    let mut props = pa::Props::new();
+    props.set(pa::Prop::MediaRole, c"event");
+    let params = pa::PlaybackStreamParams {
+        sample_spec: pa::SampleSpec { format: pa::SampleFormat::S16Le, channels: 1, sample_rate: RATE as u32 },
+        channel_map: pa::ChannelMap::mono(),
+        cvolume: Some(pa::ChannelVolume::norm(1)),
+        props,
+        ..Default::default()
+    };
+    let client = pulseaudio::Client::from_env(c"oblong")?;
+    wait(async {
+        let stream = client.create_playback_stream(params, source.as_playback_source()).await?;
+        stream.play_all().await
+    })?;
+    Ok(())
+}
+
+/// Until it is done, here in this thread.
+fn wait<F: Future>(it: F) -> F::Output {
+    struct Wake(std::thread::Thread);
+    impl std::task::Wake for Wake {
+        fn wake(self: std::sync::Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = std::sync::Arc::new(Wake(std::thread::current())).into();
+    let (mut it, mut cx) = (std::pin::pin!(it), std::task::Context::from_waker(&waker));
+    loop {
+        if let std::task::Poll::Ready(done) = it.as_mut().poll(&mut cx) {
+            return done;
+        }
+        std::thread::park();
     }
 }
 

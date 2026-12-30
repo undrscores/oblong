@@ -27,6 +27,7 @@ pub enum Kind {
     Notes,
     Inbox,
     Power,
+    Calendar,
     List,
     /// The screen as it was, to choose a part of.
     Shot,
@@ -92,6 +93,7 @@ impl Panel {
             Kind::Level => "oblong-level",
             Kind::Notes => "oblong-notifications",
             Kind::Inbox => "oblong-inbox",
+            Kind::Calendar => "oblong-calendar",
             Kind::Power => "oblong-power",
             Kind::List => "oblong-list",
             Kind::Shot => "oblong-screenshot",

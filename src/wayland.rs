@@ -86,6 +86,10 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     shell.lists.tray = Some(crate::tray::start(hear(&handle, Shell::tray)?));
     shell.lists.network = Some(crate::network::start(hear(&handle, Shell::network)?));
     shell.lists.bluetooth = Some(crate::bluetooth::start(hear(&handle, Shell::bluetooth)?));
+    shell.record.done = Some(hear(&handle, Shell::recorded)?);
+    shell.media.it = Some(crate::media::start(hear(&handle, Shell::plays)?));
+    shell.profiles.it = Some(crate::profiles::start(hear(&handle, Shell::profile)?));
+    crate::battery::start(hear(&handle, Shell::powered)?);
     let failed = hear(&handle, Shell::say)?;
     shell.idle.notifier = notifier;
     shell.idle.failed = Some(failed.clone());

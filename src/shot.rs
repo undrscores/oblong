@@ -61,6 +61,14 @@ impl Picture {
         Self { w: x1 - x0, h: y1 - y0, px: (y0..y1).flat_map(line).copied().collect() }
     }
 
+    /// What is at this point of the monitor, which is so large.
+    pub fn color(&self, at: (f32, f32), monitor: (f32, f32)) -> Option<Rgba> {
+        let i = |v: f32, all: f32, n: usize| (v / all.max(1.0) * n as f32).max(0.0) as usize;
+        let (x, y) = (i(at.0, monitor.0, self.w), i(at.1, monitor.1, self.h));
+        let p = self.px.get((y * self.w + x) * 4..)?.first_chunk::<4>().filter(|_| x < self.w)?;
+        Some([p[2], p[1], p[0], 255])
+    }
+
     /// Half as bright.
     pub fn dark(&self) -> Self {
         let mut p = self.clone();
@@ -175,6 +183,23 @@ pub fn draw(
     }
 }
 
+/// The screen as it is, and next to the pointer the color that it is on.
+pub fn draw_color(p: &mut Paper, screen: &Picture, on: Option<(Rgba, (f32, f32))>, c: &Config, uwc: Rgba, all: Rect) {
+    let color = |n| c.colors.get(n, uwc);
+    p.cover(screen, all);
+    let Some((is, at)) = on else { return };
+    let (font, pad) = (c.font_size, c.padding);
+    let (text, high) = (format!("#{:02x}{:02x}{:02x}", is[0], is[1], is[2]), (font * 1.4 + pad).round());
+    let w = (p.width(&text, font) + 2.0 * pad).ceil() + high;
+    // Below and beside it, or on the other side where the screen ends.
+    let beside = |at: f32, size: f32, all: f32| if at + 16.0 + size < all { at + 16.0 } else { at - 16.0 - size };
+    let r = Rect::new(beside(at.0, w, all.w).round(), beside(at.1, high, all.h).round(), w, high);
+    p.fill(r, color(Color::Background));
+    p.fill(Rect { w: high, ..r }, is);
+    p.outline(r, c.border.max(1.0), color(Color::Line));
+    p.text(&text, Rect::new(r.x + high + pad, r.y, r.w - high - pad, r.h), font, color(Color::Text));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,6 +224,8 @@ mod tests {
         // (A monitor of 1.5 by 1, on which a px is half as large.)
         assert_eq!(blue(&p.cut(Rect::new(0.5, 0.5, 9.0, 9.0), (1.5, 1.0))), [4, 5]);
         assert_eq!(p.cut(Rect::new(5.0, 5.0, 1.0, 1.0), (3.0, 2.0)).px.len(), 0);
+        assert_eq!(p.color((1.4, 0.9), (1.5, 1.0)), Some([0, 0, 50, 255]));
+        assert_eq!((p.color((1.5, 0.0), (1.5, 1.0)), p.color((0.0, 1.0), (1.5, 1.0))), (None, None));
         assert_eq!(p.dark().px[4..8], [5, 0, 0, 255]);
     }
 

@@ -1,16 +1,66 @@
-//! The launcher: a line to type in, and the applications that fit below it.
+//! The launcher: a line to type in, and below it the applications that fit, what oblong itself can do, and what a
+//! calculation comes to.
 
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym, Modifiers};
 
 use crate::apps::{self, App, Used};
 use crate::config::{Color, Config, Rgba};
 use crate::draw::{Paper, Rect};
+use crate::ipc::Request;
 use crate::keys::{key, step, Key};
+
+/// Commands of oblong that can be found too: what they are called, other words for it, and the command.
+const OWN: [(&str, &str, &str); 18] = [
+    ("Lock the screen", "", "lock"),
+    ("Power menu", "shut down restart reboot log out off", "power"),
+    ("Volume, brightness and more", "controls sound speakers microphone", "controls"),
+    ("Network", "wi-fi wifi wireless internet vpn", "network"),
+    ("Bluetooth", "headphones devices pair", "bluetooth"),
+    ("Clipboard", "copied history paste", "clipboard"),
+    ("Screenshot", "picture of a part or a window", "screenshot"),
+    ("Screenshot of the screen", "picture monitor", "screenshot screen"),
+    ("Record the screen", "video film stop recording", "record"),
+    ("Record a part of the screen", "video film", "record part"),
+    ("Pick a color", "colour picker pipette", "color"),
+    ("Night light", "warm blue red", "night"),
+    ("HDR on or off", "", "hdr"),
+    ("Do not disturb", "quiet silent notifications", "quiet"),
+    ("Stay awake", "caffeine idle inhibit screen on", "awake"),
+    ("Notifications", "missed", "notifications"),
+    ("Calendar", "month week date", "calendar"),
+    ("Map of the canvas", "overview windows", "canvas"),
+];
+/// Before the command in the `id` of those.
+const OURS: &str = "oblong:";
+
+/// What is typed is something by itself.
+#[derive(Clone, PartialEq, Debug)]
+struct Special {
+    text: String,
+    about: &'static str,
+    then: Then,
+}
+
+/// `> command`, a timer, or a calculation.
+fn special(typed: &str) -> Option<Special> {
+    let typed = typed.trim();
+    if let Some(run) = typed.strip_prefix('>').map(str::trim) {
+        let text = if run.is_empty() { "a command".into() } else { run.to_string() };
+        return Some(Special { text, about: "run it", then: Then::Run(run.into()) });
+    }
+    if let Ok(timer @ Request::Timer(Some(_))) = Request::parse(typed) {
+        return Some(Special { text: typed.into(), about: "start it", then: Then::Ask(timer) });
+    }
+    let text = crate::calc::answer(typed)?;
+    Some(Special { then: Then::Copy(text.clone()), text, about: "copy it" })
+}
 
 pub struct Launcher {
     apps: Vec<App>,
     used: Used,
     pub typed: String,
+    /// It is above what was found.
+    special: Option<Special>,
     found: Vec<usize>,
     /// Which of them is chosen, and which is the first that shows.
     at: usize,
@@ -18,11 +68,16 @@ pub struct Launcher {
 }
 
 /// What a key or a click comes to.
-#[derive(PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Then {
     Stay,
     Close,
     Start(App),
+    /// This command, in a shell.
+    Run(String),
+    Copy(String),
+    /// Of oblong itself.
+    Ask(Request),
 }
 
 fn row(c: &Config) -> f32 {
@@ -36,38 +91,76 @@ pub fn size(c: &Config) -> (u32, u32) {
 
 impl Launcher {
     pub fn new() -> Self {
-        Self::with(apps::all(), Used::read())
+        let own = OWN.iter().map(|(name, words, command)| App {
+            id: format!("{OURS}{command}"),
+            name: name.to_string(),
+            keywords: words.to_string(),
+            ..Default::default()
+        });
+        Self::with(apps::all().into_iter().chain(own).collect(), Used::read())
     }
 
     fn with(apps: Vec<App>, used: Used) -> Self {
-        let mut l = Self { apps, used, typed: String::new(), found: Vec::new(), at: 0, top: 0 };
+        let mut l = Self { apps, used, typed: String::new(), special: None, found: Vec::new(), at: 0, top: 0 };
         l.search();
         l
     }
 
     fn search(&mut self) {
-        self.found = apps::search(&self.apps, &self.used, &self.typed);
+        self.special = special(&self.typed);
+        self.found = match &self.special {
+            Some(Special { then: Then::Run(_), .. }) => Vec::new(),
+            _ => apps::search(&self.apps, &self.used, &self.typed),
+        };
+        // (They are found, but not in the way of the applications.)
+        if self.typed.trim().is_empty() {
+            self.found.retain(|i| !self.apps[*i].id.starts_with(OURS));
+        }
         (self.at, self.top) = (0, 0);
     }
 
     /// The names that show, for `oblong state`.
     pub fn names(&self, lines: usize) -> Vec<&str> {
-        self.found.iter().skip(self.top).take(lines).map(|i| self.apps[*i].name.as_str()).collect()
+        (self.top..self.len().min(self.top + lines)).map(|i| self.row(i).0).collect()
     }
 
-    pub fn chosen(&self) -> Option<&App> {
-        self.found.get(self.at).map(|i| &self.apps[*i])
+    pub fn chosen(&self) -> Option<&str> {
+        (self.at < self.len()).then(|| self.row(self.at).0)
+    }
+
+    fn len(&self) -> usize {
+        self.found.len() + usize::from(self.special.is_some())
+    }
+
+    fn app(&self, i: usize) -> Option<&App> {
+        let i = i.checked_sub(usize::from(self.special.is_some()))?;
+        self.found.get(i).map(|i| &self.apps[*i])
+    }
+
+    /// What it is called, and what it is.
+    fn row(&self, i: usize) -> (&str, &str) {
+        match (self.app(i), &self.special) {
+            (Some(a), _) => (&a.name, &a.about),
+            (None, Some(s)) => (&s.text, s.about),
+            _ => ("", ""),
+        }
     }
 
     fn go(&mut self, to: usize, lines: usize) {
-        self.at = to.min(self.found.len().saturating_sub(1));
+        self.at = to.min(self.len().saturating_sub(1));
         self.top = self.top.clamp((self.at + 1).saturating_sub(lines), self.at);
     }
 
     fn start(&mut self) -> Then {
-        let Some(app) = self.chosen().cloned() else { return Then::Stay };
+        let Some(app) = self.app(self.at).cloned() else {
+            let then = self.special.as_ref().map(|s| s.then.clone()).filter(|t| *t != Then::Run(String::new()));
+            return then.unwrap_or(Then::Stay);
+        };
         self.used.started(&app.id);
-        Then::Start(app)
+        match app.id.strip_prefix(OURS).map(Request::parse) {
+            Some(Ok(r)) => Then::Ask(r),
+            _ => Then::Start(app),
+        }
     }
 
     pub fn key(&mut self, e: &KeyEvent, held: Modifiers, lines: usize) -> Then {
@@ -77,7 +170,7 @@ impl Launcher {
                 Key::Choose => return self.start(),
                 Key::Up => self.go(self.at.saturating_sub(lines), lines),
                 Key::Down => self.go(self.at + lines, lines),
-                k => self.go(step(self.at, self.found.len(), k).unwrap_or(self.at), lines),
+                k => self.go(step(self.at, self.len(), k).unwrap_or(self.at), lines),
             }
             return Then::Stay;
         }
@@ -114,7 +207,7 @@ impl Launcher {
     fn row_at(&self, p: (f32, f32), c: &Config) -> Option<usize> {
         let y = p.1 - 2.0 * c.border.ceil() - row(c);
         let i = self.top + (y / row(c)).max(0.0) as usize;
-        (y >= 0.0 && i < self.found.len() && i < self.top + c.launcher.lines).then_some(i)
+        (y >= 0.0 && i < self.len() && i < self.top + c.launcher.lines).then_some(i)
     }
 
     /// The pointer moved here: what it is on is chosen. Whether that changed something.
@@ -132,9 +225,9 @@ impl Launcher {
 
     /// The list moves by this many rows, under the pointer.
     pub fn scroll(&mut self, by: i32, lines: usize) {
-        let most = self.found.len().saturating_sub(lines);
+        let most = self.len().saturating_sub(lines);
         self.top = self.top.saturating_add_signed(by as isize).min(most);
-        self.at = self.at.clamp(self.top, self.top + lines.saturating_sub(1)).min(self.found.len().saturating_sub(1));
+        self.at = self.at.clamp(self.top, self.top + lines.saturating_sub(1)).min(self.len().saturating_sub(1));
     }
 
     pub fn draw(&self, p: &mut Paper, c: &Config, uwc: Rgba, size: Rect) {
@@ -155,22 +248,22 @@ impl Launcher {
         let end = field.x + p.width(text, font) + if text.is_empty() { 0.0 } else { 1.0 };
         p.fill(Rect::new(end, field.y + high * 0.25, 1.5, high * 0.5), color(Color::Text));
 
-        for (n, i) in self.found.iter().enumerate().skip(self.top).take(c.launcher.lines) {
-            let (r, app) = (line(n - self.top + 1), &self.apps[*i]);
+        for n in self.top..self.len().min(self.top + c.launcher.lines) {
+            let (r, (name, what)) = (line(n - self.top + 1), self.row(n));
             if n == self.at {
                 p.fill(r, color(Color::Accent));
             }
             let inside = Rect::new(r.x + pad, r.y, r.w - 2.0 * pad, r.h);
-            let name = p.width(&app.name, font).min(inside.w);
-            p.text(&app.name, Rect { w: name, ..inside }, font, color(Color::Text));
+            let wide = p.width(name, font).min(inside.w);
+            p.text(name, Rect { w: wide, ..inside }, font, color(Color::Text));
             // What it is, on the right, if there is room for all of it.
-            let about = p.width(&app.about, font);
-            if name + 2.0 * pad + about <= inside.w && app.about != app.name {
+            let about = p.width(what, font);
+            if wide + 2.0 * pad + about <= inside.w && what != name {
                 let quiet = if n == self.at { Color::Text } else { Color::Dim };
-                p.text(&app.about, Rect { x: inside.x + inside.w - about, w: about, ..inside }, font, color(quiet));
+                p.text(what, Rect { x: inside.x + inside.w - about, w: about, ..inside }, font, color(quiet));
             }
         }
-        if self.found.is_empty() {
+        if self.len() == 0 {
             let r = line(1);
             p.text("nothing found", Rect::new(r.x + pad, r.y, r.w - 2.0 * pad, r.h), font, color(Color::Dim));
         }
@@ -193,7 +286,7 @@ mod tests {
         for _ in 0..3 {
             press(&mut l, Keysym::Down, "", false);
         }
-        assert_eq!((l.chosen().unwrap().name.as_str(), l.names(3)), ("App 4", vec!["App 2", "App 3", "App 4"]));
+        assert_eq!((l.chosen().unwrap(), l.names(3)), ("App 4", vec!["App 2", "App 3", "App 4"]));
         press(&mut l, Keysym::Down, "", false);
         press(&mut l, Keysym::Down, "", false);
         assert_eq!((l.at, l.top), (0, 0), "around");
@@ -212,5 +305,23 @@ mod tests {
         assert_eq!(press(&mut l, Keysym::Escape, "\u{1b}", false), Then::Close);
         press(&mut l, Keysym::x, "x", false);
         assert_eq!(press(&mut l, Keysym::Return, "\r", false), Then::Stay, "nothing found, nothing started");
+    }
+
+    #[test]
+    fn what_is_typed_can_be_something() {
+        let mut l = Launcher::with(vec![App { name: "2+2 game".into(), ..Default::default() }], Used::default());
+        let mut typed = |text: &str| {
+            press(&mut l, Keysym::u, "\u{15}", true);
+            press(&mut l, Keysym::a, text, false);
+            let names = l.names(3).into_iter().map(String::from).collect::<Vec<_>>();
+            (names, press(&mut l, Keysym::Return, "\r", false))
+        };
+        assert_eq!(typed("2+2"), (vec!["4".into(), "2+2 game".into()], Then::Copy("4".into())));
+        assert_eq!(typed("> echo hi "), (vec!["echo hi".into()], Then::Run("echo hi".into())));
+        assert_eq!(typed(">").1, Then::Stay);
+        assert!(matches!(typed("timer 10m tea").1, Then::Ask(Request::Timer(Some(_)))));
+        for (_, _, command) in OWN {
+            assert!(Request::parse(command).is_ok(), "{command}");
+        }
     }
 }

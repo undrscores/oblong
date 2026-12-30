@@ -53,7 +53,10 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | Mod+Escape | lock the screen. Type your password and Enter; Escape takes back all of it |
 | Mod+X | the power menu: lock, log out, restart, shut down. Arrows and Enter, or a click; Escape closes |
 | Mod+comma, or "Settings" in the launcher | the settings of oblong and uwc: monitors, keyboard and mouse, looks, everything. See [below](#settings) |
-| Mod+Shift+A, or a click on the volume | the controls: volume, speakers, microphone, brightness, HDR, night light, network, Bluetooth. Pull, scroll or use the arrows; Enter, or a right click on a slider, switches |
+| in the launcher | a calculation (`12.5 * 3`, `20% of 80`, `5 km in mi`): Enter copies the answer. `> command` runs it, `timer 10m tea` starts one, and oblong's own things are found too: "screenshot", "night light", "stay awake" |
+| Mod+Shift+A, or a click on the volume | the controls: volume (of every program that plays, too), speakers, microphone, what plays, brightness, HDR, night light, staying awake, do not disturb, the power profile, network, Bluetooth. Pull, scroll or use the arrows; Enter, or a right click on a slider, switches |
+| play, next and previous on the keyboard | they are for what plays, or played last |
+| a click on the clock | the month. Left and Right, or the wheel, go to another; Enter goes back |
 | scroll on the volume, right click | louder and softer, silent |
 | click a tag, right click | show it, show it as well |
 | Mod+W, or a click on it in the bar | networks: Wi-Fi, cables and VPNs. Enter connects or disconnects, and asks for a password when it needs one; Delete forgets it |
@@ -62,13 +65,15 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | Mod+V | what you copied: type to find it, Enter copies it again. Delete forgets one, Shift+Delete all |
 | Print | a screenshot: click a window, draw a part, or Enter for the whole monitor. It is saved and copied; a click on the line that says so opens it |
 | Shift+Print, Mod+Print | of this monitor or of the window, at once |
+| Ctrl+Print, with Shift | a film of this monitor, or of a part that you draw: "rec" is in the bar, and the same key or a click on it ends it |
+| Mod+Shift+Print | copies the color of the point that you click |
 | Mod+Shift+C, or a click on the zoom | the map of the canvas: windows, the zones and bookmarks of uwc, and what the screen shows |
 | on the map, with the pointer | click a window, a place or the name of a zone to go there; drag a window to move it, onto a tag to send it there; drag beside the windows, or anywhere with the right button, to move the view; scroll to zoom |
 | on the map, with the keyboard | Tab goes from one to the next and Enter goes there; arrows or HJKL move the view, 1-9 show a tag, Alt+1-9 a bookmark, A shows everything. Z gives what the screen shows now a name: a zone. X takes it away |
 | in every panel | arrows, HJKL or Tab choose, Enter does it, Delete or X takes away, Escape closes. Where text is typed, letters do that with Ctrl |
 
 The keys come from a line in `~/.config/uwc/config.kdl` (on NixOS; elsewhere, the path of the file in this repository).
-With the second line uwc's windows are rectangles too:
+With the second line the canvas and uwc's windows look like oblong too, black with thin lines:
 
 ```kdl
 include "/run/current-system/sw/share/oblong/binds.kdl"
@@ -134,6 +139,16 @@ Screenshots go to `Screenshots` in your folder for pictures, and to the clipboar
 you copy is kept in memory only, and is gone when oblong ends. What a password manager marks as secret is not kept at all.
 A program that ends leaves what you copied from it behind.
 
+Films need [wf-recorder](https://github.com/ammen99/wf-recorder) or
+[gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder/about/), which is lighter while a game runs;
+`record { program "..."; }` chooses, or runs a command of your own.
+
+## Timers, staying awake
+
+`oblong timer 10m tea`, or `oblong timer 18:30 train`: the bar counts down, and when the time is up there is a notification
+over everything and three tones. A right click on it stops it. `oblong awake` keeps the screen on until you turn that off
+(a click on "awake" in the bar), `oblong awake 45m` for some time.
+
 ## Programs that need more rights
 
 When a program wants to change something of the system, polkit asks oblong for a password. The question says what it is
@@ -148,6 +163,10 @@ polkit takes only one. Without polkit there is nothing to ask, and restarting ma
 - **Bluetooth** is BlueZ's (`hardware.bluetooth.enable = true;`). It looks for new devices while the list is open. The bar
   only has it when a battery is nearly empty.
 - **The tray** has programs by name, not with their pictures. A program that wants attention is in the accent color.
+- **What plays** comes from the players themselves (MPRIS): browsers, Spotify, mpv with mpv-mpris. Add `media` to the bar to
+  have it there.
+- **Power profiles** are those of power-profiles-daemon (`services.power-profiles-daemon.enable = true;`), and a laptop has
+  its battery in the bar.
 
 Without these services the lists are not there, and nothing else changes.
 
@@ -185,3 +204,10 @@ bar {
 ```
 
 `oblong set 'bar height=40'` tries something without the file.
+
+Anything that a command can print can be in the bar. The memory in use, for example, or the weather:
+
+```kdl
+custom "memory" { run "free -h | awk '/^Mem/ { print $3 }'"; every "10s"; }
+custom "weather" { run "curl -s 'wttr.in/?format=%t'"; every "30m"; click "xdg-open https://wttr.in"; }
+```

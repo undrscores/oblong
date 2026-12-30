@@ -73,6 +73,8 @@ pub struct Item {
     /// Of `custom`: a command whose first line it shows, and how often that is asked again.
     pub run: Option<String>,
     pub every: Option<Duration>,
+    /// The battery's: from how many % on it warns.
+    pub low: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -184,6 +186,28 @@ pub struct Screenshot {
     pub copy: bool,
 }
 
+/// Films of the screen.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Record {
+    pub folder: String,
+    /// "auto", one that oblong knows, or a command.
+    pub program: String,
+    /// With what the speakers play.
+    pub sound: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Timer {
+    pub sound: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Calendar {
+    pub first_day: jiff::civil::Weekday,
+    pub week_numbers: bool,
+    pub timeout: Duration,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Clipboard {
     /// How many things that were copied it remembers.
@@ -239,18 +263,41 @@ pub struct Config {
     pub greeter: Greeter,
     pub lists: Lists,
     pub screenshot: Screenshot,
+    pub record: Record,
     pub clipboard: Clipboard,
+    pub timer: Timer,
+    pub calendar: Calendar,
 }
 
 /// What a bar can have without `custom`.
-pub const ITEMS: [&str; 11] =
-    ["tags", "title", "clock", "zoom", "layout", "keyboard", "volume", "notifications", "tray", "network", "bluetooth"];
+pub const ITEMS: [&str; 17] = [
+    "tags",
+    "title",
+    "clock",
+    "zoom",
+    "layout",
+    "keyboard",
+    "volume",
+    "notifications",
+    "tray",
+    "network",
+    "bluetooth",
+    "media",
+    "timer",
+    "awake",
+    "recording",
+    "caps-lock",
+    "battery",
+];
+
+const DAYS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
 impl Default for Config {
     fn default() -> Self {
         let mut items: BTreeMap<_, _> = ITEMS.iter().map(|n| (n.to_string(), Item::default())).collect();
         items.get_mut("clock").unwrap().format = "%a %-d %b  %H:%M".into();
         items.get_mut("title").unwrap().look.color = Some(Color::Dim);
+        items.get_mut("battery").unwrap().low = 15;
         let list = |names: &[&str]| names.iter().map(ToString::to_string).collect();
         Self {
             colors: Colors {
@@ -274,7 +321,21 @@ impl Default for Config {
                 shift: 4.0,
                 left: list(&["tags", "title"]),
                 center: list(&["clock"]),
-                right: list(&["tray", "zoom", "layout", "keyboard", "notifications", "bluetooth", "network", "volume"]),
+                right: list(&[
+                    "recording",
+                    "tray",
+                    "timer",
+                    "awake",
+                    "caps-lock",
+                    "zoom",
+                    "layout",
+                    "keyboard",
+                    "notifications",
+                    "bluetooth",
+                    "network",
+                    "volume",
+                    "battery",
+                ]),
                 items,
             },
             canvas: Canvas { width: 720.0, height: 440.0, titles: true, tags: true, timeout: Duration::from_secs(10) },
@@ -312,6 +373,13 @@ impl Default for Config {
             },
             lists: Lists { width: 360.0, lines: 16, timeout: Duration::from_secs(30) },
             screenshot: Screenshot { folder: "$PICTURES/Screenshots".into(), save: true, copy: true },
+            record: Record { folder: "$VIDEOS/Recordings".into(), program: "auto".into(), sound: true },
+            timer: Timer { sound: true },
+            calendar: Calendar {
+                first_day: jiff::civil::Weekday::Monday,
+                week_numbers: true,
+                timeout: Duration::from_secs(30),
+            },
             clipboard: Clipboard {
                 keep: 100,
                 skip: list(&["keepassxc", "bitwarden", "1password", "proton-pass", "enpass"]),
@@ -462,7 +530,7 @@ pub fn rgba(s: &str) -> Option<Rgba> {
     u32::from_str_radix(&hex, 16).ok().map(u32::to_be_bytes)
 }
 
-fn time(s: &str) -> Option<Duration> {
+pub fn time(s: &str) -> Option<Duration> {
     let unit = s.find(|c: char| c.is_ascii_alphabetic())?;
     let factor = match &s[unit..] {
         "ms" => 0.001,
@@ -492,6 +560,7 @@ impl Item {
                     return s.wants(&format!("no format for a time: {e}"));
                 }
             }
+            "low" if name == "battery" => self.low = s.number(0.0, 100.0)? as u32,
             "show" if name == "tags" => {
                 self.all = match s.text()?.as_str() {
                     "used" => false,
@@ -690,6 +759,42 @@ impl Config {
                         "save" => self.screenshot.save = s.flag()?,
                         "copy" => self.screenshot.copy = s.flag()?,
                         _ => return s.unknown("screenshot"),
+                    }
+                }
+            }
+            "record" => {
+                only(0)?;
+                for s in settings(n)? {
+                    match s.name {
+                        "folder" => self.record.folder = s.text()?,
+                        "program" => self.record.program = s.text()?,
+                        "sound" => self.record.sound = s.flag()?,
+                        _ => return s.unknown("record"),
+                    }
+                }
+            }
+            "timer" => {
+                only(0)?;
+                for s in settings(n)? {
+                    match s.name {
+                        "sound" => self.timer.sound = s.flag()?,
+                        _ => return s.unknown("timer"),
+                    }
+                }
+            }
+            "calendar" => {
+                only(0)?;
+                for s in settings(n)? {
+                    match s.name {
+                        "first-day" => {
+                            let i = DAYS.iter().position(|d| Some(*d) == s.one().and_then(Val::as_str));
+                            let day = i.and_then(|i| jiff::civil::Weekday::from_monday_zero_offset(i as i8).ok());
+                            self.calendar.first_day =
+                                day.map_or_else(|| s.wants(&format!("one of {}", DAYS.join(", "))), Ok)?;
+                        }
+                        "week-numbers" => self.calendar.week_numbers = s.flag()?,
+                        "timeout" => self.calendar.timeout = s.time()?,
+                        _ => return s.unknown("calendar"),
                     }
                 }
             }
