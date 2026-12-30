@@ -148,14 +148,15 @@ testers.runNixOSTest {
     machine.send_chars("secret\n", delay=0.1)
     machine.wait_until_succeeds("test \"$(cat /home/alice/who | xargs)\" = '0 0'", timeout=30)
 
-    # It is a service that ends with uwc's session, and says nothing.
+    # It is a service that ends with uwc's session, and says nothing but what uwc it found.
     print(machine.succeed("ps -eo rss,comm | grep oblong"))
     machine.succeed(alice("systemctl --user restart oblong"))
     oblong('.panels | any(.panel == "bar")')
     machine.succeed("pgrep foot") # what it started stays
     journal = machine.succeed(alice("journalctl --user -u oblong -o cat --no-pager"))
     print(journal)
-    assert "oblong:" not in journal, journal
+    said = [line for line in journal.splitlines() if line.startswith("oblong:")]
+    assert all(line.startswith("oblong: uwc ") for line in said), journal
 
     # The power menu: up from the first one is the last one.
     machine.send_key("meta_l-x")
