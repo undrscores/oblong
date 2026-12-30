@@ -448,11 +448,13 @@ fn connect(s: &Service, net: &Net, typed: Option<&Secret>) -> Result<(), (String
         let get = s.call(path, "org.freedesktop.DBus.Properties", "Get", &(of, "State"));
         get.ok().and_then(|a| u32::try_from(a.body().deserialize::<OwnedValue>().ok()?).ok())
     };
-    // (From 70 on it is let in, and waits for an address.)
-    let mut inside = false;
+    // (From 70 on it is let in, and waits for an address. Not when that is still the network before this one.)
+    let (mut begun, mut inside) = (false, false);
     loop {
         std::thread::sleep(Duration::from_millis(200));
-        inside |= state(device.as_str(), DEVICE).is_some_and(|s| (70..=100).contains(&s));
+        let now = state(device.as_str(), DEVICE).is_some_and(|s| (70..=100).contains(&s));
+        begun |= !now;
+        inside |= begun && now;
         match state(active.as_str(), ACTIVE) {
             Some(2) => return Ok(()),
             Some(0 | 1) if Instant::now() < until => (),

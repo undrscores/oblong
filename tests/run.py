@@ -1571,6 +1571,26 @@ def config():
     check("only one runs", lambda: (second.returncode, "runs already" in second.stderr), (1, True))
 
 
+def replaced():
+    """It starts with a mistake in your config, and its program is replaced while it runs, as an update does."""
+    global OBLONG
+    mine = OBLONG
+    def before():
+        global OBLONG
+        write("system/oblong/config.kdl", "bar { height 34; }")
+        OBLONG = shutil.copy(mine, DIR + "/oblong")
+    start("bar { height; }", before=before)
+    check("the mistake is told", lambda: json.loads(oblong("state").stdout)["config_error"] is not None)
+    check("and there is what the system says", lambda: panels("bar")[0]["height"], 34)
+    write("config/oblong/config.kdl", 'idle { lock "1s"; }')
+    os.remove(OBLONG)
+    OBLONG = mine
+    check("it still locks the screen", lambda: len(lockers()), 1)
+    check("really", lambda: "locked" in uwc("action focus-next-window").get("error", ""))
+    os.kill(lockers()[0], 9)
+    check("also after a crash", lambda: len(lockers()), 1)
+
+
 def settings():
     """The window with all settings: it changes both config files, and only what it should."""
     start("// Mine.\nbar {\n    height 30 // px\n}\n")
@@ -1680,7 +1700,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, greet, idle, power, again, config, settings, scale]
+ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, greet, idle, power, again, config, replaced, settings, scale]
 
 
 def one(name):

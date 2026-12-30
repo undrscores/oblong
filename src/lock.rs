@@ -59,7 +59,9 @@ const NO_USE: u8 = 3;
 
 /// `oblong lock` (or `greet`) with these words after it.
 fn again(file: Option<&Path>, what: &str, how: &str) -> Result<Command, String> {
-    let mut c = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    // (Its file may have been replaced since this one started, and then only the kernel still has it.)
+    let me = std::env::current_exe().ok().filter(|f| f.exists());
+    let mut c = Command::new(me.unwrap_or("/proc/self/exe".into()));
     if let Some(f) = file {
         c.arg("-c").arg(f);
     }
@@ -131,12 +133,9 @@ pub fn hold(file: Option<&Path>) -> Result<(), String> {
             rustix::stdio::dup2_stdout(&null).map_err(|e| e.to_string())?;
         }
         let end = child.wait().map_err(|e| e.to_string())?;
-        if end.success() {
+        // (If it was no use, it has said why.)
+        if end.success() || end.code() == Some(i32::from(NO_USE)) {
             let _ = one.set_len(0);
-            return Ok(());
-        }
-        if end.code() == Some(i32::from(NO_USE)) {
-            // (It has said why.)
             return Ok(());
         }
         complain(&format!("the lock screen has crashed ({end}); another one comes"));

@@ -265,7 +265,10 @@ impl Shell {
             night_on: false,
             scrolled: 0.0,
         };
-        let _ = s.reload(); // (it shows what is wrong)
+        // (It shows what is wrong. Until that is right, there is what the system says.)
+        if s.reload().is_err() {
+            s.change(crate::config::under(s.file.as_deref()).unwrap_or_default());
+        }
         s
     }
 
