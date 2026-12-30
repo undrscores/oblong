@@ -85,18 +85,27 @@ testers.runNixOSTest {
     };
 
   testScript = builtins.readFile ./machine.py + ''
+    import json
     import time
 
+    def rows():
+        found = json.loads(machine.succeed(alice("oblong state")))["list"]
+        names = [r.get("text") or "" for r in found["rows"]]
+        return names, found["at"]
+
     def choose(text):
-        """The row that begins with this."""
-        find = f"jq -e '.list.rows | map(.text // \"\") | index(\"{text}\")'"
-        at = int(machine.wait_until_succeeds(alice("oblong state") + " | " + find, timeout=90))
-        for _ in range(30):
-            now = int(machine.succeed(alice("oblong state") + " | jq '.list.at // -1'"))
-            if now == at:
+        """The row with this text. Rows come and go meanwhile, and a key can take a while to arrive."""
+        for _ in range(200):
+            names, at = rows()
+            if text in names and at is not None and names[at] == text:
                 return
-            machine.send_key("down" if now < at else "up")
-            time.sleep(0.2)
+            if text in names:
+                machine.send_key("down" if at is None or at < names.index(text) else "up")
+                for _ in range(20):
+                    if rows()[1] != at:
+                        break
+                    time.sleep(0.1)
+            time.sleep(0.3)
         raise Exception("not chosen: " + text)
 
     def row(text, what, timeout=60):
