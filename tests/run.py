@@ -1111,6 +1111,12 @@ def choose():
     time.sleep(1)
     press(down), press(enter)
     check("the line as it was", lambda: said(p), (window + "\n", 0))
+    # (As Chromium does when its own dialog is confirmed. The window may be called something else by then.)
+    window = window.replace("Mail", "Mail, shared")
+    p = ask("Monitor: HEADLESS-1 uwc output\nWindow: New (abc)\n" + window + "\n", "share")
+    time.sleep(1)
+    press(enter)
+    check("asked again: Enter is the same window", lambda: said(p), (window + "\n", 0))
 
 
 def clipboard():

@@ -84,8 +84,9 @@ pub struct Choice {
     pub title: String,
     /// Each with what is at the other end of the line.
     pub rows: Vec<(String, String)>,
-    /// A program asks, while somebody may be doing something else.
-    pub sudden: bool,
+    /// A program asks what it may see, while somebody may be doing something else. This is what tells the rows apart,
+    /// whatever the windows are called by then; empty for any other choice.
+    pub shares: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -196,14 +197,14 @@ impl Request {
             (word @ ("choose" | "share"), all) => {
                 let mut all = all.split(NEXT);
                 let title = all.next().unwrap_or("").trim().to_string();
-                let row =
-                    |r: &str| r.split_once(OTHER_END).map_or((r.into(), String::new()), |r| (r.0.into(), r.1.into()));
-                let sudden = word == "share";
-                Self::Choose(Choice {
-                    title: if sudden { "Share".into() } else { title },
-                    rows: all.map(row).collect(),
-                    sudden,
-                })
+                let mut c =
+                    Choice { title, rows: all.map(|r| (r.into(), String::new())).collect(), shares: Vec::new() };
+                if word == "share" {
+                    c.title = "Share".into();
+                    c.shares = c.rows.iter().map(|r| r.0.rsplit_once(" (").map_or(&*r.0, |r| r.1).into()).collect();
+                    c.rows = c.rows.iter().map(|r| shared(&r.0)).collect();
+                }
+                Self::Choose(c)
             }
             ("set", s) if !s.is_empty() => Self::Set(s.into()),
             ("reload", "") => Self::Reload,
@@ -214,9 +215,8 @@ impl Request {
     }
 }
 
-/// Between the lines of `choose`, and between the ends of one.
+/// Between the lines of `choose`.
 const NEXT: char = '\u{1e}';
-const OTHER_END: char = '\u{1f}';
 
 /// How long it is until the clock says this, today or tomorrow.
 fn until(clock: &str, now: &jiff::Zoned) -> Option<Duration> {
@@ -281,15 +281,14 @@ pub fn ask(command: &str) -> Result<String, String> {
 }
 
 /// The number of the row that somebody chose, if they did. The command is `share`, or `choose` with a title.
-pub fn choose(command: &str, rows: &[(String, String)]) -> Result<Option<usize>, String> {
+pub fn choose(command: &str, rows: &[&str]) -> Result<Option<usize>, String> {
     let clean = |s: &str| s.replace(|c: char| c.is_control(), " ");
-    let row = |(text, right): &(String, String)| format!("{NEXT}{}{OTHER_END}{}", clean(text), clean(right));
-    let all: String = rows.iter().map(row).collect();
+    let all: String = rows.iter().map(|r| format!("{NEXT}{}", clean(r))).collect();
     Ok(ask(&format!("{} {all}", clean(command)))?.trim().parse().ok())
 }
 
 /// How a line of xdg-desktop-portal-wlr is shown: "Monitor: DP-1 and what it is", "Window: its title (some number)".
-pub fn shared(line: &str) -> (String, String) {
+fn shared(line: &str) -> (String, String) {
     let Some(w) = line.strip_prefix("Window: ") else {
         return (line.strip_prefix("Monitor: ").unwrap_or(line).into(), "monitor".into());
     };
@@ -314,11 +313,17 @@ mod tests {
             Ok(Request::Timer(Some((s(600), "10m".into(), "green tea".into()))))
         );
         assert_eq!(Request::parse("awake 45m"), Ok(Request::Awake(Some(Awake::For(s(2700))))));
-        let two = vec![("a b".into(), "c".into()), ("d".into(), String::new())];
-        let two = Choice { title: "Of two".into(), rows: two, sudden: false };
-        assert_eq!(Request::parse("choose Of two \u{1e}a b\u{1f}c\u{1e}d"), Ok(Request::Choose(two)));
-        let (monitor, window) = (shared("Monitor: DP-1 Dell"), shared("Window: Mail (2) (a8f)"));
-        assert_eq!((&*monitor.0, &*monitor.1, &*window.0, &*window.1), ("DP-1 Dell", "monitor", "Mail (2)", "window"));
+        let two = vec![("a b".into(), String::new()), ("d".into(), String::new())];
+        let two = Choice { title: "Of two".into(), rows: two, shares: Vec::new() };
+        assert_eq!(Request::parse("choose Of two \u{1e}a b\u{1e}d"), Ok(Request::Choose(two)));
+        let row = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let what = Choice {
+            title: "Share".into(),
+            rows: vec![row("DP-1 Dell", "monitor"), row("Mail (2)", "window")],
+            shares: vec!["Monitor: DP-1 Dell".into(), "a8f)".into()],
+        };
+        let asked = Request::parse("share \u{1e}Monitor: DP-1 Dell\u{1e}Window: Mail (2) (a8f)");
+        assert_eq!(asked, Ok(Request::Choose(what)));
         let now: jiff::Zoned =
             jiff::civil::date(2026, 12, 30).at(18, 29, 30, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
         assert_eq!((until("18:30", &now), until("18:29", &now)), (Some(s(30)), Some(s(86400 - 30))));

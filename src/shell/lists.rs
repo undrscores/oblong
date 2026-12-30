@@ -126,6 +126,8 @@ pub struct Lists {
     /// What a device that pairs wants to know.
     asked: Option<Asked>,
     choice: Option<Waits>,
+    /// What a program was last allowed to see.
+    shared: String,
     /// Whether the two know that somebody looks.
     looking: (bool, bool),
 }
@@ -227,6 +229,11 @@ impl Shell {
         let to = to.try_clone().map_err(|e| e.to_string())?;
         let output = self.state.selmon.clone();
         self.list(What::Choice(String::new()), &output, None);
+        // (A browser asks twice: for the small picture in its own window, and when that is confirmed.)
+        let again = of.shares.iter().position(|s| *s == self.lists.shared);
+        if let Some((l, i)) = self.lists.open.as_mut().zip(again) {
+            (l.chosen, l.moved) = (Act::Line(i), true);
+        }
         self.lists.choice = Some(Waits { of, to, since: Instant::now() });
         self.dirty(Kind::List);
         Ok(())
@@ -707,10 +714,13 @@ impl Shell {
             _ if more => (),
             Act::Line(i) => {
                 // (It came by itself, and what was done just then was meant for something else.)
-                if self.lists.choice.as_ref().is_some_and(|c| c.of.sudden && c.since.elapsed() < STILL) {
+                if self.lists.choice.as_ref().is_some_and(|c| !c.of.shares.is_empty() && c.since.elapsed() < STILL) {
                     return;
                 }
                 if let Some(mut c) = self.lists.choice.take() {
+                    if let Some(s) = c.of.shares.get(i) {
+                        self.lists.shared.clone_from(s);
+                    }
                     let _ = writeln!(c.to, "{i}");
                 }
                 self.close_list();

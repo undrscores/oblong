@@ -73,7 +73,7 @@ fn main() -> ExitCode {
 }
 
 /// Prints the line that is chosen of those that it reads.
-fn choose(command: &str, share: bool) -> Result<ExitCode, String> {
+fn choose(command: &str) -> Result<ExitCode, String> {
     let input = std::io::stdin();
     if input.is_terminal() {
         return Err("it reads what there is to choose from: ls | oblong choose File".into());
@@ -82,8 +82,7 @@ fn choose(command: &str, share: bool) -> Result<ExitCode, String> {
     input.lock().read_to_end(&mut all).map_err(|e| e.to_string())?;
     let all = String::from_utf8_lossy(&all);
     let lines: Vec<&str> = all.lines().filter(|l| !l.trim().is_empty()).collect();
-    let row = |l: &&str| if share { ipc::shared(l) } else { ((*l).into(), String::new()) };
-    let chosen = ipc::choose(command, &lines.iter().map(row).collect::<Vec<_>>())?;
+    let chosen = ipc::choose(command, &lines)?;
     Ok(match chosen.and_then(|i| lines.get(i)) {
         Some(line) => {
             println!("{line}");
@@ -146,7 +145,7 @@ fn start(args: &[String]) -> Result<ExitCode, String> {
                 });
             }
             "choose" | "share" => {
-                return choose(&args.join(" "), a == "share");
+                return choose(&args.join(" "));
             }
             _ => {
                 print!("{}", ipc::ask(&args.join(" "))?);

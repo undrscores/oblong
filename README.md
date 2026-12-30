@@ -161,8 +161,9 @@ Films need [wf-recorder](https://github.com/ammen99/wf-recorder) or
 ## Sharing the screen
 
 When a browser, a call or OBS wants to see the screen, oblong shows a list of the monitors and windows it may see; Escape
-is no. For as long as a program looks, the bar says "sharing". On NixOS that is set up. Elsewhere tell the portal, in `~/.config/xdg-desktop-portal-wlr/config` (0.8 or newer for
-windows):
+is no. For as long as a program looks, the bar says "sharing". Chromium asks twice, the second time when you press "Share"
+in its own dialog: the list then starts at what you chose, so Enter does. On NixOS that is set up. Elsewhere tell the
+portal, in `~/.config/xdg-desktop-portal-wlr/config` (0.8 or newer for windows):
 
 ```ini
 [screencast]
