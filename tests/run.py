@@ -408,7 +408,7 @@ def launcher():
     def press(name):
         subprocess.run(["xdotool", "key", name], env=env, check=True)
     move(W / 2, H / 2)   # on the list, where it must not be in the way of the keys
-    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
     oblong("launcher")
     ready()
     check("the applications", lambda: l().get("applications"), ["Alpha Editor", "Beta Browser", "Delta"])
@@ -504,7 +504,7 @@ def controls():
     click(left + 200, at(2))
     check("a click on other speakers", lambda: pactl("get-default-sink").strip(), "Two")
     check("and the panel knows", lambda: row("Two").get("on"))
-    focus = lambda: subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
+    focus = lambda: subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
     focus()
     for k in ("Up", "Up", "Left"):
         subprocess.run(["xdotool", "key", k], env=env)
@@ -562,9 +562,10 @@ def notes():
     inbox = lambda: panels("inbox")
     check("a click: the list", lambda: len(inbox()), 1)
     picture("inbox")
-    focus = lambda: subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
+    focus = lambda: subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
     press = lambda *k: [subprocess.run(["xdotool", "key", n], env=env, check=True) for n in k]
     focus()
+    poll(lambda: "oblong-inbox" in str(uwc("state")["keyboard_focus"]))
     press("Down", "Down")
     # (The chosen one moves down.)
     send("Just now")
@@ -738,7 +739,7 @@ def tools():
         oblong("launcher")
         poll(lambda: "oblong-launcher" in str(uwc("state")["keyboard_focus"]))
         typed(text)
-    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
     launch("12.5 * 3")
     check("a calculation", names, ["37.5"])
     enter()
@@ -1568,7 +1569,7 @@ def config():
 def settings():
     """The window with all settings: it changes both config files, and only what it should."""
     start("// Mine.\nbar {\n    height 30 // px\n}\n")
-    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
     move(640, 5)
     of = lambda: next((w for w in uwc("state")["windows"] if w["app_id"] == "oblong-settings"), None)
     def open_(*words):
