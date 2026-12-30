@@ -124,6 +124,8 @@ struct Listing {
     /// A device asked, and nobody had this open: the last key since. Whoever is typing something else is not to say yes
     /// with it.
     came: Option<Instant>,
+    /// The hidden network that is looked for, until something else is done.
+    finding: Option<String>,
 }
 
 #[derive(Default)]
@@ -234,6 +236,7 @@ impl Shell {
             typing: None,
             note: None,
             came: None,
+            finding: None,
         });
     }
 
@@ -369,12 +372,13 @@ impl Shell {
                     self.close_list();
                 }
                 if let Some(l) = self.lists.open.as_mut().filter(|l| l.what == What::Network && l.typing.is_none()) {
-                    l.note.take_if(|n| !n.1);
+                    l.note.take_if(|n| !n.1 && l.finding.is_none());
                 }
             }
             network::Event::Found(net, heard) => {
-                let ours = |l: &&mut Listing| l.what == What::Network && l.typing.is_none();
+                let ours = |l: &&mut Listing| l.finding.as_ref() == Some(&net.name);
                 if let Some(l) = self.lists.open.as_mut().filter(ours) {
+                    l.finding = None;
                     l.used = Instant::now();
                     if net.known() || matches!(net.kind, network::Kind::Wifi { lock: Lock::Open, .. }) {
                         l.note = Some((t!("connecting to {}", net.name), false));
@@ -607,6 +611,10 @@ impl Shell {
     pub(super) fn list_panel(&mut self, now: Instant, wake: &mut Wake) -> Option<(String, Place)> {
         let reads = self.lists.open.as_ref().is_some_and(|l| matches!(l.what, What::Keys(_)));
         let timeout = self.config.lists.timeout.max(if reads { READING } else { Duration::ZERO });
+        // (It says what it does, which can take longer than that.)
+        if let Some(l) = self.lists.open.as_mut().filter(|l| l.finding.is_some()) {
+            l.used = now;
+        }
         let gone = |l: &Listing| now >= l.used + timeout || self.state.monitor(&l.output).is_none();
         if self.lists.open.as_ref().is_some_and(gone) {
             self.close_list();
@@ -679,6 +687,7 @@ impl Shell {
                 Some((Typing::Name, _)) => {
                     l.note = Some((t!("looking for {}", typed.text()), false));
                     if let Some(n) = &self.lists.network {
+                        l.finding = Some(typed.text().into());
                         n.ask(network::Do::Find(typed.text().into()));
                     }
                 }
@@ -795,7 +804,7 @@ impl Shell {
     /// `more`: what is behind it, not what a click does.
     fn list_choose(&mut self, more: bool) {
         let Some(l) = &mut self.lists.open else { return };
-        l.note = None;
+        (l.note, l.finding) = (None, None);
         let (act, output) = (l.chosen.clone(), l.output.clone());
         match act {
             Act::Nothing => (),

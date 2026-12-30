@@ -60,6 +60,8 @@ struct Settings {
     /// uwc's config was changed at this time, and it has not told of its keys since; and whether somebody wants to do
     /// something with one of them already.
     asked: Option<(Instant, Option<Key>)>,
+    /// How many times uwc still has to tell of its keys: only the last one knows of every change.
+    due: u32,
     oblong_file: Option<PathBuf>,
     /// The program of the uwc that runs, to ask whether a config is right.
     checker: PathBuf,
@@ -106,6 +108,7 @@ impl Settings {
             options: Described::default(),
             binds: Binds::default(),
             asked: None,
+            due: 0,
             oblong_file,
             items: Vec::new(),
             page: 0,
@@ -126,8 +129,7 @@ impl Settings {
             Some(page) => s.page = page,
             None => s.search = Field::new(open.into()),
         }
-        s.uwc.send("describe");
-        s.uwc.send("binds");
+        s.ask();
         s.refresh();
         s
     }
@@ -184,6 +186,13 @@ impl Settings {
         self.at = self.at.min(self.chosen_ones().len().saturating_sub(1));
     }
 
+    /// For uwc's options and keys, as they are after everything that was sent before this.
+    fn ask(&mut self) {
+        self.uwc.send("describe");
+        self.uwc.send("binds");
+        self.due += 1;
+    }
+
     /// Whether it changes something that shows.
     fn news(&mut self, n: News) -> bool {
         match n {
@@ -201,8 +210,7 @@ impl Settings {
                 }
                 self.state = *s;
                 if read {
-                    self.uwc.send("describe");
-                    self.uwc.send("binds");
+                    self.ask();
                     self.uwc.send("get focus-color");
                 }
                 if monitors {
@@ -213,6 +221,10 @@ impl Settings {
             News::Binds(b) => {
                 self.binds = *b;
                 self.refresh();
+                self.due = self.due.saturating_sub(1);
+                if self.due > 0 {
+                    return true;
+                }
                 match self.asked.take().and_then(|a| a.1) {
                     Some(Key::Remove) => self.reset(),
                     Some(_) => self.act(),
@@ -239,13 +251,15 @@ impl Settings {
         let words: Vec<String> = self.search.text.to_lowercase().split_whitespace().map(Into::into).collect();
         // 0: its name is what is looked for, 1: something that is said of it.
         let rank = |i: &Item| {
-            let name =
-                format!("{} {} {}", i.name, i.group, i.way.iter().map(|s| &*s.name).collect::<Vec<_>>().join(" "));
-            let all = {
-                let heads = [words::get(PAGES[i.page]), words::known(&i.group), words::known(&i.name)].join(" ");
-                format!("{name} {} {} {} {heads}", PAGES[i.page], i.about, i.more)
-            }
-            .to_lowercase();
+            let heads = [words::known(&i.group), words::known(&i.name)].join(" ");
+            let name = format!(
+                "{} {} {heads} {}",
+                i.name,
+                i.group,
+                i.way.iter().map(|s| &*s.name).collect::<Vec<_>>().join(" ")
+            );
+            let page = PAGES[i.page];
+            let all = format!("{name} {page} {} {} {}", words::get(page), i.about, i.more).to_lowercase();
             let (name, has) = (name.to_lowercase(), |t: &str| words.iter().all(|w| t.contains(w)));
             if has(&name) {
                 Some(0)
@@ -386,7 +400,8 @@ impl Settings {
 
     /// Whether this has to wait until uwc has told how its keys are now. It does not take long.
     fn too_early(&mut self, k: Key) -> bool {
-        let key = matches!(self.chosen().map(|i| &i.kind), Some(Kind::Key(_)));
+        // (Nothing: what is looked for may be the one that uwc is about to tell of.)
+        let key = self.chosen().is_none_or(|i| matches!(i.kind, Kind::Key(_)));
         match &mut self.asked {
             Some((since, then)) if key && since.elapsed() < Duration::from_secs(1) => {
                 *then = Some(k);
@@ -500,7 +515,7 @@ impl Settings {
         let Some(to) = keys.first() else { return };
         if keys.iter().any(|k| self.binds.same(k, &bind)) {
             (self.catch, self.note) = (None, None);
-        } else if let Some(other) = self.binds.on(&keys, &bind) {
+        } else if let Some((to, other)) = self.binds.on(&keys, &bind) {
             let key = self.binds.shown(to);
             let text = t!("{} is of \"{}\", which will have no key.   Enter: yes   Escape: as it was", key, other);
             self.note = Some((text, true));
@@ -622,6 +637,9 @@ impl Settings {
         })?;
         self.undo.push((app, was.into()));
         if app == App::Uwc {
+            // (It would notice by itself, but not at a time that is known here.)
+            self.uwc.send("reload");
+            self.ask();
             self.asked = Some((Instant::now(), None));
         }
         Ok(())

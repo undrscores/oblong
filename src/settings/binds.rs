@@ -139,13 +139,14 @@ impl Binds {
         .collect()
     }
 
-    /// What is on such a key now, other than `but`.
-    pub fn on(&self, keys: &[String], but: &Bind) -> Option<String> {
+    /// What is on such a key now, other than `but`, and as which of them.
+    pub fn on<'a>(&self, keys: &'a [String], but: &Bind) -> Option<(&'a String, String)> {
         let mine = but.key.as_ref().and_then(|k| self.trigger(k, but));
-        let wanted: Vec<_> = keys.iter().filter_map(|k| self.trigger(k, but)).collect();
         let all = self.read(&self.binds);
-        let one = all.iter().find(|b| wanted.contains(&b.0) && Some(b.0) != mine)?;
-        Some(one.3.what.clone())
+        keys.iter().find_map(|k| {
+            let wanted = self.trigger(k, but).filter(|t| Some(*t) != mine)?;
+            Some((k, all.iter().find(|b| b.0 == wanted)?.3.what.clone()))
+        })
     }
 
     /// The key of this bind, or that of it if it were on this key.
@@ -248,7 +249,7 @@ impl Binds {
     pub fn back(&self, text: &str, bind: &Bind) -> Result<String, String> {
         let key = bind.key.as_ref().filter(|_| bind.own).and_then(|k| self.trigger(k, bind));
         let first = bind.first.as_ref().and_then(|k| self.trigger(k, bind));
-        if let Some(what) = bind.first.as_ref().and_then(|f| self.on(std::slice::from_ref(f), bind)) {
+        if let Some((_, what)) = bind.first.as_ref().and_then(|f| self.on(std::slice::from_ref(f), bind)) {
             return Err(t!("Its key is of \"{}\" now: give that another one first.", what));
         }
         self.without(text, |t, n| Some(t) == key || (Some(t) == first && is_none(n)))
@@ -414,7 +415,11 @@ mod tests {
     fn the_key_of_another_one() {
         let one = moved("", "Close", Some("Mod+T"));
         assert_eq!(one, "binds defaults=true {\n    Mod+T { close-window; }\n    Mod+Q { none; }\n}\n");
-        assert_eq!(binds(&one).on(&["Super+t".into()], &bind(&one, "Show")).as_deref(), Some("close window"));
+        assert_eq!(binds(&one).on(&["Super+t".into()], &bind(&one, "Show")).unwrap().1, "close window");
+        // Written as what it gives with Shift: that is the key that it loses.
+        let two = "binds { Mod+Shift+exclam { quit; }; Mod+K { overview; }; }\n";
+        let keys = ["Mod+Shift+1", "Mod+Shift+exclam"].map(String::from);
+        assert_eq!(binds(two).on(&keys, &bind(two, "Overview")), Some((&keys[1], "quit".into())));
         assert!(rows(&one).contains(&"Terminal:  (Super+T)".into()), "{:?}", rows(&one));
         assert!(back(&one, "Terminal").unwrap_err().contains("close window"));
         let two = moved(&one, "Terminal", Some("Mod+Q"));

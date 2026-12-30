@@ -958,8 +958,11 @@ def lists():
     check("Delete forgets it", lambda: row("Home")["right"], "80%")
     choose("Hidden network"), press(enter)
     check("a hidden one: its name", lambda: state()["letters"], 0)
-    for c in (46, 28):   # c
-        press(c)
+    press(46), press(enter)   # c
+    check("it says so", note, "looking for c")
+    oblong("set", 'lists { timeout "1s"; }')
+    stays("it is looked for, for longer than a list stays", note, "looking for c", 1.3)
+    oblong("reload")
     check("nobody is called that", lambda: "does not answer" in (note() or "") and state()["letters"] == 0)
     press(ESC), choose("Hidden network"), press(enter)
     check("again", lambda: state()["letters"], 0)
@@ -1925,6 +1928,7 @@ def binds():
     line = lambda *l: at_first + "\nbinds defaults=true {\n" + "".join(f"    {x}\n" for x in l) + "}\n"
     check("in uwc's config", theirs, line("Mod+Shift+F7 { tile-cycle; }", "Mod+G { none; }"))
     check("uwc knows", lambda: keys("tile cycle"), ["Super+Shift+F7"])
+    check("which has the keys again", held, False)
     picture("binds-other")
     tiling = lambda: any(t["tiling"] for t in uwc("state")["monitors"][0]["tags"])
     press("super+g")
@@ -1936,6 +1940,8 @@ def binds():
     press("Delete")
     check("as it comes", theirs, at_first)
     check("and uwc knows that", lambda: keys("tile cycle"), ["Super+G"])
+    # (It writes before it lets go: this would be the hold of the key before.)
+    check("and has the keys", held, False)
     # The key of something else.
     press("Return")
     check("again", held)
@@ -1954,6 +1960,7 @@ def binds():
     check("now its key", held)
     press("ctrl+alt+r")
     check("it is there", lambda: keys("echo it > $HOME/ran"), ["Ctrl+Alt+R"])
+    check("and the keys are uwc's again", held, False)
     press("ctrl+alt+r")
     check("it runs", lambda: os.path.exists(DIR + "/ran"))
     press("Escape")

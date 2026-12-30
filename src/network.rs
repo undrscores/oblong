@@ -415,13 +415,18 @@ fn act(s: &Service, d: Do, to: &Sender<Event>) {
 
 /// Calls a hidden network by its name. One that does not answer is likely locked as most are.
 fn find(s: &Service, name: String) -> (Net, bool) {
+    // (One that says its name is not to be set up as hidden: the computer would call it wherever it is.)
+    let there = |n: &Net| strong(n) > 0 && n.name == name;
+    if let Some(n) = s.objects().ok().and_then(|o| read(s, &o, true).nets.into_iter().find(there)) {
+        return (n, true);
+    }
     HIDDEN.lock().unwrap().push(name.clone());
     // A scan can take half a minute while there is a connection, and asking for one during another does nothing: so once
     // more after each that ends.
     let (began, mut ended, mut scans, mut device) = (Instant::now(), None, 0, None);
     while began.elapsed() < CALL {
         let Ok(o) = s.objects() else { break };
-        if let Some(n) = read(s, &o, true).nets.into_iter().find(|n| strong(n) > 0 && n.name == name) {
+        if let Some(n) = read(s, &o, true).nets.into_iter().find(there) {
             return (n, true);
         }
         device = o.with(WIRELESS).next().map(|(d, _)| d.to_string());
