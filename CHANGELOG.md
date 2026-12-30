@@ -35,7 +35,6 @@ It is one program with a font of your system and few dependencies: no dot files 
   terminate-session` ends the session, with everything in it.
 - **It never makes the computer sleep**, on purpose.
 - **Networks** that want more than a password have to be set up with `nmtui` once.
-- **Programs in the tray** whose picture is an SVG are there by name.
 - **Brightness of a monitor** needs DDC/CI, which some monitors have off; in HDR mode it is how bright white is.
 - **Films** need wf-recorder or gpu-screen-recorder.
 - **Dutch, German, French and Spanish** are there besides English, but nobody who grew up with them has read them yet.

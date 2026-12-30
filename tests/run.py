@@ -653,7 +653,10 @@ def fakes():
         spawn(["dbus-daemon", "--session", "--nofork", f"--address={at}"])
         env[f"DBUS_{kind.upper()}_BUS_ADDRESS"] = at
         poll(lambda: os.path.exists(f"{DIR}/run/{kind}"))
-    os.mkdir(DIR + "/icons"), Image.new("RGBA", (48, 48), (0, 0, 0, 255)).save(DIR + "/icons/mail.png")
+    # (As themes have them: made of lines, and black.)
+    os.makedirs(DIR + "/icons/hicolor/scalable/apps")
+    with open(DIR + "/icons/hicolor/scalable/apps/mail.svg", "w") as f:
+        f.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M0 0h16v16H0z"/></svg>')
     global pretend
     pretend = spawn([os.path.dirname(OBLONG) + "/examples/fakes"], stdout=open(DIR + "/said", "w"), stdin=subprocess.PIPE)
 

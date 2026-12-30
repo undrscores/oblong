@@ -216,7 +216,7 @@ polkit takes only one. Without polkit there is nothing to ask, and restarting ma
 - **Bluetooth** is BlueZ's (`hardware.bluetooth.enable = true;`). It looks for new devices while the list is open. The bar
   only has it when a battery is nearly empty.
 - **The tray** has the pictures of programs, on the accent color when one wants attention. One that is black on black is
-  drawn in the color of text. A program that only has a picture made of lines (SVG) is there by name, and with
+  drawn in the color of text. A program whose picture is not found is there by name, and with
   `bar { tray { pictures false; }; }` all are.
 - **What plays** comes from the players themselves (MPRIS): browsers, Spotify, mpv with mpv-mpris. Add `media` to the bar to
   have it there.
