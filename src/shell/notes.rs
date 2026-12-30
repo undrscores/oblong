@@ -12,8 +12,10 @@ use crate::notes::{self, Hit, Note, Notes};
 pub(super) struct Inbox {
     pub output: String,
     pub used: Instant,
-    /// Which is chosen, counted from the newest, and which is the first that shows.
+    /// Which is chosen: where it was, counted from the newest, and its number. (New ones come above it.)
     at: usize,
+    on: Option<u32>,
+    /// The first that shows.
     top: usize,
 }
 
@@ -153,7 +155,7 @@ impl Shell {
             // They are all in the list now.
             let gone = self.notices.notes.hide();
             self.gone(gone);
-            self.notices.inbox = Some(Inbox { output: output.into(), used: Instant::now(), at: 0, top: 0 });
+            self.notices.inbox = Some(Inbox { output: output.into(), used: Instant::now(), at: 0, on: None, top: 0 });
         }
     }
 
@@ -194,7 +196,9 @@ impl Shell {
         let Notices { notes, inbox, .. } = &mut self.notices;
         let i = inbox.as_mut()?;
         let most = self.state.monitor(&i.output).map_or(600.0, |m| m.height * 0.7);
-        i.at = i.at.min(notes.all.len().saturating_sub(1));
+        let there = notes.all.iter().rev().position(|n| Some(n.id) == i.on);
+        i.at = there.unwrap_or(i.at).min(notes.all.len().saturating_sub(1));
+        i.on = notes.all.iter().nth_back(i.at).map(|n| n.id);
         i.top = i.top.min(i.at);
         loop {
             let l = notes::list(notes, i.top, most, &self.config, &mut self.fonts, scale);
@@ -207,7 +211,7 @@ impl Shell {
 
     pub(super) fn chosen_note(&self) -> Option<u32> {
         let i = self.notices.inbox.as_ref()?;
-        self.notices.notes.all.iter().rev().nth(i.at).map(|n| n.id)
+        i.on.or_else(|| self.notices.notes.all.iter().nth_back(i.at).map(|n| n.id))
     }
 
     // ---- the pointer and the keyboard ----------------------------------------------------------
@@ -254,7 +258,7 @@ impl Shell {
         let Some(l) = self.listed() else { return };
         self.touch();
         if let (Some(n), Some(i)) = (l.cards.iter().position(|c| c.all.has(p)), &mut self.notices.inbox) {
-            i.at = i.top + n;
+            (i.at, i.on) = (i.top + n, None);
         }
     }
 
@@ -263,12 +267,13 @@ impl Shell {
         let n = self.notices.notes.all.len();
         if let Some(i) = &mut self.notices.inbox {
             i.top = i.top.saturating_add_signed(by as isize).min(n.saturating_sub(1));
-            i.at = i.top;
+            (i.at, i.on) = (i.top, None);
         }
     }
 
     pub(super) fn inbox_key(&mut self, e: Keysym) {
         self.touch();
+        self.listed(); // (It says where the chosen one is now.)
         let n = self.notices.notes.all.len();
         let chosen = self.chosen_note();
         let Some(i) = &mut self.notices.inbox else { return };
@@ -279,7 +284,7 @@ impl Shell {
                 self.notices.inbox = None;
             }
             (Some(Key::Remove), Some(id)) => self.drop_note(id),
-            (Some(k), _) => i.at = step(i.at, n, k).unwrap_or(i.at),
+            (Some(k), _) => (i.at, i.on) = (step(i.at, n, k).unwrap_or(i.at), None),
             _ if e == Keysym::c => self.note_hit(Some(Hit::Clear), true, Kind::Inbox),
             _ if e == Keysym::d => self.set_quiet(None),
             _ => (),

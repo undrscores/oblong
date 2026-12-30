@@ -10,10 +10,22 @@ use crate::sound::Side;
 pub(super) struct Controls {
     pub output: String,
     pub used: Instant,
-    /// The row that the keys are for.
-    pub at: usize,
+    /// The row that the keys are for: where it was, and what is in it. (Others come and go: a program that plays.)
+    at: usize,
+    on: Option<What>,
     /// The slider that the pointer holds.
     drag: Option<What>,
+}
+
+impl Controls {
+    pub(super) fn at(&self, rows: &[Row]) -> usize {
+        let there = self.on.as_ref().and_then(|w| rows.iter().position(|r| r.what == *w));
+        there.unwrap_or(self.at).min(rows.len().saturating_sub(1))
+    }
+
+    fn choose(&mut self, at: usize, rows: &[Row]) {
+        (self.at, self.on) = (at, rows.get(at).map(|r| r.what.clone()));
+    }
 }
 
 /// uwc takes nothing darker.
@@ -250,7 +262,7 @@ impl Shell {
         if was.is_none() {
             // It may have been changed with the buttons on the monitor.
             self.look();
-            self.controls = Some(Controls { output: output.into(), used: Instant::now(), at: 0, drag: None });
+            self.controls = Some(Controls { output: output.into(), used: Instant::now(), at: 0, on: None, drag: None });
         }
     }
 
@@ -385,8 +397,9 @@ impl Shell {
         let rows = self.rows();
         let Some(c) = &mut self.controls else { return };
         c.used = Instant::now();
-        c.at = c.at.min(rows.len().saturating_sub(1));
-        let row = rows.get(c.at).cloned();
+        let at = c.at(&rows);
+        c.choose(at, &rows);
+        let row = rows.get(at).cloned();
         let output = c.output.clone();
         let forward = key == Key::Right;
         let by = self.config.controls.step * if forward { 1.0 } else { -1.0 };
@@ -404,7 +417,7 @@ impl Shell {
             (Key::Choose, Some(r)) => self.press(&r),
             // (Into what is behind it.)
             (Key::Right, Some(r)) if matches!(r.value, Value::More(_)) => self.press(&r),
-            (k, _) => c.at = step(c.at, rows.len(), k).unwrap_or(c.at),
+            (k, _) => c.choose(step(at, rows.len(), k).unwrap_or(at), &rows),
         }
         self.dirty(Kind::Controls);
     }
@@ -415,7 +428,7 @@ impl Shell {
         c.used = Instant::now();
         c.drag = None;
         let Some(i) = controls::row_at(p.1, rows.len(), &self.config).filter(|_| down) else { return };
-        c.at = i;
+        c.choose(i, &rows);
         let slides = matches!(rows[i].value, Value::Slider { .. });
         if slides && left {
             c.drag = Some(rows[i].what.clone());
@@ -427,11 +440,13 @@ impl Shell {
 
     /// The pointer, with a slider or without one.
     pub(super) fn controls_moved(&mut self, p: (f32, f32)) {
-        let n = self.rows().len();
+        let rows = self.rows();
         let Some(c) = &mut self.controls else { return };
         c.used = Instant::now();
         let Some(what) = c.drag.clone() else {
-            c.at = controls::row_at(p.1, n, &self.config).unwrap_or(c.at);
+            if let Some(i) = controls::row_at(p.1, rows.len(), &self.config) {
+                c.choose(i, &rows);
+            }
             return self.dirty(Kind::Controls);
         };
         let output = c.output.clone();

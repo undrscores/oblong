@@ -50,10 +50,12 @@ testers.runNixOSTest {
     # The config of the system, and another one.
     height = lambda px: oblong(f'.config_error == null and (.panels | any(.panel == "bar" and .height == {px}))')
     height(30)
+    pid = lambda: machine.succeed(alice("systemctl --user show -P MainPID oblong"))
+    was = pid()
     print(machine.succeed("/run/current-system/specialisation/other/bin/switch-to-configuration test 2>&1"))
     height(36)
     machine.wait_until_succeeds(alice("uwc msg get border-width") + " | jq -e '.value == 5'", timeout=30)
-    machine.succeed("test $(pgrep -c -x oblong) = 1")
+    assert was == pid(), "it was started again"
 
     # A real keyboard: its keys work, and Mod held is the bar.
     machine.send_key("meta_l-b")

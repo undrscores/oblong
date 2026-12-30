@@ -452,7 +452,7 @@ impl Shell {
                     }
                     if p.kind == Kind::Controls {
                         v["rows"] = self.rows().iter().map(Self::row_json).collect();
-                        v["at"] = self.controls.as_ref().map(|c| c.at).into();
+                        v["at"] = self.controls.as_ref().map(|c| c.at(&self.rows())).into();
                     }
                     if let (Kind::Level, Some(r)) = (p.kind, self.level_row()) {
                         v["level"] = Self::row_json(&r);
@@ -1016,7 +1016,8 @@ impl Shell {
         let listing = self.list_look();
         let month = self.calendar.as_ref().map(|c| c.month);
         let menu = self.power.as_ref().map_or(0, |m| m.at);
-        let (rows, row, chosen) = (self.rows(), self.level_row(), self.controls.as_ref().map_or(0, |c| c.at));
+        let (rows, row) = (self.rows(), self.level_row());
+        let chosen = self.controls.as_ref().map_or(0, |c| c.at(&rows));
         let now = Instant::now();
         let (timer, awake) = self.timers.texts(now, wake);
         let facts = Facts {

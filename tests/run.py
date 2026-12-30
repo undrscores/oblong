@@ -565,8 +565,12 @@ def notes():
     focus = lambda: subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
     press = lambda *k: [subprocess.run(["xdotool", "key", n], env=env, check=True) for n in k]
     focus()
-    press("Down", "Down", "Delete")
-    check("a key removes the last", lambda: summaries(False), ["Copying more", "Battery"])
+    press("Down", "Down")
+    # (The chosen one moves down.)
+    send("Just now")
+    check("one more meanwhile", lambda: summaries(False), ["Just now", "Copying more", "Battery", "Hello you"])
+    press("Delete")
+    check("a key removes the last, as it was chosen", lambda: summaries(False), ["Just now", "Copying more", "Battery"])
     check("its program is told", lambda: f"NotificationClosed (uint32 {one}, uint32 2)" in signals())
     press("d")
     check("do not disturb", lambda: json.loads(oblong("state").stdout)["quiet"])
@@ -694,6 +698,8 @@ def media():
     check("what another program changes", lambda: row("Radio").get("text"), "20%")
     press(down, 2), press(enter)
     check("it pauses", lambda: row("Paused").get("text"), "Someone, Else - Song 2")
+    spawn(["pacat", "--client-name=Tune", "/dev/zero"])
+    check("another row above it", lambda: "Tune" in labels())
     press(left)
     check("the one before", lambda: said().count("Previous"), 2)
     press(down, 4), press(right)
@@ -1125,10 +1131,10 @@ def lockers(how="--screen"):
     return found
 
 
-def seen(color, box=None):
+def seen(color, box=None, off=40):
     """How many px of the screen have about this color."""
     im = shot() if box is None else shot().crop(box)
-    return sum(n for n, c in im.getcolors(1 << 24) if all(abs(a - b) < 40 for a, b in zip(c, color)))
+    return sum(n for n, c in im.getcolors(1 << 24) if all(abs(a - b) < off for a, b in zip(c, color)))
 
 
 def lock():
@@ -1136,12 +1142,13 @@ def lock():
     password is typed in nix/test.nix: this must not ask for yours.)"""
     start('lock { screen-off "never"; }')
     window("Secret", 100, 100, 300, 200)
-    paint = (0x88, 0x44, 0x22)
-    check("a window", lambda: seen(paint) > 20000)
+    # (Not so near that the edges of red letters are it.)
+    paint = lambda: seen((0x88, 0x44, 0x22), off=12)
+    check("a window", lambda: paint() > 20000)
     again = lambda: subprocess.run([OBLONG, "-c", DIR + "/config/oblong/config.kdl", "lock"], env=env, capture_output=True, text=True, timeout=TIMEOUT)
     r = again()
     check("locked", lambda: (r.returncode, r.stderr), (0, ""))
-    check("the window is gone", lambda: seen(paint), 0)
+    check("the window is gone", lambda: paint(), 0)
     check("a dim clock", lambda: seen((0x70, 0x70, 0x70)) > 100)
     picture("lock")
     check("and little else: this is what OLED likes", lambda: seen(BLACK) > W * H * 0.97)
@@ -1162,11 +1169,11 @@ def lock():
     tap(30, 48, 28)
     check("a wrong password", lambda: seen(URGENT) > 20)
     picture("lock-wrong")
-    check("still locked", lambda: (lockers(), seen(paint)), (one, 0))
+    check("still locked", lambda: (lockers(), paint()), (one, 0))
     os.kill(one[0], 9)
     check("it crashes: another one comes", lambda: len(new := lockers()) == 1 and new != one)
     check("with its clock", lambda: seen((0x70, 0x70, 0x70)) > 100)
-    check("and shows nothing else", lambda: seen(paint), 0)
+    check("and shows nothing else", lambda: paint(), 0)
     tap(30)
     check("it takes the keyboard", lambda: light() > 20)
     started[1].kill()
