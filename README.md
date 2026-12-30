@@ -40,8 +40,9 @@ oblong.nixosModules.default
 
 A mistake in one of the two stops `nixos-rebuild`, and what runs takes a new one over at once.
 
-`nix flake update oblong` then updates both. (With an input of its own for uwc, `inputs.oblong.inputs.uwc.follows = "uwc";`,
-update the two together.) It is a systemd service: `systemctl --user restart oblong`, `journalctl --user -u oblong`.
+`nix flake update oblong` then updates both. (With an input of its own for uwc,
+`inputs.oblong.inputs.uwc.follows = "uwc";`, update the two together.) It is a systemd service:
+`systemctl --user restart oblong`, `journalctl --user -u oblong`.
 
 ## Elsewhere
 
@@ -86,9 +87,9 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 
 ![The map of the canvas](docs/canvas.png)
 
-On NixOS uwc has these keys by itself; what you bind in `~/.config/uwc/config.kdl` with `binds defaults=true { }` goes over
-them. Elsewhere they come from a line in that file. With the second line the canvas and uwc's windows look like oblong
-too, black with thin lines:
+On NixOS uwc has these keys by itself; what you bind in `~/.config/uwc/config.kdl` with `binds defaults=true { }` goes
+over them. Elsewhere they come from a line in that file. With the second line the canvas and uwc's windows look like
+oblong too, black with thin lines:
 
 ```kdl
 include "/path/to/oblong/binds.kdl"
@@ -99,26 +100,28 @@ include "/path/to/oblong/theme.kdl"
 
 ## Settings
 
-`oblong settings` is a window with everything that can be set, in oblong and in uwc. Type to search all of it; Tab goes from
-page to page. Left and Right change what is chosen, Enter types it or shows the choices, Delete makes it as it comes, Ctrl+Z
-takes the last change back. What differs from the default has a mark on the left.
+`oblong settings` is a window with everything that can be set, in oblong and in uwc. Type to search all of it; Tab goes
+from page to page. Left and Right change what is chosen, Enter types it or shows the choices, Delete makes it as it
+comes, Ctrl+Z takes the last change back. What differs from the default has a mark on the left.
 
-It changes that one line in `~/.config/oblong/config.kdl` or `~/.config/uwc/config.kdl` and nothing else: your comments and
-the rest stay as you wrote them, and what you write there shows in the window. Nothing is written that oblong or uwc would not
-take. After another resolution or scale it asks whether the picture is right, and goes back when nobody says so.
+It changes that one line in `~/.config/oblong/config.kdl` or `~/.config/uwc/config.kdl` and nothing else: your comments
+and the rest stay as you wrote them, and what you write there shows in the window. Nothing is written that oblong or uwc
+would not take. After another resolution or scale it asks whether the picture is right, and goes back when nobody says
+so.
 
 If something else makes those files (Home Manager), it cannot write them: a change is only for now then, and the window
-says which line to put there. Key binds, window rules, your own bar items and settings for one input device are only in the
-files.
+says which line to put there. Key binds, window rules, your own bar items and settings for one input device are only in
+the files.
 
 `oblong settings night` opens it with what is found for that, `oblong settings bar` at that page.
 
 ## Locking
 
-After 4 minutes without use the screen is dimmed as a warning, after 5 it is locked, and after 6 it is off; `idle { }` in
-the config changes that. Not while a film asks for it, and not while a fullscreen window shows: uwc does not see a
-gamepad. (To have that for some programs only: `idle { fullscreen true; awake "mpv" "steam_app_*"; }`, which counts their
-windows as use while they are on the screen, fullscreen or not.) Before the computer sleeps, and for `loginctl lock-session`, it is locked too.
+After 4 minutes without use the screen is dimmed as a warning, after 5 it is locked, and after 6 it is off; `idle { }`
+in the config changes that. Not while a film asks for it, and not while a fullscreen window shows: uwc does not see a
+gamepad. (To have that for some programs only: `idle { fullscreen true; awake "mpv" "steam_app_*"; }`, which counts
+their windows as use while they are on the screen, fullscreen or not.) Before the computer sleeps, and for
+`loginctl lock-session`, it is locked too.
 
 `oblong lock` is a process of its own, and returns when the screen is locked. If it crashes it is started again, and uwc
 shows nothing until the password was right. PAM says whether it is, with the rules in `/etc/pam.d/oblong` (the NixOS
@@ -129,8 +132,8 @@ oblong never makes the computer sleep: it is on or it is off.
 
 ## Logging in
 
-oblong has a login screen too: the lock screen, with your name on it. It is for [greetd](https://sr.ht/~kennylevinsen/greetd),
-in place of SDDM or GDM. On NixOS:
+oblong has a login screen too: the lock screen, with your name on it. It is for
+[greetd](https://sr.ht/~kennylevinsen/greetd), in place of SDDM or GDM. On NixOS:
 
 ```nix
 programs.oblong.greeter.enable = true;   # and the one you have off: services.displayManager.sddm.enable = false;
@@ -141,8 +144,8 @@ programs.oblong.greeter.uwcConfig = ''
 
 Type your password and Enter. With more users or sessions, Up and Down choose the user and Tab the session; it remembers
 both. F11 restarts the computer and F12 turns it off. It looks as `programs.oblong.config` says, and
-`programs.oblong.greeter.config` is for what has to be different there: it cannot read what is in your home. Should it ever fail: log in on another console
-(Ctrl+Alt+F3), or start the previous generation from the boot menu.
+`programs.oblong.greeter.config` is for what has to be different there: it cannot read what is in your home. Should it
+ever fail: log in on another console (Ctrl+Alt+F3), or start the previous generation from the boot menu.
 
 Elsewhere, in `/etc/greetd/config.toml`: `command = "systemd-cat oblong greet"`, with `oblong` and `uwc` in the `PATH`,
 `/etc/oblong/greeter.kdl` and `/etc/oblong/greeter-uwc.kdl` for the two configs, and `/var/lib/oblong-greeter` as a
@@ -161,9 +164,18 @@ Films need [wf-recorder](https://github.com/ammen99/wf-recorder) or
 ## Sharing the screen
 
 When a browser, a call or OBS wants to see the screen, oblong shows a list of the monitors and windows it may see; Escape
-is no. For as long as a program looks, the bar says "sharing", and what; a click goes to the window. Chromium asks twice, the second time when you press "Share"
-in its own dialog: the list then starts at what you chose, so Enter does. On NixOS that is set up. Elsewhere tell the
-portal, in `~/.config/xdg-desktop-portal-wlr/config` (0.8 or newer for windows):
+is no. For as long as a program looks, the bar says "sharing", and what; a click goes to the window. Chromium asks twice,
+the second time when you press "Share" in its own dialog: the list then starts at what you chose, so Enter does.
+
+Others then see your notifications too. This in uwc's config keeps them on your screen and out of every picture of it,
+your own screenshots as well (`oblong-inbox` are the missed ones, `oblong-list` is the clipboard):
+
+```kdl
+rule { match namespace="oblong-notifications"; hide-from-capture true; }
+```
+
+On NixOS the list is set up. Elsewhere tell the portal, in `~/.config/xdg-desktop-portal-wlr/config` (0.8 or newer for
+windows):
 
 ```ini
 [screencast]
@@ -179,9 +191,9 @@ systemctl --user restart "$(systemctl --user list-units --plain --no-legend | cu
 
 ## Timers, staying awake
 
-`oblong timer 10m tea`, or `oblong timer 18:30 train`: the bar counts down, and when the time is up there is a notification
-over everything and three tones. A right click on it stops it. `oblong awake` keeps the screen on until you turn that off
-(a click on "awake" in the bar), `oblong awake 45m` for some time.
+`oblong timer 10m tea`, or `oblong timer 18:30 train`: the bar counts down, and when the time is up there is a
+notification over everything and three tones. A right click on it stops it. `oblong awake` keeps the screen on until you
+turn that off (a click on "awake" in the bar), `oblong awake 45m` for some time.
 
 ## Programs that need more rights
 
@@ -228,17 +240,18 @@ did. After an update uwc itself only changes when you log in again; `oblong doct
 
 ## When something does not work
 
-`oblong doctor` looks at what is there on your computer (uwc and its version, PAM, polkit, the sound server, NetworkManager,
-BlueZ, access to the monitor's brightness, who shows notifications) and says what does not work without it. What is missing
-costs only that one thing: the rest goes on. What oblong itself has to say is in `journalctl --user -u oblong`.
+`oblong doctor` looks at what is there on your computer (uwc and its version, PAM, polkit, the sound server,
+NetworkManager, BlueZ, access to the monitor's brightness, who shows notifications) and says what does not work without
+it. What is missing costs only that one thing: the rest goes on. What oblong itself has to say is in `journalctl --user
+-u oblong`.
 
 ## Make it yours
 
 When oblong itself is started again (`systemctl --user restart oblong`, after an update), the programs that you started
 stay, and so do timers, staying awake, do not disturb, the notifications that you missed and a film that is being made.
 
-`~/.config/oblong/config.kdl` is read again when you save it; [config.def.kdl](config.def.kdl) has every option. What it does
-not say comes from `/etc/xdg/oblong/config.kdl`, if that is there.
+`~/.config/oblong/config.kdl` is read again when you save it; [config.def.kdl](config.def.kdl) has every option. What it
+does not say comes from `/etc/xdg/oblong/config.kdl`, if that is there.
 
 ```kdl
 colors { accent "#ff8800"; }
