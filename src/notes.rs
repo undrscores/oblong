@@ -95,7 +95,7 @@ impl Note {
         self.actions.iter().any(|a| a.0 == "default")
     }
 
-    fn buttons(&self) -> impl Iterator<Item = &(String, String)> {
+    pub fn buttons(&self) -> impl Iterator<Item = &(String, String)> {
         self.actions.iter().filter(|a| a.0 != "default" && !a.1.is_empty())
     }
 }
@@ -107,6 +107,8 @@ fn line(s: &str) -> String {
 
 /// Without the markup that some programs send without asking whether it is understood.
 fn plain(s: &str) -> String {
+    // (Before anything is done with it: some megabytes of `<` would take an hour.)
+    let s = s.char_indices().nth(4 * LONGEST).map_or(s, |(end, _)| &s[..end]);
     let (mut out, mut rest) = (String::new(), s);
     while let Some(i) = rest.find(['<', '&']) {
         out.push_str(&rest[..i]);
@@ -457,6 +459,9 @@ mod tests {
             plain("<b>Hi</b> <a href=\"x\">there</a> &amp; &lt;b&gt;<br/>a < b > c & d"),
             "Hi there & <b>\na < b > c & d"
         );
+        let long = Instant::now();
+        assert_eq!(plain(&"<".repeat(4_000_000)).len(), LONGEST);
+        assert!(long.elapsed() < Duration::from_secs(2), "{:?}", long.elapsed());
         assert_eq!((plain("<3 & é<"), line("a\nb\t\r c")), ("<3 & é<".into(), "a b  c".into()));
         let hints = HashMap::from([
             ("urgency", OwnedValue::from(2u8)),

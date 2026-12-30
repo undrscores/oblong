@@ -61,7 +61,7 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | hold Mod, or the pointer at the top of the screen | the bar, while it is hidden |
 | Mod+D | the launcher: type a part of a name, or of what it does; arrows or Tab choose, Enter starts, Ctrl+W and Ctrl+U take back, Escape closes. What you use most comes first |
 | volume and brightness keys | they show a slider for a moment |
-| Mod+I, or a click on "missed" in the bar | the notifications you missed. Arrows choose, Enter opens, Delete removes, C clears all, D is do not disturb |
+| Mod+I, or a click on "missed" in the bar | the notifications you missed. Arrows choose, Enter opens, 1 to 9 press its buttons, Delete removes, C clears all, D is do not disturb |
 | Mod+Shift+I, or a right click on "missed" | do not disturb: only urgent ones show, the others are in the list |
 | a click on a notification | what its program wants then, or else to its window. A right click: gone. While the pointer is on them they stay |
 | Mod+Escape | lock the screen. Type your password and Enter; Escape takes back all of it |

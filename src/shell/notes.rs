@@ -287,6 +287,14 @@ impl Shell {
             (Some(k), _) => (i.at, i.on) = (step(i.at, n, k).unwrap_or(i.at), None),
             _ if e == Keysym::c => self.note_hit(Some(Hit::Clear), true, Kind::Inbox),
             _ if e == Keysym::d => self.set_quiet(None),
+            // Its buttons, from the left.
+            (None, Some(id)) => {
+                let Some(n) = e.key_char().and_then(|c| c.to_digit(10)?.checked_sub(1)) else { return };
+                let note = self.notices.notes.all.iter().find(|n| n.id == id);
+                if let Some(action) = note.and_then(|b| Some(b.buttons().nth(n as usize)?.0.clone())) {
+                    self.invoke(id, &action, Kind::Inbox);
+                }
+            }
             _ => (),
         }
     }

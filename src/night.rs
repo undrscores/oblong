@@ -66,7 +66,12 @@ impl Night {
     pub fn set(&mut self, n: &config::Night, on: bool) {
         self.by_hand = Some((on, scheduled(n, now()) > 0.0));
         // Another program may have had it before.
-        self.controls.retain(|_, c| !c.failed);
+        self.controls.retain(|_, c| {
+            if c.failed {
+                c.it.destroy();
+            }
+            !c.failed
+        });
     }
 
     pub fn on(&mut self, n: &config::Night) -> bool {

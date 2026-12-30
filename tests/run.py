@@ -600,6 +600,17 @@ def notes():
     check("a click on a button", lambda: p.poll() is not None and p.stdout.read(), "later\n")
     check("with a token for the focus", lambda: "ActivationToken" in signals())
     check("and it is gone", lambda: panels("notes"), [])
+    p = subprocess.Popen(["notify-send", "-w", "-A", "default=Open", "-A", "yes=Yes", "-A", "later=Later", "Again", "now"], env=env,
+                         stdout=subprocess.PIPE, text=True)
+    started.append(p)
+    check("another one", lambda: summaries(), ["Again"])
+    move(300, 700)
+    oblong("notifications")
+    check("in the list", lambda: "oblong-inbox" in str(uwc("state")["keyboard_focus"]))
+    press(10), press(3)  # 9: it has no such button
+    check("without a mouse: 2 is its second button", lambda: p.poll() is not None and p.stdout.read(), "later\n")
+    press(1)
+    check("Escape closes it", inbox, [])
 
     focused = lambda: next((w["title"] for w in uwc("state")["windows"] if w["focused"]), None)
     uwc("close " + str(next(w["id"] for w in uwc("state")["windows"] if w["title"] == "Other")))
