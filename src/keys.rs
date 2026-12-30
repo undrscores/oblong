@@ -52,6 +52,21 @@ pub fn key(k: Keysym, held: Modifiers, typing: bool) -> Option<Key> {
     })
 }
 
+/// Whether holding this key does it again and again. What decides or takes away happens once: a switch would go on and off,
+/// and the second thing would go away with the first.
+pub fn repeats(k: Keysym) -> bool {
+    !matches!(
+        k,
+        Keysym::Return
+            | Keysym::KP_Enter
+            | Keysym::Escape
+            | Keysym::space
+            | Keysym::Delete
+            | Keysym::KP_Delete
+            | Keysym::Menu
+    )
+}
+
 /// The place in a list of `n` after this key, around its ends.
 pub fn step(at: usize, n: usize, k: Key) -> Option<usize> {
     let last = n.saturating_sub(1);

@@ -291,7 +291,11 @@ impl SeatHandler for Shell {
             self.pointer = self.seats.get_pointer(qh, &seat).ok();
         }
         if c == Capability::Keyboard && self.keyboard.is_none() {
-            let again = Box::new(|s: &mut Self, _: &wl_keyboard::WlKeyboard, e: KeyEvent| s.key(&e));
+            let again = Box::new(|s: &mut Self, _: &wl_keyboard::WlKeyboard, e: KeyEvent| {
+                if crate::keys::repeats(e.keysym) {
+                    s.key(&e);
+                }
+            });
             let to = self.handle.clone();
             self.keyboard = self.seats.get_keyboard_with_repeat(qh, &seat, None, to, again).ok();
         }

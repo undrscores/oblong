@@ -94,17 +94,21 @@ testers.runNixOSTest {
         return names, found["at"]
 
     def choose(text):
-        """The row with this text. Rows come and go meanwhile, and a key can take a while to arrive."""
+        """The row with this text. Rows come and go meanwhile, and a key can take many seconds to arrive."""
+        there = 0
         for _ in range(200):
             names, at = rows()
             if text in names and at is not None and names[at] == text:
-                return
-            if text in names:
+                there += 1
+                if there == 3:
+                    return
+            elif text in names:
+                there = 0
                 machine.send_key("down" if at is None or at < names.index(text) else "up")
-                for _ in range(20):
+                for _ in range(30):
                     if rows()[1] != at:
                         break
-                    time.sleep(0.1)
+                    time.sleep(0.3)
             time.sleep(0.3)
         raise Exception("not chosen: " + text)
 

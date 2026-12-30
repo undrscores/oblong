@@ -741,8 +741,10 @@ def lists():
     check("again: disconnect", lambda: row("Home"), dict(text="Home", right="known, 80%", on=False, dim=False))
     press(delete)
     check("Delete forgets it", lambda: row("Home")["right"], "80%")
-    choose("Wi-Fi"), press(enter)
+    choose("Wi-Fi"), key(enter, True)
     check("off", lambda: (row("Wi-Fi")["on"], "wifi false" in said()), (False, True))
+    time.sleep(1.2), key(enter, False)
+    check("not on and off while the key is held", lambda: [s for s in said() if s.startswith("wifi")], ["wifi false"])
     oblong("network")
     check("the same command closes it", state, None)
 

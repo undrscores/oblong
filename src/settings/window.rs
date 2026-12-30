@@ -312,7 +312,13 @@ impl SeatHandler for App {
             self.pointer = self.seats.get_pointer(qh, &seat).ok();
         }
         if c == Capability::Keyboard && self.keyboard.is_none() {
-            let again = Box::new(|a: &mut Self, _: &wl_keyboard::WlKeyboard, e: KeyEvent| a.key(&e));
+            let again = Box::new(|a: &mut Self, _: &wl_keyboard::WlKeyboard, e: KeyEvent| {
+                // (Where a value is typed these two are for the text.)
+                let text = matches!(e.keysym, Keysym::Delete | Keysym::space) && a.settings.in_field();
+                if text || crate::keys::repeats(e.keysym) {
+                    a.key(&e);
+                }
+            });
             let to = self.handle.clone();
             self.keyboard = self.seats.get_keyboard_with_repeat(qh, &seat, None, to, again).ok();
         }

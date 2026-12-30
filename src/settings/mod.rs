@@ -106,6 +106,11 @@ impl Settings {
         s
     }
 
+    /// Whether keys are text: not the ones of the search, which is always there.
+    fn in_field(&self) -> bool {
+        self.field.is_some()
+    }
+
     fn file(&self, app: App) -> Option<&PathBuf> {
         match app {
             App::Oblong => self.oblong_file.as_ref(),
