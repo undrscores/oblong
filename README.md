@@ -12,11 +12,9 @@ It is young. [docs/PLAN.md](docs/PLAN.md) says what there is and what comes next
 In your `flake.nix`:
 
 ```nix
-inputs.uwc.url = "github:undrscores/uwc";
-inputs.uwc.inputs.nixpkgs.follows = "nixpkgs";
 inputs.oblong.url = "github:undrscores/oblong";
 inputs.oblong.inputs.nixpkgs.follows = "nixpkgs";
-inputs.oblong.inputs.uwc.follows = "uwc";
+inputs.uwc.follows = "oblong/uwc";   # the uwc that this oblong was tested with
 ```
 
 and in the `modules` of your system, with `uwc` and `oblong` as arguments of `outputs`:
@@ -30,14 +28,14 @@ oblong.nixosModules.default
 }
 ```
 
-It is a systemd service: `systemctl --user restart oblong`, `journalctl --user -u oblong`.
+`nix flake update oblong` then updates both. (With an input of its own for uwc, `inputs.oblong.inputs.uwc.follows = "uwc";`,
+update the two together.) It is a systemd service: `systemctl --user restart oblong`, `journalctl --user -u oblong`.
 
 ## Elsewhere
 
 `cargo build --release` needs Rust 1.88, libxkbcommon and PAM (with their headers); `fc-match` (fontconfig) finds your
 system's font. Start `target/release/oblong` from uwc's startup script; `data/oblong-settings.desktop` belongs in
-`~/.local/share/applications`. uwc has to be from 30 December 2026 or later for
-holding Mod to show the hidden bar, for the brightness of HDR, and for its settings in the settings window.
+`~/.local/share/applications`. Take the uwc that `flake.lock` names, or a later one.
 
 Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 
@@ -186,6 +184,15 @@ Without these services the lists are not there, and nothing else changes.
 
 The night light is off unless you turn it on, or give it a schedule: `night { schedule "21:00" "7:00"; }`. In HDR mode uwc
 makes the picture warmer itself, because the video card's color ramps would spoil its light.
+
+## Another uwc than it was tested with
+
+oblong asks uwc which protocol it speaks when it starts, and writes that in its journal. With one that is too old it says
+so on the screen too, and goes on without what that uwc cannot do: holding Mod to show a hidden bar, the brightness of
+HDR, places on the canvas, uwc's settings in the settings window. An older oblong with a newer uwc does what it always
+did. After an update uwc itself only changes when you log in again; `oblong doctor` has the version of the one that runs.
+
+[docs/CHECKLIST.md](docs/CHECKLIST.md) is what to try on a new computer, and what the tests cannot know.
 
 ## When something does not work
 
