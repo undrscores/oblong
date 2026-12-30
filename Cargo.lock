@@ -805,6 +805,7 @@ dependencies = [
  "smithay-client-toolkit",
  "wayland-protocols",
  "wayland-protocols-wlr",
+ "xkbcommon",
  "zbus",
 ]
 

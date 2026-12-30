@@ -230,6 +230,9 @@ impl State {
         if self.protocol < 4 {
             all.push("the list of the keys is empty");
         }
+        if self.protocol < 7 {
+            all.push("the settings window has no page for the keys");
+        }
         (!all.is_empty()).then(|| all.join("; "))
     }
 
@@ -253,7 +256,7 @@ pub enum News {
     /// Its options, to who asked for them with `describe`.
     Described(Box<crate::settings::Described>),
     /// Its keys, to who asked with `binds`.
-    Binds(Vec<Bind>),
+    Binds(Box<crate::settings::Binds>),
 }
 
 /// Keys that belong together, as one line.
@@ -331,10 +334,7 @@ enum Line {
         value: serde_json::Value,
     },
     Described(Box<crate::settings::Described>),
-    Binds {
-        #[serde(default)]
-        lines: Vec<Bind>,
-    },
+    Binds(Box<crate::settings::Binds>),
     /// (Answers to commands are lines too.)
     #[serde(other)]
     Other,
@@ -347,7 +347,7 @@ fn news(line: &[u8]) -> Option<News> {
             crate::config::rgba(value.as_str()?).map(|[r, g, b, _]| News::Accent([r, g, b, 255]))
         }
         Line::Described(d) => Some(News::Described(d)),
-        Line::Binds { lines } => Some(News::Binds(lines)),
+        Line::Binds(b) => Some(News::Binds(b)),
         _ => None,
     }
 }

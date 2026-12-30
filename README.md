@@ -112,8 +112,12 @@ would not take. After another resolution or scale it asks whether the picture is
 so.
 
 If something else makes those files (Home Manager), it cannot write them: a change is only for now then, and the window
-says which line to put there. Key binds, window rules, your own bar items and settings for one input device are only in
-the files.
+says which line to put there. Window rules, your own bar items and settings for one input device are only in the files.
+
+The page "Keys" has every key that uwc has something on. Enter on one, and the next key you press is it; Delete instead
+of a key leaves it without one, and Delete on its line makes it as it comes. A key that is taken already is only given
+away when you say so. "New: run a command" is for a key of your own. Mouse buttons, the wheel and the keys inside a mode
+(like the one for resizing) are in the file.
 
 `oblong settings night` opens it with what is found for that, `oblong settings bar` at that page.
 
@@ -238,7 +242,7 @@ makes the picture warmer itself, because the video card's color ramps would spoi
 
 oblong asks uwc which protocol it speaks when it starts, and writes that in its journal. With one that is too old it says
 so on the screen too, and goes on without what that uwc cannot do: holding Mod to show a hidden bar, the brightness of
-HDR, places on the canvas, uwc's settings in the settings window. An older oblong with a newer uwc does what it always
+HDR, places on the canvas, uwc's settings and keys in the settings window. An older oblong with a newer uwc does what it always
 did. After an update uwc itself only changes when you log in again; `oblong doctor` has the version of the one that runs.
 
 [docs/CHECKLIST.md](docs/CHECKLIST.md) is what to try on a new computer, and what the tests cannot know.

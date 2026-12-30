@@ -17,14 +17,14 @@ OLED monitors, and everything in one file.
   power profiles, what plays.
 - **Screenshots, films, a color from the screen, clipboard history**, and a list to choose from when a program wants
   to see the screen.
-- **A settings window** for oblong and uwc, that changes one line in your config and leaves the rest as you wrote it.
+- **A settings window** for oblong and uwc, their keys too, that changes one line in your config and leaves the rest as you wrote it.
 
 It is one program with a font of your system and few dependencies: no dot files of other programs are touched.
 [README.md](README.md) has the installation, on NixOS and elsewhere.
 
 ### Known limits
 
-- **It is for uwc only**, and for the uwc in `flake.lock` or a later one (protocol 6). With an older one parts are
+- **It is for uwc only**, and for the uwc in `flake.lock` or a later one (protocol 7). With an older one parts are
   missing, and it says which.
 - **Not tried on a real computer yet**: several monitors, a fingerprint reader or a second factor at the lock screen,
   the login screen on NVIDIA, real Wi-Fi and Bluetooth hardware, power profiles, a laptop's battery, aarch64. The
@@ -39,8 +39,8 @@ It is one program with a font of your system and few dependencies: no dot files 
 - **Brightness of a monitor** needs DDC/CI, which some monitors have off; in HDR mode it is how bright white is.
 - **Films** need wf-recorder or gpu-screen-recorder.
 - **English only**, the names of days and months included.
-- **The settings window** cannot write files that something else makes (Home Manager), and has no key binds, window
-  rules or bar items of your own: those are in the files.
+- **The settings window** cannot write files that something else makes (Home Manager), and has no window
+  rules, mouse buttons or bar items of your own: those are in the files.
 - **The config may change** before 1.0.
 
 ### If it fails

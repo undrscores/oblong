@@ -2,6 +2,7 @@
 //! only reads and writes the two config files, one setting at a time (edit.rs); oblong and uwc notice that themselves.
 //! What is in the window and what keys do is here, how it looks in look.rs, its Wayland part in window.rs.
 
+mod binds;
 mod field;
 mod look;
 mod model;
@@ -16,6 +17,8 @@ use crate::config::{self, rgba, Config, Rgba};
 use crate::edit::{self, Way};
 use crate::keys::{key, step, Key};
 use crate::uwc::{News, State, Uwc};
+use binds::Bind;
+pub use binds::Binds;
 use field::Field;
 pub use model::Described;
 use model::{App, Item, Kind, PAGES};
@@ -33,12 +36,25 @@ enum Row {
     Item(usize),
 }
 
+/// Somebody gives a bind another key.
+#[derive(Clone, Debug)]
+enum Catch {
+    /// The next key is it.
+    Wait(Bind),
+    /// The key is of something else: this one all the same?
+    Sure(Bind, String),
+}
+
 struct Settings {
     config: Config,
     accent: Rgba,
     uwc: Uwc,
     state: State,
     options: Described,
+    binds: Binds,
+    /// uwc's config was changed at this time, and it has not told of its keys since; and whether somebody wants to do
+    /// something with one of them already.
+    asked: Option<(Instant, Option<Key>)>,
     oblong_file: Option<PathBuf>,
     /// The program of the uwc that runs, to ask whether a config is right.
     checker: PathBuf,
@@ -52,6 +68,7 @@ struct Settings {
     /// Somebody types a value, or chooses from a list.
     field: Option<Field>,
     choice: Option<usize>,
+    catch: Option<Catch>,
     note: Option<(String, bool)>,
 
     /// Changed, and not yet in the file.
@@ -82,6 +99,8 @@ impl Settings {
             uwc,
             state: State::default(),
             options: Described::default(),
+            binds: Binds::default(),
+            asked: None,
             oblong_file,
             items: Vec::new(),
             page: 0,
@@ -90,6 +109,7 @@ impl Settings {
             top: 0,
             field: None,
             choice: None,
+            catch: None,
             note: None,
             waits: None,
             expect: None,
@@ -102,6 +122,7 @@ impl Settings {
             None => s.search = Field::new(open.into()),
         }
         s.uwc.send("describe");
+        s.uwc.send("binds");
         s.refresh();
         s
     }
@@ -144,6 +165,7 @@ impl Settings {
         if self.options.config.is_some() {
             all.extend(model::monitors(&self.state.monitors, &uwc));
             all.extend(model::input(&uwc));
+            all.extend(self.binds.items(&uwc));
         }
         all.extend(model::uwc(&self.options));
         all.extend(model::oblong(&own, &system));
@@ -174,6 +196,7 @@ impl Settings {
                 self.state = *s;
                 if read {
                     self.uwc.send("describe");
+                    self.uwc.send("binds");
                     self.uwc.send("get focus-color");
                 }
                 if monitors {
@@ -181,7 +204,15 @@ impl Settings {
                 }
                 return read || monitors;
             }
-            News::Binds(_) => return false,
+            News::Binds(b) => {
+                self.binds = *b;
+                self.refresh();
+                match self.asked.take().and_then(|a| a.1) {
+                    Some(Key::Remove) => self.reset(),
+                    Some(_) => self.act(),
+                    None => (),
+                }
+            }
             News::Described(d) => {
                 self.options = *d;
                 self.refresh();
@@ -222,7 +253,7 @@ impl Settings {
         }
         // (Groups in the order in which their first one comes.)
         let first = |g: &str, p| self.items.iter().position(|i| i.page == p && i.group == g);
-        found.sort_by_key(|f| (f.0, f.1, first(f.2, f.1)));
+        found.sort_by_cached_key(|f| (f.0, f.1, first(f.2, f.1)));
         let mut rows = Vec::new();
         let mut last = None;
         for (rank, page, group, n) in found {
@@ -257,8 +288,11 @@ impl Settings {
     // ---- what is done -------------------------------------------------------------------------
 
     fn go(&mut self, to: usize) {
+        if let Some(a) = &mut self.asked {
+            a.1 = None;
+        }
         self.at = to.min(self.chosen_ones().len().saturating_sub(1));
-        (self.field, self.choice) = (None, None);
+        (self.field, self.choice, self.catch) = (None, None, None);
         self.forget_note();
     }
 
@@ -284,6 +318,15 @@ impl Settings {
             return;
         }
         let k = key(e.keysym, held, true);
+        if let Some(Catch::Sure(bind, to)) = &self.catch {
+            let (bind, to) = (bind.clone(), to.clone());
+            match k {
+                Some(Key::Choose) => self.give(&bind, Some(&to)),
+                Some(Key::Close) => (self.catch, self.note) = (None, None),
+                _ => (),
+            }
+            return;
+        }
         if let Some((words, at)) = self.choices() {
             let (n, chosen) = (words.len(), words[at].clone());
             match k {
@@ -329,13 +372,29 @@ impl Settings {
         }
     }
 
+    /// Whether this has to wait until uwc has told how its keys are now. It does not take long.
+    fn too_early(&mut self, k: Key) -> bool {
+        let key = matches!(self.chosen().map(|i| &i.kind), Some(Kind::Key(_)));
+        match &mut self.asked {
+            Some((since, then)) if key && since.elapsed() < Duration::from_secs(1) => {
+                *then = Some(k);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Enter, or a click on the value.
     fn act(&mut self) {
+        if self.too_early(Key::Choose) {
+            return;
+        }
         let Some(i) = self.chosen() else { return };
         match &i.kind {
             Kind::Flag => self.change(if i.value == "true" { -1.0 } else { 1.0 }),
             Kind::Words(w) => self.choice = Some(w.iter().position(|w| *w == i.value).unwrap_or(0)),
             Kind::List => self.field = Some(Field::new(model::bare(&i.value))),
+            Kind::Key(b) => return self.catch(*b.clone()),
             _ => self.field = Some(Field::new(model::plain(&i.value))),
         }
         self.forget_note();
@@ -363,6 +422,7 @@ impl Settings {
                 w[step(at, w.len(), if by > 0.0 { Key::Next } else { Key::Previous }).unwrap_or(at)].clone()
             }
             Kind::Color | Kind::Text | Kind::List => return self.act(),
+            Kind::Key(_) | Kind::Command => return,
         };
         if value != i.value {
             self.put(value);
@@ -372,6 +432,13 @@ impl Settings {
     /// Enter after typing.
     fn typed(&mut self) {
         let Some((f, i)) = self.field.clone().zip(self.chosen()) else { return };
+        if i.kind == Kind::Command {
+            self.field = None;
+            if !f.text.trim().is_empty() {
+                self.catch(Bind::command(f.text.trim()));
+            }
+            return;
+        }
         match i.kind.read(&f.text) {
             Ok(value) => {
                 self.put(value);
@@ -382,6 +449,72 @@ impl Settings {
             }
             Err(e) => self.note = Some((e, true)),
         }
+    }
+
+    /// The next key that is pressed is for this one.
+    fn catch(&mut self, bind: Bind) {
+        self.save();
+        let none = if bind.key.is_some() { "   Delete: no key" } else { "" };
+        self.note = Some((format!("Press the key for it, with Super, Ctrl or Alt.   Escape: as it was{none}"), false));
+        self.catch = Some(Catch::Wait(bind));
+    }
+
+    /// Whether every key has to come here, those of uwc too.
+    fn wants_all_keys(&self) -> bool {
+        matches!(self.catch, Some(Catch::Wait(_)))
+    }
+
+    /// The key that was waited for: what is on it, and what it gives with the modifiers that are held.
+    fn caught(&mut self, on_it: Keysym, gives: Keysym, held: Modifiers) {
+        let Some(Catch::Wait(bind)) = self.catch.clone() else { return };
+        if gives.is_modifier_key() || on_it.is_modifier_key() {
+            return;
+        }
+        if !held.logo && !held.ctrl && !held.alt && !binds::alone(gives) && !binds::alone(on_it) {
+            match gives {
+                Keysym::Escape => (self.catch, self.note) = (None, None),
+                Keysym::Delete | Keysym::KP_Delete | Keysym::BackSpace if bind.key.is_some() => self.give(&bind, None),
+                _ => {
+                    let text = "That key alone is for typing: hold Super, Ctrl or Alt with it.   Escape: as it was";
+                    self.note = Some((text.into(), true));
+                }
+            }
+            return;
+        }
+        let keys = self.binds.pressed(on_it, gives, held);
+        let Some(to) = keys.first() else { return };
+        if keys.iter().any(|k| self.binds.same(k, &bind)) {
+            (self.catch, self.note) = (None, None);
+        } else if let Some(other) = self.binds.on(&keys, &bind) {
+            let key = self.binds.shown(to);
+            let text = format!("{key} is of \"{other}\", which will have no key.   Enter: yes   Escape: as it was");
+            self.note = Some((text, true));
+            self.catch = Some(Catch::Sure(bind, to.clone()));
+        } else {
+            self.give(&bind, Some(to));
+        }
+    }
+
+    /// Writes it. `to`: None is no key.
+    fn give(&mut self, bind: &Bind, to: Option<&str>) {
+        self.catch = None;
+        let binds = self.binds.clone();
+        let change = |text: &str| binds.moved(text, bind, to);
+        self.note = match self.edit(App::Uwc, change) {
+            Ok(_) => {
+                self.keep_too(App::Uwc, change);
+                None
+            }
+            Err(e) if e.read_only => {
+                let mut line = to.map_or(String::new(), |t| bind.line(t) + "; ");
+                if let Some(k) = &bind.key {
+                    line += &format!("{k} {{ none; }} ");
+                }
+                Some((format!("{}. To have it, put this there: binds defaults=true {{ {line}}}", e.what), true))
+            }
+            Err(e) => Some((e.what, true)),
+        };
+        self.refresh();
     }
 
     /// The chosen one is this from now on.
@@ -466,13 +599,32 @@ impl Settings {
             App::Uwc => check(&checker, file),
         })?;
         self.undo.push((app, was.into()));
+        if app == App::Uwc {
+            self.asked = Some((Instant::now(), None));
+        }
         Ok(())
     }
 
     /// The chosen one as if nobody had set it.
     fn reset(&mut self) {
         self.waits = None;
+        if self.too_early(Key::Remove) {
+            return;
+        }
         let Some(i) = self.chosen() else { return };
+        if let Kind::Key(bind) = &i.kind {
+            let (bind, binds, name) = (bind.clone(), self.binds.clone(), i.name.clone());
+            let change = |text: &str| binds.back(text, &bind);
+            self.note = Some(match self.edit(App::Uwc, change) {
+                Ok(was) if was == self.text(App::Uwc) => (format!("{name}: this key is not in your config"), false),
+                Ok(_) => {
+                    self.keep_too(App::Uwc, change);
+                    (format!("{name} is as it comes"), false)
+                }
+                Err(e) => (e.what, true),
+            });
+            return self.refresh();
+        }
         let (app, way, name, default) = (i.app, i.way.clone(), i.name.clone(), i.default.clone());
         let to = if default.is_empty() { String::new() } else { format!(": {}", i.show(&default)) };
         let unset = |text: &str| edit::unset(text, &way);

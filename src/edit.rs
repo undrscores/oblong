@@ -74,7 +74,7 @@ fn indent(text: &str, at: usize) -> &str {
     &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
 }
 
-fn put(text: &str, at: std::ops::Range<usize>, new: &str) -> String {
+pub fn put(text: &str, at: std::ops::Range<usize>, new: &str) -> String {
     format!("{}{new}{}", &text[..at.start], &text[at.end..])
 }
 
@@ -93,6 +93,48 @@ fn blocks(way: &[Step], value: &str, before: Option<&str>) -> String {
     }
 }
 
+/// Puts something new at the end of a block. `new` gets what its lines begin with, or None if it is to be one line.
+pub fn into_block(text: &str, n: &Node, new: impl Fn(Option<&str>) -> String) -> String {
+    match &n.at.block {
+        Some(b) if text[b.clone()].contains('\n') => {
+            // On a line of its own at the end, as far in as the others.
+            let end = b.start + text[b.clone()].trim_end().len();
+            // (There may be a comment behind the last one.)
+            let end = end.max(text[..b.end].rfind('\n').unwrap_or(end));
+            let before = n.kids.last().map_or_else(
+                || format!("{}    ", indent(text, n.at.all.start)),
+                |k| indent(text, k.at.all.start).to_string(),
+            );
+            put(text, end..end, &format!("\n{}", new(Some(&before))))
+        }
+        Some(b) => {
+            let inside = text[b.clone()].trim();
+            let end = if inside.is_empty() || inside.ends_with([';', '}']) { "" } else { ";" };
+            let new = new(None);
+            let gap = if inside.is_empty() { "" } else { " " };
+            let last = if new.ends_with('}') { "" } else { ";" };
+            put(text, b.clone(), &format!(" {inside}{end}{gap}{new}{last} "))
+        }
+        None => {
+            let before = indent(text, n.at.all.start).to_string();
+            let inside = new(Some(&format!("{before}    ")));
+            put(text, n.at.all.end..n.at.all.end, &format!(" {{\n{inside}\n{before}}}"))
+        }
+    }
+}
+
+/// Puts a new block or setting at the end of the file.
+pub fn at_the_end(text: &str, new: &str) -> String {
+    let gap = if text.is_empty() || text.ends_with("\n\n") {
+        ""
+    } else if text.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    format!("{text}{gap}{new}\n")
+}
+
 /// The text with this setting set to `value`, which is written as it is in the file.
 pub fn set(text: &str, way: &[Step], value: &str) -> Result<String, String> {
     let nodes = kdl::parse(text)?;
@@ -104,45 +146,8 @@ pub fn set(text: &str, way: &[Step], value: &str) -> Result<String, String> {
         // (More than one value has no room there.)
         Some(Found::Property(..)) => return set(&unset(text, way)?, way, value),
         None => match deepest(&nodes, way) {
-            Some((n, deep)) => {
-                let rest = &way[deep..];
-                match &n.at.block {
-                    Some(b) if text[b.clone()].contains('\n') => {
-                        // On a line of its own at the end, as far in as the others.
-                        let end = b.start + text[b.clone()].trim_end().len();
-                        // (There may be a comment behind the last one.)
-                        let end = end.max(text[..b.end].rfind('\n').unwrap_or(end));
-                        let before = n.kids.last().map_or_else(
-                            || format!("{}    ", indent(text, n.at.all.start)),
-                            |k| indent(text, k.at.all.start).to_string(),
-                        );
-                        put(text, end..end, &format!("\n{}", blocks(rest, value, Some(&before))))
-                    }
-                    Some(b) => {
-                        let inside = text[b.clone()].trim();
-                        let end = if inside.is_empty() || inside.ends_with([';', '}']) { "" } else { ";" };
-                        let new = blocks(rest, value, None);
-                        let gap = if inside.is_empty() { "" } else { " " };
-                        let last = if new.ends_with('}') { "" } else { ";" };
-                        put(text, b.clone(), &format!(" {inside}{end}{gap}{new}{last} "))
-                    }
-                    None => {
-                        let before = indent(text, n.at.all.start).to_string();
-                        let inside = blocks(rest, value, Some(&format!("{before}    ")));
-                        put(text, n.at.all.end..n.at.all.end, &format!(" {{\n{inside}\n{before}}}"))
-                    }
-                }
-            }
-            None => {
-                let gap = if text.is_empty() || text.ends_with("\n\n") {
-                    ""
-                } else if text.ends_with('\n') {
-                    "\n"
-                } else {
-                    "\n\n"
-                };
-                format!("{text}{gap}{}\n", blocks(way, value, Some("")))
-            }
+            Some((n, deep)) => into_block(text, n, |before| blocks(&way[deep..], value, before)),
+            None => at_the_end(text, &blocks(way, value, Some(""))),
         },
     };
     // (It is somebody's file: better nothing than something else.)
@@ -164,6 +169,16 @@ fn with_line(text: &str, start: usize, mut end: usize) -> std::ops::Range<usize>
     } else {
         start..end
     }
+}
+
+/// The text without this, its line and the empty line that came before it.
+pub fn take(text: &str, n: &Node) -> String {
+    let mut at = with_line(text, n.at.all.start, n.at.all.end);
+    let rest = &text[at.end..];
+    if text[..at.start].ends_with("\n\n") && (rest.is_empty() || rest.starts_with('\n')) {
+        at.start -= 1;
+    }
+    put(text, at, "")
 }
 
 /// A block at the end of the way that has nothing in it, not even a comment.
@@ -199,13 +214,7 @@ pub fn unset(text: &str, way: &[Step]) -> Result<String, String> {
         for deep in (1..way.len()).rev() {
             let nodes = kdl::parse(&text)?;
             let Some(n) = empty(&nodes, &text, &way[..deep]) else { break };
-            let mut at = with_line(&text, n.at.all.start, n.at.all.end);
-            // (And the empty line that came before it.)
-            let rest = &text[at.end..];
-            if text[..at.start].ends_with("\n\n") && (rest.is_empty() || rest.starts_with('\n')) {
-                at.start -= 1;
-            }
-            text = put(&text, at, "");
+            text = take(&text, n);
         }
     }
     Err("it is in there too often".into())

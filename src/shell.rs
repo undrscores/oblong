@@ -319,7 +319,7 @@ impl Shell {
     pub fn news(&mut self, news: News) {
         match news {
             News::Described(_) => (),
-            News::Binds(all) => self.keys_are(all),
+            News::Binds(all) => self.keys_are(all.lines),
             News::Accent(c) => {
                 if std::mem::replace(&mut self.accent, c) != c {
                     self.redraw();

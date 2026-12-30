@@ -14,7 +14,7 @@ use smithay_client_toolkit::reexports::client::protocol::{
 };
 use smithay_client_toolkit::reexports::client::{delegate_noop, Connection, Dispatch, QueueHandle};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
-use smithay_client_toolkit::seat::keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers};
+use smithay_client_toolkit::seat::keyboard::{KeyEvent, KeyboardHandler, Keymap, Keysym, Modifiers, RawModifiers};
 use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler, BTN_LEFT};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, WindowDecorations, WindowHandler};
@@ -27,11 +27,16 @@ use smithay_client_toolkit::{
 };
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{self, WpFractionalScaleV1};
+use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
+    zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1 as Inhibit,
+    zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1 as Inhibitor,
+};
 use wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter};
 
 use super::Settings;
 use crate::draw::{Fonts, Paper};
 use crate::uwc::Uwc;
+use xkbcommon::xkb;
 
 const ID: &str = "oblong-settings";
 
@@ -45,6 +50,13 @@ struct App {
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
     held: Modifiers,
+    /// What is on the keys, and which layout is in use.
+    keymap: Option<xkb::Keymap>,
+    layout: u32,
+    seat: Option<wl_seat::WlSeat>,
+    /// While somebody presses a key for a bind: uwc leaves all of them to us.
+    inhibit: Option<Inhibit>,
+    inhibitor: Option<Inhibitor>,
 
     window: Window,
     viewport: Option<WpViewport>,
@@ -101,6 +113,11 @@ pub fn run(file: Option<PathBuf>, open: &str) -> Result<(), Box<dyn std::error::
         keyboard: None,
         pointer: None,
         held: Modifiers::default(),
+        keymap: None,
+        layout: 0,
+        seat: None,
+        inhibit: globals.bind(&qh, 1..=1, ()).ok(),
+        inhibitor: None,
         window,
         viewport,
         fractional,
@@ -135,6 +152,7 @@ pub fn run(file: Option<PathBuf>, open: &str) -> Result<(), Box<dyn std::error::
         let now = Instant::now();
         let next = app.settings.tick(now);
         app.dirty |= next.is_some();
+        app.all_keys(&qh);
         app.draw(&qh);
         events.dispatch(next.map(|n| n.saturating_duration_since(now).max(Duration::from_millis(1))), &mut app)?;
     }
@@ -165,8 +183,31 @@ impl App {
         }
     }
 
+    fn all_keys(&mut self, qh: &QueueHandle<Self>) {
+        match (self.settings.wants_all_keys(), &self.inhibitor) {
+            (true, None) => {
+                let all = self.inhibit.as_ref().zip(self.seat.as_ref());
+                self.inhibitor = all.map(|(i, seat)| i.inhibit_shortcuts(self.window.wl_surface(), seat, qh, ()));
+            }
+            (false, Some(i)) => {
+                i.destroy();
+                self.inhibitor = None;
+            }
+            _ => (),
+        }
+    }
+
     fn key(&mut self, e: &KeyEvent) {
-        self.settings.key(e, self.held);
+        if self.settings.wants_all_keys() {
+            let code = xkb::Keycode::new(e.raw_code + 8);
+            let on_it = self.keymap.as_ref().and_then(|k| {
+                let layout = if self.layout < k.num_layouts_for_key(code) { self.layout } else { 0 };
+                k.key_get_syms_by_level(code, layout, 0).first().copied()
+            });
+            self.settings.caught(on_it.unwrap_or(e.keysym), e.keysym, self.held);
+        } else {
+            self.settings.key(e, self.held);
+        }
         self.settings.follow(self.size);
         self.dirty = true;
     }
@@ -232,6 +273,10 @@ impl KeyboardHandler for App {
         _: &wl_surface::WlSurface,
         _: u32,
     ) {
+        if self.settings.wants_all_keys() {
+            self.settings.go(self.settings.at);
+            self.dirty = true;
+        }
     }
     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, e: KeyEvent) {
         self.key(&e);
@@ -248,9 +293,24 @@ impl KeyboardHandler for App {
         _: u32,
         held: Modifiers,
         _: RawModifiers,
-        _: u32,
+        layout: u32,
     ) {
-        self.held = held;
+        (self.held, self.layout) = (held, layout);
+    }
+    fn update_keymap(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        keymap: Keymap<'_>,
+    ) {
+        let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        self.keymap = xkb::Keymap::new_from_string(
+            &context,
+            keymap.as_string(),
+            xkb::KEYMAP_FORMAT_TEXT_V1,
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        );
     }
 }
 
@@ -314,10 +374,11 @@ impl SeatHandler for App {
             self.pointer = self.seats.get_pointer(qh, &seat).ok();
         }
         if c == Capability::Keyboard && self.keyboard.is_none() {
+            self.seat = Some(seat.clone());
             let again = Box::new(|a: &mut Self, _: &wl_keyboard::WlKeyboard, e: KeyEvent| {
                 // (Where a value is typed these two are for the text.)
                 let text = matches!(e.keysym, Keysym::Delete | Keysym::space) && a.settings.in_field();
-                if text || crate::keys::repeats(e.keysym) {
+                if (text || crate::keys::repeats(e.keysym)) && !a.settings.wants_all_keys() {
                     a.key(&e);
                 }
             });
@@ -363,6 +424,8 @@ impl ProvidesRegistryState for App {
 }
 
 delegate_noop!(App: WpViewporter);
+delegate_noop!(App: Inhibit);
+delegate_noop!(App: ignore Inhibitor);
 delegate_noop!(App: WpViewport);
 delegate_noop!(App: WpFractionalScaleManagerV1);
 delegate_compositor!(App);

@@ -150,6 +150,9 @@ impl Settings {
         if self.choice.take().is_some() {
             return;
         }
+        if self.catch.take().is_some() {
+            self.note = None;
+        }
         match hit {
             Hit::Page(n) => self.open_page(n),
             Hit::Less => self.change(-1.0),
@@ -177,6 +180,9 @@ impl Settings {
         if self.confirm.is_some() {
             return "Enter: keep it   Escape: back".into();
         }
+        if self.catch.is_some() {
+            return String::new();
+        }
         if self.field.is_some() {
             return "Enter: done   Escape: as it was".into();
         }
@@ -187,9 +193,14 @@ impl Settings {
             Kind::Number { .. } | Kind::Time { .. } => "Left, Right: less, more   Enter: type it",
             Kind::Words(_) => "Left, Right: another   Enter: all of them",
             Kind::Color | Kind::Text | Kind::List => "Enter: type it",
+            Kind::Key(_) => "Enter: another key",
+            Kind::Command => return "Enter: type the command".into(),
         };
         if self.choice.is_some() || !i.changed() {
             return what.into();
+        }
+        if matches!(i.kind, Kind::Key(_)) && i.default.is_empty() {
+            return format!("{what}   Delete: take it away");
         }
         let back = i.default.clone();
         let back = if back.is_empty() || back == "\"\"" { "nothing".into() } else { i.show(&back) };
@@ -307,7 +318,19 @@ impl Settings {
             return;
         }
         let shown = i.shown();
-        let (shown, look) = if shown.is_empty() { ("not set".into(), Color::Dim) } else { (shown, Color::Text) };
+        let waits = chosen && self.wants_all_keys();
+        let nothing = match i.kind {
+            Kind::Key(_) => "no key",
+            Kind::Command => "",
+            _ => "not set",
+        };
+        let (shown, look) = if waits {
+            ("press a key".into(), Color::Accent)
+        } else if shown.is_empty() {
+            (nothing.into(), Color::Dim)
+        } else {
+            (shown, Color::Text)
+        };
         let square = if let Some(c) = self.swatch(i) {
             let s = (font * 1.1).round();
             let at = Rect::new(v.x + v.w - s, v.y + ((v.h - s) / 2.0).round(), s, s);

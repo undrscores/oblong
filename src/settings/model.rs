@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
+use super::binds::Bind;
 use crate::config::Config;
 use crate::edit::{self, way, Way};
 use crate::kdl;
@@ -35,6 +36,10 @@ pub enum Kind {
     Text,
     /// Several values.
     List,
+    /// A key of uwc: it is pressed, not typed.
+    Key(Box<Bind>),
+    /// What a new one runs.
+    Command,
 }
 
 /// One setting. Values are as they are written in the file: `28`, `"top"`, `"tags" "title"`.
@@ -57,6 +62,9 @@ pub struct Item {
 impl Item {
     /// How a value of it shows: without the quotes.
     pub fn show(&self, value: &str) -> String {
+        if matches!(self.kind, Kind::Key(_)) {
+            return value.into();
+        }
         let (shown, name) = (plain(value), self.way.last().map_or("", |s| &s.name));
         let words: Vec<_> = shown.split_whitespace().collect();
         match (name, &words[..]) {
@@ -149,8 +157,8 @@ pub fn plain(value: &str) -> String {
     n.args.iter().map(one).collect::<Vec<_>>().join("  ")
 }
 
-pub const PAGES: [&str; 9] =
-    ["Monitors", "Keyboard, mouse", "Look", "Bar", "Canvas", "Windows", "Motion", "Panels", "Lock and night"];
+pub const PAGES: [&str; 10] =
+    ["Monitors", "Keyboard, mouse", "Look", "Bar", "Canvas", "Windows", "Motion", "Panels", "Lock and night", "Keys"];
 
 /// Where uwc's options are: page, heading, and their names or how those begin (with a `*`). The first that fits counts.
 const UWC: [(usize, &str, &[&str]); 18] = [

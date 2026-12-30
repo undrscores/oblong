@@ -1868,6 +1868,81 @@ def settings():
     os.chmod(DIR + "/config/oblong", 0o700)
 
 
+def binds():
+    """Another key for something, in the settings window."""
+    start()
+    move(640, 5)
+    def press(*names):
+        subprocess.run(["xdotool", "key", *names], env=env, check=True)
+    def typed(text):
+        subprocess.run(["xdotool", "type", text], env=env, check=True)
+    theirs = lambda: open(DIR + "/uwc.kdl").read()
+    at_first = theirs()
+    keys = lambda what: [b["keys"] for b in uwc("binds")["binds"] if b["what"] == what]
+    of = lambda: next((w for w in uwc("state")["windows"] if w["app_id"] == "oblong-settings"), None)
+    check("the display has the keyboard", lambda: subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env).returncode, 0)
+    spawn([OBLONG, "settings", "keys"])
+    check("the window has the keyboard", lambda: (w := of()) and uwc("state")["keyboard_focus"] == {"window": w["id"]})
+    move(640, 400)
+    zoomed = lambda: uwc("state")["monitors"][0]["viewport"]["zoom"]
+    # A key that uwc has a bind for itself: it comes to the window all the same.
+    typed("tile cycle")
+    press("Return")
+    held = lambda: uwc("state")["shortcuts_inhibited"]
+    check("every key goes to the window", held)
+    picture("binds-press")
+    press("a")
+    stays("a letter alone is for typing", lambda: (held(), theirs()), (True, at_first))
+    press("super+minus")
+    check("it is asked: that is of something else", held, False)
+    picture("binds-sure")
+    stays("nothing has happened yet", lambda: (zoomed(), theirs()), (1, at_first))
+    press("Escape")
+    press("Return")
+    check("once more", held)
+    press("super+shift+F7")
+    line = lambda *l: at_first + "\nbinds defaults=true {\n" + "".join(f"    {x}\n" for x in l) + "}\n"
+    check("in uwc's config", theirs, line("Mod+Shift+F7 { tile-cycle; }", "Mod+G { none; }"))
+    check("uwc knows", lambda: keys("tile cycle"), ["Super+Shift+F7"])
+    picture("binds-other")
+    tiling = lambda: any(t["tiling"] for t in uwc("state")["monitors"][0]["tags"])
+    press("super+g")
+    stays("the old key does nothing", tiling, False)
+    press("super+shift+F7")
+    check("the new one does it", tiling)
+    press("Return", "Escape")
+    check("back out of it", held, False)
+    press("Delete")
+    check("as it comes", theirs, at_first)
+    check("and uwc knows that", lambda: keys("tile cycle"), ["Super+G"])
+    # The key of something else.
+    press("Return")
+    check("again", held)
+    press("super+minus")
+    check("asked", held, False)
+    press("Return")
+    check("that has none now", lambda: (keys("tile cycle"), keys("zoom 0.8")), (["Super+minus"], []))
+    press("ctrl+z")
+    check("undone", theirs, at_first)
+    # A command of your own.
+    press("Escape")
+    typed("run a command")
+    press("Return")
+    typed("echo it > $HOME/ran")
+    press("Return")
+    check("now its key", held)
+    press("ctrl+alt+r")
+    check("it is there", lambda: keys("echo it > $HOME/ran"), ["Ctrl+Alt+R"])
+    press("ctrl+alt+r")
+    check("it runs", lambda: os.path.exists(DIR + "/ran"))
+    press("Escape")
+    typed("echo it")
+    press("Return")
+    check("its key", held)
+    press("Delete")
+    check("without a key it is gone", theirs, at_first)
+
+
 def scale():
     """A clock with seconds, and a scale that is not whole."""
     start('bar { clock format="%H:%M:%S"; }')
@@ -1883,7 +1958,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, plugging, greet, idle, power, again, config, keys, replaced, settings, scale]
+ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, plugging, greet, idle, power, again, config, keys, replaced, settings, binds, scale]
 
 
 def one(name):
