@@ -290,7 +290,11 @@ def canvas():
     view = lambda: (v := uwc("state")["monitors"][0]["viewport"], (v["x"], v["y"]))[1]
     check("at the origin", view, (0, 0))
     check("the bar of the tag switch has gone", lambda: panels("bar"), [])
+    # Behind Beta in one frame, so not on the map.
+    delta = window("Delta", 900, 0, 200, 200)
+    uwc(f"tab-into {delta} {beta}"), uwc(f"focus {beta}"), uwc(f"focus {a}"), uwc("panto 0 0")
     check("it answers", lambda: oblong("canvas").returncode, 0)
+    check("one for the frame", lambda: len(json.loads(oblong("state").stdout)["map"]["windows"]), 2)
     check("the map", lambda: [(p["width"], p["height"]) for p in panels("canvas")], [(720, 440)])
     check("black", lambda: px(290, 200), BLACK)
     check("it has the keyboard", lambda: uwc("state")["keyboard_focus"], {"layer": "oblong-canvas"})
@@ -1319,6 +1323,35 @@ def monitors():
         stays("still locked, by the same lock screen", lambda: (refused(), lockers()), (True, screen), 0.3)
 
 
+def plugging():
+    """Monitors that come, go and change at random under panels: every one has its bar in the end."""
+    import random
+    r = random.Random(2)
+    start('idle { dim "never"; lock "never"; screen-off "never"; }', screens="1000x600,800x600,1280x720")
+    names = ["HEADLESS-1", "HEADLESS-2", "HEADLESS-3"]
+    ob = started[-1]
+    until = time.monotonic() + 15
+    while time.monotonic() < until and ob.poll() is None:
+        k, m = r.random(), r.choice(names)
+        if k < 0.3:
+            how = lambda: r.choice(["off", "scale 0.5", "scale 1.0", "scale 1.15", "scale 1.5", "scale 3.0", f'mirror "{m}"'])
+            rules = [f'monitor "{o}" {{ {how()}; }}' for o in names]
+            write("uwc.kdl", "options { view-ms 0; }\n" + "\n".join(rules)), time.sleep(r.choice([0, 0.1, 0.4]))
+        elif k < 0.6:
+            oblong(r.choice(["launcher", "controls", "canvas", "notifications", "calendar", "clipboard", "power", "bar"]))
+        elif k < 0.7:
+            key(1, True), key(1, False)
+        else:
+            uwc(r.choice([f"scale {m} {r.choice([1, 1.25, 2])}", f"position {m} {r.randrange(-3000, 3000)} 0", f"dpms off {m}", "dpms on",
+                          f"mode {m} {r.randrange(200, 3000)} {r.randrange(200, 2000)}", f"focus-monitor {m}", "zoom 2", "home"]))
+    check("oblong is still there", lambda: (ob.poll(), oblong("state").returncode), (None, 0))
+    write("uwc.kdl", "options { view-ms 0; }\n"), [uwc(f"mirror {m} off") for m in names], uwc("dpms on")
+    oblong("set", 'bar { show "always"; }')
+    bars = lambda: sorted((p["monitor"], round(p["width"])) for p in panels("bar"))
+    check("each has its bar, as wide as it is", lambda: len(bars()) == 3 and bars() == sorted((m["name"], round(m["width"])) for m in uwc("state")["monitors"]))
+    check("nothing went wrong on the way", lambda: "panicked" in open(DIR + "/log").read(), False)
+
+
 def greet():
     """The login screen, with a greetd that is not one."""
     start()
@@ -1730,7 +1763,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, greet, idle, power, again, config, keys, replaced, settings, scale]
+ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, plugging, greet, idle, power, again, config, keys, replaced, settings, scale]
 
 
 def one(name):

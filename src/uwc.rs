@@ -135,6 +135,21 @@ pub struct Window {
     pub minimized: bool,
     pub fullscreen: bool,
     pub pinned: bool,
+    /// It shares its frame with others.
+    pub tab: Option<Tab>,
+}
+
+#[derive(Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Tab {
+    pub shown: bool,
+}
+
+impl Window {
+    /// Minimized, or behind another one in its frame.
+    pub fn hidden(&self) -> bool {
+        self.minimized || self.tab.as_ref().is_some_and(|t| !t.shown)
+    }
 }
 
 #[derive(Deserialize, Default, Clone, PartialEq, Debug)]
@@ -224,7 +239,7 @@ impl State {
 
     /// The windows that lie on the canvas of a monitor, on any of these tags.
     pub fn windows_on<'a>(&'a self, m: &'a Monitor, tags: u32) -> impl Iterator<Item = &'a Window> {
-        self.windows.iter().filter(move |w| w.monitor == m.name && w.tags & tags != 0 && !w.minimized && !w.pinned)
+        self.windows.iter().filter(move |w| w.monitor == m.name && w.tags & tags != 0 && !w.hidden() && !w.pinned)
     }
 
     pub fn zones_on(&self, tags: u32) -> impl Iterator<Item = &Zone> {

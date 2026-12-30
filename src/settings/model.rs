@@ -153,7 +153,7 @@ pub const PAGES: [&str; 9] =
     ["Monitors", "Keyboard, mouse", "Look", "Bar", "Canvas", "Windows", "Motion", "Panels", "Lock and night"];
 
 /// Where uwc's options are: page, heading, and their names or how those begin (with a `*`). The first that fits counts.
-const UWC: [(usize, &str, &[&str]); 17] = [
+const UWC: [(usize, &str, &[&str]); 18] = [
     (
         2,
         "Borders and corners of windows",
@@ -175,6 +175,7 @@ const UWC: [(usize, &str, &[&str]); 17] = [
     (5, "New windows", &["new-window-*", "session-restore"]),
     (5, "Moving and snapping", &["snap-*", "move-step", "group-gap", "maximize-gap"]),
     (5, "Tiling", &["tile-*"]),
+    (5, "Tabs: windows in one frame", &["tab-*"]),
     (5, "Alt+Tab", &["switcher-*"]),
     (5, "Messages on the screen", &["message-scale", "show-*"]),
     (

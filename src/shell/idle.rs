@@ -91,7 +91,7 @@ impl Shell {
 /// A game or a film fills a screen. Not all of them say so, and a gamepad is not seen by uwc. Or a program that the
 /// config names is to be seen.
 fn in_use(s: &State, c: &crate::config::Idle) -> bool {
-    s.windows.iter().filter(|w| !w.minimized).any(|w| {
+    s.windows.iter().filter(|w| !w.hidden()).any(|w| {
         let named = || c.awake.iter().any(|a| fits(a, &w.app_id));
         let Some(m) = s.monitor(&w.monitor).filter(|_| w.fullscreen && !c.fullscreen || named()) else { return false };
         // (Fullscreen it is on the screen, wherever the view is.)
