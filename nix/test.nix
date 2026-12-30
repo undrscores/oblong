@@ -151,6 +151,9 @@ testers.runNixOSTest {
     # It is a service that ends with uwc's session, and says nothing but what uwc it found.
     print(machine.succeed("ps -eo rss,comm | grep oblong"))
     machine.succeed(alice("systemctl --user restart oblong"))
+    # (The bar was put away at the start: that stays so.)
+    oblong(".polkit and .panels == []")
+    machine.send_key("meta_l-b")
     oblong('.panels | any(.panel == "bar")')
     machine.succeed("pgrep foot") # what it started stays
     journal = machine.succeed(alice("journalctl --user -u oblong -o cat --no-pager"))
