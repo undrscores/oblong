@@ -182,7 +182,9 @@ testers.runNixOSTest {
     print(machine.succeed("bluetoothctl list"))
     oblong(".list.title == \"Bluetooth\"")
     machine.screenshot("bluetooth")
+    # (It may say which uwc it found, and nothing else.)
     journal = machine.succeed(alice("journalctl --user -u oblong -o cat --no-pager"))
-    assert "oblong:" not in journal, journal
+    said = [line for line in journal.splitlines() if line.startswith("oblong:")]
+    assert all(line.startswith("oblong: uwc ") for line in said), journal
   '';
 }

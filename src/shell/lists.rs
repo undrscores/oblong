@@ -391,7 +391,12 @@ impl Shell {
                 Typing::Net(n) => format!("the password of {}", n.name),
                 Typing::Code => "the code".into(),
             };
-            (e.look(), hint)
+            // (Whose it is stays there to read when something is typed.)
+            let mut look = e.look();
+            if look.typed > 0 && look.note.is_empty() {
+                look.note.clone_from(&hint);
+            }
+            (look, hint)
         });
         let hint = match l.chosen {
             Act::Net(ref n) if n.known() && matches!(n.kind, network::Kind::Wifi { .. }) => "Delete: forget it",

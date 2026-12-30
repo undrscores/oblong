@@ -182,6 +182,7 @@ impl View {
         }
         let mut y = self.edges(c).0 + self.room(c);
         if let Some((look, hint)) = &self.entry {
+            p.fill(Rect::new(b, y, size.w - 2.0 * b, 1.0), color(Color::Line));
             look.draw(p, Rect { y, h: 2.0 * high(c), ..wide }, hint, c, uwc);
             y += 2.0 * high(c);
         }
