@@ -617,7 +617,13 @@ impl Shell {
         if let Some(a) = [self.at.as_ref(), was.as_ref()].into_iter().flatten().find(stays) {
             self.linger = Some((a.output.clone(), Instant::now() + LEAVE));
         }
-        // (Only where it is moved to: not where it happens to be when the launcher opens, or when it is drawn again.)
+        // Only where it is moved to: not where it happens to be when a panel opens, or gets another size.
+        if let (Some(a), Some(b)) = (&self.at, &was) {
+            let mut on = self.panels.iter().filter(|p| p.kind == a.kind && p.output == a.output);
+            if on.any(|p| p.moved_itself(b.p, a.p)) {
+                return;
+            }
+        }
         if let (Some(s), Some(a), Some(b)) = (&mut self.search, &self.at, &was) {
             let there = a.kind == Kind::Launcher && b.kind == Kind::Launcher;
             if there && a.p != b.p && s.it.hover(a.p, &self.config) {

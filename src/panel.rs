@@ -74,6 +74,10 @@ pub struct Panel {
     on: Layer,
     pub left: i32,
     pub size: (f32, f32),
+    /// Which part of a change of its size is on the left of it, and above it.
+    grows: (f32, f32),
+    /// How it lay lately, the last first: from the left, and its size.
+    lay: [(f32, f32, f32); 3],
     pub scale: f32,
     pub configured: bool,
     /// There is something new to draw.
@@ -127,6 +131,12 @@ impl Panel {
         layer.commit();
         let size = (p.size.0 as f32, p.size.1 as f32);
         let output = output.into();
+        // (On neither side: in the middle.)
+        let side = |near, far| match (p.anchor.contains(near), p.anchor.contains(far)) {
+            (true, _) => 0.0,
+            (false, true) => 1.0,
+            (false, false) => 0.5,
+        };
         Self {
             kind,
             output,
@@ -138,6 +148,8 @@ impl Panel {
             on: p.layer,
             left: p.x,
             size,
+            grows: (side(Anchor::LEFT, Anchor::RIGHT), side(Anchor::TOP, Anchor::BOTTOM)),
+            lay: [(p.x as f32, size.0, size.1); 3],
             scale: 1.0,
             configured: false,
             dirty: true,
@@ -163,7 +175,28 @@ impl Panel {
             self.layer.set_margin(p.margin, p.margin, p.margin, p.margin + p.x);
         }
         (self.zone, self.asked, self.on, self.left) = (p.zone, p.size, p.layer, p.x);
+        self.lies(p.size.0 as f32, p.size.1 as f32);
         self.layer.commit();
+    }
+
+    /// uwc made this of the size that was asked for.
+    pub fn sized(&mut self, w: u32, h: u32) {
+        self.size = (if w > 0 { w as f32 } else { self.size.0 }, if h > 0 { h as f32 } else { self.size.1 });
+        self.lies(self.size.0, self.size.1);
+    }
+
+    fn lies(&mut self, w: f32, h: f32) {
+        let now = (self.left as f32, w, h);
+        if self.lay[0] != now {
+            self.lay = [now, self.lay[0], self.lay[1]];
+        }
+    }
+
+    /// The pointer was at one of these places on the panel and is at the other: it was the panel that moved, not the
+    /// pointer. (One in the middle of the screen does when it gets higher. The pointer chooses what it is moved to, not
+    /// what comes to lie under it.)
+    pub fn moved_itself(&self, was: (f32, f32), now: (f32, f32)) -> bool {
+        moved_itself(self.grows, &self.lay, was, now)
     }
 
     pub fn is(&self, s: &WlSurface) -> bool {
@@ -211,5 +244,31 @@ impl Drop for Panel {
         if let Some(v) = self.viewport.take() {
             v.destroy();
         }
+    }
+}
+
+type Lies = (f32, f32, f32);
+
+fn moved_itself(grows: (f32, f32), lay: &[Lies], was: (f32, f32), now: (f32, f32)) -> bool {
+    // Where on the screen that is, from the point of it that stays where it is.
+    let on = |p: (f32, f32), l: &Lies| (l.0 + p.0 - grows.0 * l.1, p.1 - grows.1 * l.2);
+    // (In the middle of the screen with an odd height is half a px beside it.)
+    let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 0.6 && (a.1 - b.1).abs() < 0.6;
+    lay.iter().any(|a| lay.iter().any(|b| a != b && near(on(was, a), on(now, b))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panel_that_gets_higher_under_the_pointer() {
+        let middle = |was, now| moved_itself((0.5, 0.5), &[(0.0, 300.0, 200.0), (0.0, 300.0, 100.0)], was, now);
+        assert!(middle((10.0, 60.0), (10.0, 110.0)), "50 px of it are above now");
+        assert!(middle((10.0, 110.0), (10.0, 60.0)), "or were");
+        assert!(!middle((10.0, 60.0), (10.0, 61.0)) && !middle((10.0, 60.0), (11.0, 110.0)), "the pointer moved");
+        let (bar, lay) = ((0.0, 0.0), [(5.0, 300.0, 200.0), (0.0, 300.0, 100.0)]);
+        assert!(!moved_itself(bar, &lay, (10.0, 60.0), (10.0, 110.0)), "under the bar it only grows downwards");
+        assert!(moved_itself(bar, &lay, (10.0, 60.0), (5.0, 60.0)), "it lies further to the right");
     }
 }

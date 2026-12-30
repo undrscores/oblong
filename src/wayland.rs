@@ -279,8 +279,7 @@ impl LayerShellHandler for Shell {
         _: u32,
     ) {
         if let Some(p) = self.panel(layer.wl_surface()) {
-            let (w, h) = c.new_size;
-            p.size = (if w > 0 { w as f32 } else { p.size.0 }, if h > 0 { h as f32 } else { p.size.1 });
+            p.sized(c.new_size.0, c.new_size.1);
             (p.configured, p.dirty, p.waiting) = (true, true, false);
         }
     }
