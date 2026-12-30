@@ -109,13 +109,11 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
         }
         Ok(PostAction::Continue)
     })?;
-    if let (Some(watch), Some(file)) = (crate::watch::new(), file) {
-        crate::watch::add(&watch, &file);
-        handle.insert_source(Generic::new(watch, Interest::READ, Mode::Level), move |_, watch, s: &mut Shell| {
-            crate::watch::drain(watch);
-            // Its directory may be a new one, or it a link to elsewhere.
-            crate::watch::add(watch, &file);
-            s.written = Some(Instant::now());
+    if let Some((fd, mut watch)) = file.and_then(crate::watch::new) {
+        handle.insert_source(Generic::new(fd, Interest::READ, Mode::Level), move |_, fd, s: &mut Shell| {
+            if watch.changed(fd) {
+                s.written = Some(Instant::now());
+            }
             Ok(PostAction::Continue)
         })?;
     }

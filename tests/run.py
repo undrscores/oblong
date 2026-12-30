@@ -1653,6 +1653,19 @@ def config():
     check("a mistake there", lambda: (json.loads(oblong("state").stdout)["config_error"] or "").startswith(DIR + "/system/oblong/config.kdl, line 1"))
     write("two.kdl", "")
     check("put right too", lambda: (json.loads(oblong("state").stdout)["config_error"], panels("bar")[0]["height"]), (None, 28))
+    # A link on the way to it that goes elsewhere, and a directory above it that is replaced.
+    for n in (41, 42, 43):
+        os.makedirs(f"{DIR}/store/{n}/oblong"), write(f"store/{n}/oblong/config.kdl", f"bar {{ height {n}; }}")
+    write("config/oblong/config.kdl", ""), os.remove(DIR + "/system/oblong/config.kdl")
+    os.symlink(DIR + "/store/41", DIR + "/static"), os.symlink(DIR + "/static/oblong/config.kdl", DIR + "/system/oblong/config.kdl")
+    check("by way of two links", lambda: panels("bar")[0]["height"], 41)
+    os.symlink(DIR + "/store/42", DIR + "/new"), os.rename(DIR + "/new", DIR + "/static")
+    check("the one in the middle changes", lambda: panels("bar")[0]["height"], 42)
+    os.rename(DIR + "/config", DIR + "/before"), os.rename(DIR + "/store/43", DIR + "/config")
+    check("all of ~/.config is another one", lambda: panels("bar")[0]["height"], 43)
+    oblong("set", "bar { height 50; }")
+    write("config/oblong/other", "")
+    stays("another file next to it changes nothing", lambda: panels("bar")[0]["height"], 50)
     second = subprocess.run([OBLONG], env=env, capture_output=True, text=True, timeout=TIMEOUT)
     check("only one runs", lambda: (second.returncode, "runs already" in second.stderr), (1, True))
 

@@ -121,13 +121,12 @@ pub fn run(file: Option<PathBuf>, open: &str) -> Result<(), Box<dyn std::error::
         Ok(PostAction::Continue)
     })?;
     // (uwc says itself when its config was read again.)
-    if let (Some(watch), Some(file)) = (crate::watch::new(), file) {
-        crate::watch::add(&watch, &file);
-        handle.insert_source(Generic::new(watch, Interest::READ, Mode::Level), move |_, watch, a: &mut App| {
-            crate::watch::drain(watch);
-            crate::watch::add(watch, &file);
-            a.settings.refresh();
-            a.dirty = true;
+    if let Some((fd, mut watch)) = file.and_then(crate::watch::new) {
+        handle.insert_source(Generic::new(fd, Interest::READ, Mode::Level), move |_, fd, a: &mut App| {
+            if watch.changed(fd) {
+                a.settings.refresh();
+                a.dirty = true;
+            }
             Ok(PostAction::Continue)
         })?;
     }
