@@ -34,19 +34,17 @@ impl Shell {
         }
     }
 
-    pub(super) fn power_key(&mut self, key: Keysym) {
+    pub(super) fn power_key(&mut self, key: Key) {
         let n = self.config.power.show.len();
         let Some(m) = &mut self.power else { return };
         m.used = Instant::now();
         match key {
-            Keysym::Escape => self.power = None,
-            Keysym::Up | Keysym::k | Keysym::ISO_Left_Tab => m.at = m.at.checked_sub(1).unwrap_or(n - 1),
-            Keysym::Down | Keysym::j | Keysym::Tab => m.at = (m.at + 1) % n,
-            Keysym::Return | Keysym::KP_Enter => {
+            Key::Close => self.power = None,
+            Key::Choose => {
                 let at = m.at;
                 self.power_choose(at);
             }
-            _ => (),
+            k => m.at = step(m.at, n, k).unwrap_or(m.at),
         }
         self.dirty(Kind::Power);
     }

@@ -164,6 +164,8 @@ pub struct Idle {
     pub screen_off: Option<Duration>,
     /// Also while a fullscreen window shows.
     pub fullscreen: bool,
+    /// Programs that count as use while a window of theirs is on the screen.
+    pub awake: Vec<String>,
     pub before_sleep: bool,
 }
 
@@ -305,6 +307,7 @@ impl Default for Config {
                 lock: Some(Duration::from_secs(5 * 60)),
                 screen_off: Some(Duration::from_secs(6 * 60)),
                 fullscreen: false,
+                awake: Vec::new(),
                 before_sleep: true,
             },
             lists: Lists { width: 360.0, lines: 16, timeout: Duration::from_secs(30) },
@@ -662,6 +665,7 @@ impl Config {
                         "lock" => c.lock = s.after()?,
                         "screen-off" => c.screen_off = s.after()?,
                         "fullscreen" => c.fullscreen = s.flag()?,
+                        "awake" => c.awake = s.list()?,
                         "lock-before-sleep" => c.before_sleep = s.flag()?,
                         _ => return s.unknown("idle"),
                     }

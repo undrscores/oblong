@@ -91,6 +91,14 @@ impl Shell {
         self.dirty(Kind::Controls);
     }
 
+    /// uwc says what is now. A monitor that is in HDR mode for the first time gets the brightness it had last time.
+    pub(super) fn whites_again(&mut self) {
+        let hdr = self.state.monitors.iter().filter_map(|m| Some((&m.name, m.hdr?.white)));
+        for (name, wanted) in hdr.filter_map(|(n, white)| Some((n, self.whites.is(n, white)?))) {
+            self.uwc.send(&format!("hdr-white {name} {wanted}"));
+        }
+    }
+
     /// In HDR mode, what is white says how bright the desktop is: uwc makes it so. Otherwise the monitor itself.
     fn brightness(&self, output: &str) -> Result<f32, String> {
         match self.state.monitor(output).and_then(|m| m.hdr) {
@@ -105,6 +113,8 @@ impl Shell {
         if let Some(hdr) = m.and_then(|m| m.hdr.as_mut()) {
             hdr.white = (to * most).round().max(DARKEST);
             self.uwc.send(&format!("hdr-white {output} {}", hdr.white));
+            self.whites.set(output, hdr.white);
+            self.whites_due = Some(Instant::now() + Duration::from_secs(2));
         } else if let Some(Ok(level)) = self.lights.get_mut(output) {
             *level = to;
             let _ = self.ask_light.send(Ask::Set(output.into(), to));
@@ -292,27 +302,21 @@ impl Shell {
         self.dirty(Kind::Controls);
     }
 
-    pub(super) fn controls_key(&mut self, key: Keysym) {
+    pub(super) fn controls_key(&mut self, key: Key) {
         let rows = self.rows();
         let Some(c) = &mut self.controls else { return };
         c.used = Instant::now();
         c.at = c.at.min(rows.len().saturating_sub(1));
         let row = rows.get(c.at).cloned();
-        let step = self.config.controls.step;
+        let by = self.config.controls.step;
         match (key, row) {
-            (Keysym::Escape, _) => self.controls = None,
-            (Keysym::Up | Keysym::k | Keysym::ISO_Left_Tab, _) => {
-                c.at = c.at.checked_sub(1).unwrap_or(rows.len().max(1) - 1);
-            }
-            (Keysym::Down | Keysym::j | Keysym::Tab, _) => c.at = (c.at + 1) % rows.len().max(1),
-            (Keysym::Left | Keysym::h, Some(Row { what: What::Level(l), .. })) => {
-                drop(self.change_level(l, Change::By(-step)));
-            }
-            (Keysym::Right | Keysym::l, Some(Row { what: What::Level(l), .. })) => {
-                drop(self.change_level(l, Change::By(step)));
-            }
-            (Keysym::Return | Keysym::KP_Enter | Keysym::space, Some(r)) => self.press(&r),
-            _ => (),
+            (Key::Close, _) => self.controls = None,
+            (Key::Left, Some(Row { what: What::Level(l), .. })) => drop(self.change_level(l, Change::By(-by))),
+            (Key::Right, Some(Row { what: What::Level(l), .. })) => drop(self.change_level(l, Change::By(by))),
+            (Key::Choose, Some(r)) => self.press(&r),
+            // (Into what is behind it.)
+            (Key::Right, Some(r)) if matches!(r.value, Value::More(_)) => self.press(&r),
+            (k, _) => c.at = step(c.at, rows.len(), k).unwrap_or(c.at),
         }
         self.dirty(Kind::Controls);
     }

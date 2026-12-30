@@ -5,6 +5,7 @@ use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym, Modifiers};
 use crate::apps::{self, App, Used};
 use crate::config::{Color, Config, Rgba};
 use crate::draw::{Paper, Rect};
+use crate::keys::{key, step, Key};
 
 pub struct Launcher {
     apps: Vec<App>,
@@ -70,16 +71,17 @@ impl Launcher {
     }
 
     pub fn key(&mut self, e: &KeyEvent, held: Modifiers, lines: usize) -> Then {
-        let last = self.found.len().saturating_sub(1);
+        if let Some(k) = key(e.keysym, held, true) {
+            match k {
+                Key::Close => return Then::Close,
+                Key::Choose => return self.start(),
+                Key::Up => self.go(self.at.saturating_sub(lines), lines),
+                Key::Down => self.go(self.at + lines, lines),
+                k => self.go(step(self.at, self.found.len(), k).unwrap_or(self.at), lines),
+            }
+            return Then::Stay;
+        }
         match e.keysym {
-            Keysym::Escape => return Then::Close,
-            Keysym::Return | Keysym::KP_Enter => return self.start(),
-            Keysym::Up | Keysym::ISO_Left_Tab => self.go(if self.at == 0 { last } else { self.at - 1 }, lines),
-            Keysym::Down | Keysym::Tab => self.go(if self.at == last { 0 } else { self.at + 1 }, lines),
-            Keysym::Page_Up => self.go(self.at.saturating_sub(lines), lines),
-            Keysym::Page_Down => self.go(self.at + lines, lines),
-            Keysym::Home => self.go(0, lines),
-            Keysym::End => self.go(last, lines),
             Keysym::BackSpace if held.ctrl => self.cut_word(),
             Keysym::BackSpace => {
                 if self.typed.pop().is_some() {
@@ -91,9 +93,6 @@ impl Launcher {
                 self.search();
             }
             Keysym::w if held.ctrl => self.cut_word(),
-            Keysym::c | Keysym::g if held.ctrl => return Then::Close,
-            Keysym::p | Keysym::k if held.ctrl => self.go(self.at.saturating_sub(1), lines),
-            Keysym::n | Keysym::j if held.ctrl => self.go(self.at + 1, lines),
             _ if held.ctrl || held.alt || held.logo => (),
             _ => {
                 let text = e.utf8.as_deref().unwrap_or("");

@@ -18,16 +18,19 @@ UWC = os.environ.get("UWC") or shutil.which("uwc") or sys.exit("no uwc: set UWC=
 TIMEOUT = 15
 W, H = 1280, 800   # what uwc makes its window
 SUPER, ESC, K2 = 125, 1, 3   # evdev codes
+K3, TAB, I_, ENTER, H_, SHIFT, Z, X, ALT = 4, 15, 23, 28, 35, 42, 44, 45, 56
 BLACK, ACCENT, LINE, URGENT = (0, 0, 0), (0x00, 0x55, 0x77), (0x2c, 0x2c, 0x2c), (0xb0, 0x3a, 0x3a)
 
 DIR = env = ipc = lines = None
 started, failed = [], 0
 
 
-def poll(fn, want=None):
+def poll(fn, want=None, saw=None):
     end = time.monotonic() + TIMEOUT
     while True:
         got = fn()
+        if saw is not None and got not in saw:
+            saw.append(got)
         if (got == want if want is not None else got) or time.monotonic() > end:
             return got
         time.sleep(0.03)
@@ -36,9 +39,12 @@ def poll(fn, want=None):
 def check(what, fn, want=True):
     """Whether `fn()` becomes `want`."""
     global failed
-    got = poll(fn, want)
+    saw = []
+    got = poll(fn, want, saw)
     failed += got != want
-    print(f"  {'ok  ' if got == want else 'FAIL'} {what}" + ("" if got == want else f": {got!r}, not {want!r}"), flush=True)
+    # (What it was before may say more: what waits for this may have given up by now.)
+    was = f", after {', '.join(map(repr, saw[-4:-1]))}" if len(saw) > 1 else ""
+    print(f"  {'ok  ' if got == want else 'FAIL'} {what}" + ("" if got == want else f": {got!r}{was}, not {want!r}"), flush=True)
 
 
 def stays(what, fn, want, seconds=0.5):
@@ -174,6 +180,15 @@ def window(title, x, y, w, h):
     return i
 
 
+def settled(fn):
+    """What it is once it stays the same."""
+    was, now = None, fn()
+    while was != now:
+        time.sleep(0.3)
+        was, now = now, fn()
+    return now
+
+
 def tags():
     return [t["n"] for t in uwc("state")["monitors"][0]["tags"] if t["active"]]
 
@@ -262,10 +277,10 @@ def clicks():
 
 def canvas():
     """The map: click, drag, keys, and that it goes away."""
-    start('canvas timeout="3s"; bar { show "tag-switch"; }')
+    start('canvas timeout="8s"; bar { show "tag-switch"; }')
     move(20, 780)
     a = window("Alpha", 100, 100, 500, 300)
-    window("Beta", 1500, 300, 500, 300)
+    beta = window("Beta", 1500, 300, 500, 300)
     uwc("view 2"), window("Gamma", 0, 0, 500, 300), uwc("view 1")
     uwc(f"focus {a}"), uwc("panto 0 0")
     view = lambda: (v := uwc("state")["monitors"][0]["viewport"], (v["x"], v["y"]))[1]
@@ -307,6 +322,64 @@ def canvas():
     check("and once more", lambda: uwc("state")["keyboard_focus"], {"layer": "oblong-canvas"})
     key(K2, True), key(K2, False)
     check("a digit shows a tag", tags, [2])
+    uwc("view 1"), uwc("bookmark save 3"), uwc(f"focus {a}"), uwc("panto 0 0")
+    uwc("zone set 1 0 1000 1000 600 work")
+    c = lambda: json.loads(oblong("state").stdout)["map"] or dict.fromkeys(["chosen", "naming"])
+    def tap(code, *held):
+        for k, down in [*((h, True) for h in held), (code, True), (code, False), *((h, False) for h in held)]:
+            key(k, down)
+    poll(lambda: tags() == [1])
+    tap(TAB)
+    check("Tab goes through what is there", lambda: c()["chosen"], f"Window({beta})")
+    tap(TAB)
+    check("zones too", lambda: c()["chosen"], 'Zone("work")')
+    picture("zones")
+    tap(ENTER)
+    check("Enter goes to it", panels, [])
+    check("all of it is on the screen", lambda: (v := uwc("state")["monitors"][0]["viewport"], v["y"] > 800)[1])
+    def again():
+        oblong("canvas")
+        check("the map again", lambda: uwc("state")["keyboard_focus"], {"layer": "oblong-canvas"})
+    again()
+    tap(Z)
+    for k in (H_, I_):
+        tap(k)
+    check("z asks for a name", lambda: c()["naming"], "hi")
+    picture("naming")
+    tap(ENTER)
+    check("and makes a zone of the view", lambda: [z["name"] for z in uwc("state")["zones"]], ["hi", "work"])
+    check("which the map has too", lambda: 'Zone("hi")' in c().get("places", []))
+    tap(TAB, SHIFT), tap(TAB, SHIFT), tap(TAB, SHIFT)
+    check("Shift+Tab goes back", lambda: c()["chosen"], 'Zone("hi")')
+    tap(X)
+    check("x takes it away", lambda: [z["name"] for z in uwc("state")["zones"]], ["work"])
+    tap(K3, ALT)
+    check("Alt and a digit: a bookmark", lambda: uwc("state")["monitors"][0]["viewport"]["y"] < 800)
+    # A window is moved with the pointer: it ends up as far away as the pointer went.
+    uwc("zone remove work"), uwc("panto 0 0"), time.sleep(0.5)
+    check("no map", panels, []), again()
+    where = lambda i: next((w["x"], w["y"]) for w in uwc("state")["windows"] if w["id"] == i)
+    was = where(beta)
+    at = lambda: next(p["windows"][str(beta)] for p in [c()])
+    x, y = at()
+    x, y = 640 - 360 + x, 180 + y
+    move(x, y)
+    subprocess.run(["xdotool", "mousedown", "1"], env=env)
+    for i in range(1, 6):
+        move(x - 20 * i, y + 4 * i)
+    check("a window comes along", lambda: where(beta)[0] < was[0] - 200 and where(beta)[1] > was[1] + 20)
+    subprocess.run(["xdotool", "mouseup", "1"], env=env)
+    check("the view stays", view, (0, 0))
+    # And let go of on another tag it goes there.
+    now = settled(lambda: (where(beta), at()))
+    x, y = 640 - 360 + now[1][0], 180 + now[1][1]
+    move(x, y)
+    subprocess.run(["xdotool", "mousedown", "1"], env=env)
+    tag2 = c()["tags"]["2"]
+    move(x + 20, y + 20), move(640 - 360 + tag2[0], 180 + tag2[1])
+    subprocess.run(["xdotool", "mouseup", "1"], env=env)
+    check("on another tag", lambda: next(w["tags"] for w in uwc("state")["windows"] if w["id"] == beta), 2)
+    check("where it was", lambda: where(beta), now[0])
     move(20, 780)
     check("it goes by itself", lambda: panels("canvas"), [])
 
@@ -724,6 +797,7 @@ def shots():
     half = lambda c: tuple(v // 2 for v in c)
     press = lambda c: (key(c, True), key(c, False))
     move(900, 600)
+    check("the window is where it will be", lambda: (px(98, 200) == WINDOW, px(103, 200) == BACK), (False, False))
     oblong("screenshot")
     check("it covers the screen", lambda: len(panels("shot")), 1)
     move(905, 600)
@@ -986,7 +1060,13 @@ def idle():
     move(640, 700)
     stays("not while a film fills the screen", lambda: (panels("dim"), lockers()), ([], []), 3)
     uwc(f"unfullscreen {i}")
-    check("then it is locked", lambda: len(lockers()), 1)
+    check("then it is dimmed", lambda: len(panels("dim")), 1)
+    move(650, 700)
+    oblong("set", 'idle { fullscreen true; awake "uwc.*"; }')
+    stays("nor while a program that the config names is to be seen", lambda: panels("dim"), [], 3)
+    uwc("panto 3000 0")
+    check("beside the screen it does not count, and it is locked", lambda: len(lockers()), 1)
+    uwc("panto 0 0")
     lit = lambda: uwc("state")["monitors"][0]["powered"]
     check("the screen goes off", lambda: not lit())
     move(700, 720)
@@ -1020,7 +1100,7 @@ def power():
     press(enter)
     check("your own", lambda: os.path.exists(DIR + "/mine") and menu() is None)
     oblong("power")
-    check("with the pointer", lambda: len(panels("power")), 1)
+    check("with the pointer", lambda: uwc("state")["keyboard_focus"], {"layer": "oblong-power"})
     # (Where the pointer happens to be when it opens chooses nothing: it has to move on it.)
     move(W // 2, H // 2)
     move(W // 2, H // 2 + 34)
@@ -1059,6 +1139,8 @@ def light():
     oblong("controls")
     labels = lambda: [(r["label"], r.get("on")) for r in (panels("controls") or [{}])[0].get("rows", [])]
     check("the controls", labels, [("Brightness", None), ("HDR", True), ("Night light", False)])
+    kept = lambda: open(DIR + "/state/oblong/hdr-brightness").read() if os.path.exists(DIR + "/state/oblong/hdr-brightness") else ""
+    check("written down", kept, f"{monitor()['name']} 203 40\n")
     oblong("hdr", "off")
     check("HDR off", lambda: monitor()["hdr"] is None)
 
@@ -1082,6 +1164,16 @@ def light():
     check("and on", lambda: blue() < 0.9)
     started[-1].kill()
     check("oblong ends: the colors are as they were", blue, 1)
+    # The next day: uwc starts with what its config says, and oblong remembers.
+    [p.kill() for p in started[-2:]], [p.wait() for p in started[-2:]]
+    for f in os.listdir(DIR + "/run"):
+        os.remove(f"{DIR}/run/{f}")
+    spawn([UWC, "--headless", "1000x600", "-c", DIR + "/uwc.kdl"])
+    connect()
+    spawn([OBLONG])
+    check("it runs again", lambda: oblong("state").returncode, 0)
+    oblong("hdr")
+    check("as bright as it was", lambda: (monitor()["hdr"] or {}).get("white"), 40)
 
 
 def uwc_time():
@@ -1117,6 +1209,9 @@ def config():
     uwc('set focus-color "#00ff00"'), oblong("reload")
     write("uwc.kdl", 'options { focus-color "#00ff00"; root-color "#406040"; }'), uwc("reload")
     check("uwc's color changes: the accent too", lambda: px(8, 5), (0, 255, 0))
+    r = subprocess.run([OBLONG, "doctor"], env=env, capture_output=True, text=True, timeout=TIMEOUT)
+    check("the doctor", lambda: [l.split()[:2] for l in r.stdout.splitlines() if " uwc " in l or " config " in l],
+          [["ok", "config"], ["ok", "uwc"]])
     second = subprocess.run([OBLONG], env=env, capture_output=True, text=True, timeout=TIMEOUT)
     check("only one runs", lambda: (second.returncode, "runs already" in second.stderr), (1, True))
 

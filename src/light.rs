@@ -59,6 +59,11 @@ pub fn start(to: Sender<Found>) -> mpsc::Sender<Ask> {
     ask
 }
 
+/// For `oblong doctor`, which has the time to wait for it.
+pub fn now(output: &str) -> Result<f32, String> {
+    System { sys: "/sys".into(), dev: "/dev".into() }.find(output)?.get()
+}
+
 struct System {
     sys: PathBuf,
     dev: PathBuf,

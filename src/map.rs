@@ -1,8 +1,9 @@
-//! The canvas as a map: the windows, and what the screen shows of it. Below it the other tags, small.
+//! The canvas as a map: the windows, the places that have a name or a number, and what the screen shows of it. Below it
+//! the other tags, small.
 
 use crate::config::{Color, Config, Rgba};
 use crate::draw::{Paper, Rect};
-use crate::uwc::{Monitor, State, Window};
+use crate::uwc::{Bookmark, Monitor, State, Viewport, Window, Zone};
 
 const PAD: f32 = 12.0;
 const SMALL: f32 = 72.0; // the height of the row of tags
@@ -35,6 +36,12 @@ impl Fit {
             .cut(&self.on)
     }
 
+    /// Of something on the canvas, on the map: also when only a part of it is on that.
+    pub fn middle(&self, r: Rect) -> (f32, f32) {
+        let (x, y) = middle(r);
+        (self.x + x * self.k, self.y + y * self.k)
+    }
+
     fn canvas(&self, p: (f32, f32)) -> (f32, f32) {
         ((p.0 - self.x) / self.k, (p.1 - self.y) / self.k)
     }
@@ -46,10 +53,32 @@ pub fn window(w: &Window) -> Rect {
     Rect::new(w.x + (w.width - width) / 2.0, w.y + (w.height - height) / 2.0, width, height)
 }
 
-fn screen(m: &Monitor) -> Rect {
-    let v = m.viewport;
+/// What a monitor shows with this view.
+fn seen(m: &Monitor, v: Viewport) -> Rect {
     let z = v.zoom.max(0.001);
     Rect::new(v.x, v.y, m.width / z, m.height / z)
+}
+
+fn screen(m: &Monitor) -> Rect {
+    seen(m, m.viewport)
+}
+
+/// Whether some of a window is on the screen.
+pub fn shows(m: &Monitor, w: &Window) -> bool {
+    let (s, w) = (screen(m), window(w));
+    w.x < s.x + s.w && s.x < w.x + w.w && w.y < s.y + s.h && s.y < w.y + w.h
+}
+
+fn zone(z: &Zone) -> Rect {
+    Rect::new(z.x, z.y, z.width, z.height)
+}
+
+fn bookmarks(m: &Monitor) -> impl Iterator<Item = &Bookmark> {
+    m.tags.iter().filter(|t| t.active).flat_map(|t| &t.bookmarks)
+}
+
+fn middle(r: Rect) -> (f32, f32) {
+    (r.x + r.w / 2.0, r.y + r.h / 2.0)
 }
 
 /// Where everything is on a map of this size.
@@ -64,7 +93,12 @@ pub fn layout(s: &State, m: &Monitor, c: &Config, size: (f32, f32)) -> Layout {
     let row = c.canvas.tags && used.len() > 1 && size.1 > 3.0 * SMALL;
     let below = if row { SMALL + PAD } else { 0.0 };
     let big = Rect::new(PAD, PAD, size.0 - 2.0 * PAD, size.1 - 2.0 * PAD - below);
+    let spot = |b: &Bookmark| {
+        let (x, y) = middle(seen(m, b.view));
+        Rect::new(x, y, 1.0, 1.0)
+    };
     let things = s.windows_on(m, m.shown()).map(window).chain([screen(m)]);
+    let things = things.chain(s.zones_on(m.shown()).map(zone)).chain(bookmarks(m).map(spot));
     let mut tags = Vec::new();
     if row {
         let n = used.len() as f32;
@@ -77,20 +111,67 @@ pub fn layout(s: &State, m: &Monitor, c: &Config, size: (f32, f32)) -> Layout {
 }
 
 /// What a click here is about.
-#[derive(PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Hit {
     Tag(u32),
     Window(u32),
+    Zone(String),
+    Bookmark(u32),
     Canvas,
 }
 
-pub fn hit(s: &State, m: &Monitor, l: &Layout, p: (f32, f32)) -> Option<Hit> {
-    if let Some((n, _)) = l.tags.iter().find(|t| t.1.has(p)) {
-        return Some(Hit::Tag(*n));
+impl Hit {
+    /// uwc's command to go there. (The canvas: `go`.)
+    pub fn command(&self) -> Option<String> {
+        match self {
+            Self::Tag(n) => Some(format!("view {n}")),
+            Self::Window(id) => Some(format!("focus {id}")),
+            Self::Zone(name) => Some(format!("zone goto {name}")),
+            Self::Bookmark(n) => Some(format!("bookmark goto {n}")),
+            Self::Canvas => None,
+        }
+    }
+}
+
+/// The name of a zone, on its corner. (As wide as letters usually are: it is asked without a font at hand.)
+fn label(fit: &Fit, z: &Zone, font: f32) -> Rect {
+    let r = fit.rect(zone(z));
+    Rect::new(r.x, r.y, z.name.chars().count() as f32 * font * 0.62 + 10.0, font * 1.4).cut(&fit.on)
+}
+
+/// The number of a bookmark, in the middle of what it shows.
+fn flag(fit: &Fit, m: &Monitor, b: &Bookmark, font: f32) -> Rect {
+    let ((x, y), size) = (fit.middle(seen(m, b.view)), font * 1.5);
+    Rect::new(x - size / 2.0, y - size / 2.0, size, size).cut(&fit.on)
+}
+
+pub fn hit(s: &State, m: &Monitor, l: &Layout, font: f32, p: (f32, f32)) -> Option<Hit> {
+    if let Some(n) = tag_at(l, p) {
+        return Some(Hit::Tag(n));
+    }
+    if let Some(b) = bookmarks(m).filter(|b| flag(&l.fit, m, b, font).has(p)).last() {
+        return Some(Hit::Bookmark(b.n));
     }
     // (uwc lists windows from the lowest to the highest.)
     let on = s.windows_on(m, m.shown()).filter(|w| l.fit.rect(window(w)).has(p)).last();
-    on.map(|w| Hit::Window(w.id)).or(l.fit.on.has(p).then_some(Hit::Canvas))
+    if let Some(w) = on {
+        return Some(Hit::Window(w.id));
+    }
+    let named = s.zones_on(m.shown()).filter(|z| label(&l.fit, z, font).has(p)).last();
+    named.map(|z| Hit::Zone(z.name.clone())).or(l.fit.on.has(p).then_some(Hit::Canvas))
+}
+
+pub fn tag_at(l: &Layout, p: (f32, f32)) -> Option<u32> {
+    l.tags.iter().find(|t| t.1.has(p)).map(|t| t.0)
+}
+
+/// The places that Tab goes through: windows from left to right, then those with a name or a number.
+pub fn places(s: &State, m: &Monitor) -> Vec<Hit> {
+    let mut windows: Vec<_> = s.windows_on(m, m.shown()).collect();
+    windows.sort_by(|a, b| (a.x, a.y).partial_cmp(&(b.x, b.y)).unwrap_or(std::cmp::Ordering::Equal));
+    let zones = s.zones_on(m.shown()).map(|z| Hit::Zone(z.name.clone()));
+    let windows = windows.into_iter().map(|w| Hit::Window(w.id));
+    windows.chain(zones).chain(bookmarks(m).map(|b| Hit::Bookmark(b.n))).collect()
 }
 
 /// The command that brings this place to the middle of the screen.
@@ -100,24 +181,39 @@ pub fn go(m: &Monitor, fit: &Fit, p: (f32, f32)) -> String {
     format!("panto {} {}", (x - s.w / 2.0).round(), (y - s.h / 2.0).round())
 }
 
-pub fn draw(
-    p: &mut Paper,
-    s: &State,
-    m: &Monitor,
-    c: &Config,
-    uwc: Rgba,
-    size: (f32, f32),
-    fit: Option<Fit>,
-    on: Option<(f32, f32)>,
-) {
+/// The command that moves a window from where it `was` by as much as the pointer went.
+pub fn carry(id: u32, was: (f32, f32), fit: &Fit, from: (f32, f32), to: (f32, f32)) -> String {
+    let ((x0, y0), (x1, y1)) = (fit.canvas(from), fit.canvas(to));
+    format!("move {id} {} {}", (was.0 + x1 - x0).round(), (was.1 + y1 - y0).round())
+}
+
+/// What there is to see besides what uwc says.
+#[derive(Default)]
+pub struct Look<'a> {
+    /// The map stays as it is while something is dragged.
+    pub fit: Option<Fit>,
+    /// Under the pointer, or chosen with the keyboard.
+    pub chosen: Option<Hit>,
+    /// The name of a new zone, while it is typed.
+    pub naming: Option<&'a str>,
+}
+
+pub fn draw(p: &mut Paper, s: &State, m: &Monitor, c: &Config, uwc: Rgba, size: (f32, f32), look: &Look) {
     let color = |n| c.colors.get(n, uwc);
     let all = Rect::new(0.0, 0.0, size.0, size.1);
     p.fill(all, color(Color::Background));
     p.outline(all, c.border, color(Color::Line));
     let mut l = layout(s, m, c, size);
-    l.fit = fit.unwrap_or(l.fit);
-    let hover = on.and_then(|p| hit(s, m, &l, p));
-    let line = c.border.max(1.0);
+    l.fit = look.fit.unwrap_or(l.fit);
+    let (line, font) = (c.border.max(1.0), c.font_size);
+    let ground = |on: Hit| color(if look.chosen.as_ref() == Some(&on) { Color::Line } else { Color::Background });
+    // Under the windows, like on the canvas.
+    for z in s.zones_on(m.shown()) {
+        p.outline(l.fit.rect(zone(z)), line, color(Color::Line));
+        let r = label(&l.fit, z, font);
+        p.fill(r, ground(Hit::Zone(z.name.clone())));
+        p.text(&z.name, Rect { x: r.x + 5.0, w: r.w - 5.0, ..r }, font, color(Color::Dim));
+    }
     for w in s.windows_on(m, m.shown()) {
         let r = l.fit.rect(window(w));
         let edge = match w {
@@ -125,20 +221,29 @@ pub fn draw(
             Window { focused: true, .. } => Color::Accent,
             _ => Color::Dim,
         };
-        p.fill(r, color(if hover == Some(Hit::Window(w.id)) { Color::Line } else { Color::Background }));
+        p.fill(r, ground(Hit::Window(w.id)));
         p.outline(r, line, color(edge));
-        let (inside, high) = (r.inside(6.0), c.font_size * 1.3);
-        if c.canvas.titles && inside.h >= high && inside.w >= c.font_size * 3.0 {
+        let (inside, high) = (r.inside(6.0), font * 1.3);
+        if c.canvas.titles && inside.h >= high && inside.w >= font * 3.0 {
             let name = if w.app_id.is_empty() { &w.title } else { &w.app_id };
-            p.text(name, Rect { h: high, ..inside }, c.font_size, color(Color::Text));
+            p.text(name, Rect { h: high, ..inside }, font, color(Color::Text));
+            if inside.h >= 2.0 * high && *name != w.title {
+                p.text(&w.title, Rect { y: inside.y + high, h: high, ..inside }, font, color(Color::Dim));
+            }
         }
+    }
+    for b in bookmarks(m) {
+        let r = flag(&l.fit, m, b, font);
+        p.fill(r, ground(Hit::Bookmark(b.n)));
+        p.outline(r, line, color(Color::Dim));
+        let n = b.n.to_string();
+        let w = p.width(&n, font);
+        p.text(&n, Rect { x: r.x + (r.w - w) / 2.0, w: w + 1.0, ..r }, font, color(Color::Text));
     }
     p.outline(l.fit.rect(screen(m)), 2.0 * line, color(Color::Text));
     for (n, r) in &l.tags {
         let Some(t) = m.tags.iter().find(|t| t.n == *n) else { continue };
-        if hover == Some(Hit::Tag(*n)) {
-            p.fill(*r, color(Color::Line));
-        }
+        p.fill(*r, ground(Hit::Tag(*n)));
         let windows: Vec<_> = s.windows_on(m, t.bit()).map(window).collect();
         // (Below its name.)
         let (inside, high) = (r.inside(4.0), c.font_size * 1.4);
@@ -163,6 +268,19 @@ pub fn draw(
         let ground = if t.active { Color::Accent } else { Color::Background };
         p.fill(Rect::new(r.x + line, r.y + line, w, size * 1.4).cut(r), color(ground));
         p.text(&label, Rect::new(r.x + line + 4.0, r.y + line, w - 8.0, size * 1.4), size, color(Color::Text));
+    }
+    if let Some(name) = look.naming {
+        let r = Rect::new(PAD, PAD, size.0 - 2.0 * PAD, font * 1.4 + 2.0 * c.padding);
+        p.fill(r, color(Color::Background));
+        p.outline(r, line, color(Color::Accent));
+        let inside = Rect::new(r.x + c.padding, r.y, r.w - 2.0 * c.padding, r.h);
+        let hint = "Name of what the screen shows now: ";
+        let w = p.width(hint, font);
+        p.text(hint, inside, font, color(Color::Dim));
+        let typed = Rect { x: inside.x + w, w: (inside.w - w).max(0.0), ..inside };
+        p.text(name, typed, font, color(Color::Text));
+        let at = (typed.x + p.width(name, font) + 1.0).min(inside.x + inside.w);
+        p.fill(Rect::new(at, r.y + c.padding, 2.0, font * 1.4), color(Color::Text));
     }
 }
 
@@ -189,13 +307,34 @@ mod tests {
         let l = layout(&s, m, &c, (720.0, 440.0));
         let at = |x: f32, y: f32| (l.fit.x + x * l.fit.k, l.fit.y + y * l.fit.k);
         assert_eq!(go(m, &l.fit, at(700.0, 100.0)), "panto 200 -150");
-        assert_eq!(hit(&s, m, &l, at(50.0, 50.0)), Some(Hit::Window(7)));
-        assert_eq!(hit(&s, m, &l, at(300.0, 150.0)), Some(Hit::Window(8)), "the one on top, where it is drawn");
-        assert_eq!(hit(&s, m, &l, at(120.0, 20.0)), Some(Hit::Window(7)), "it is scaled about its middle");
-        assert_eq!(hit(&s, m, &l, at(900.0, 400.0)), Some(Hit::Canvas));
+        assert_eq!(hit(&s, m, &l, 14.0, at(50.0, 50.0)), Some(Hit::Window(7)));
+        assert_eq!(hit(&s, m, &l, 14.0, at(300.0, 150.0)), Some(Hit::Window(8)), "the one on top, where it is drawn");
+        assert_eq!(hit(&s, m, &l, 14.0, at(120.0, 20.0)), Some(Hit::Window(7)), "it is scaled about its middle");
+        assert_eq!(hit(&s, m, &l, 14.0, at(900.0, 400.0)), Some(Hit::Canvas));
         assert_eq!(l.tags.iter().map(|t| t.0).collect::<Vec<_>>(), [1, 2], "not the empty one");
         let r = l.tags[1].1;
-        assert_eq!(hit(&s, m, &l, (r.x + 5.0, r.y + 5.0)), Some(Hit::Tag(2)));
-        assert_eq!(hit(&s, m, &l, (2.0, 2.0)), None);
+        assert_eq!(hit(&s, m, &l, 14.0, (r.x + 5.0, r.y + 5.0)), Some(Hit::Tag(2)));
+        assert_eq!(hit(&s, m, &l, 14.0, (2.0, 2.0)), None);
+    }
+    #[test]
+    fn places_with_a_name_or_a_number() {
+        let (mut s, c) = (state(), Config::default());
+        s.zones = serde_json::from_str(
+            r#"[{"name": "my mail", "tag": 1, "x": -2000, "y": 0, "width": 1000, "height": 500, "saved": true},
+                {"name": "there", "tag": 2, "x": 0, "y": 0, "width": 1000, "height": 500, "saved": false}]"#,
+        )
+        .unwrap();
+        s.monitors[0].tags[0].bookmarks = serde_json::from_str(r#"[{"n": 3, "x": 2000, "y": 0, "zoom": 1}]"#).unwrap();
+        let m = &s.monitors[0];
+        let l = layout(&s, m, &c, (720.0, 440.0));
+        let at = |x: f32, y: f32| (l.fit.x + x * l.fit.k, l.fit.y + y * l.fit.k);
+        let name = at(-2000.0, 0.0);
+        assert_eq!(hit(&s, m, &l, 14.0, (name.0 + 4.0, name.1 + 4.0)), Some(Hit::Zone("my mail".into())));
+        assert_eq!(hit(&s, m, &l, 14.0, at(-1100.0, 400.0)), Some(Hit::Canvas), "only on its name");
+        assert_eq!(hit(&s, m, &l, 14.0, at(2500.0, 250.0)), Some(Hit::Bookmark(3)));
+        let zone = Hit::Zone("my mail".into());
+        assert_eq!(places(&s, m), [Hit::Window(7), Hit::Window(8), zone.clone(), Hit::Bookmark(3)], "of this tag");
+        assert_eq!(zone.command().as_deref(), Some("zone goto my mail"));
+        assert_eq!(carry(7, (10.0, 20.0), &l.fit, at(50.0, 50.0), at(150.0, 40.0)), "move 7 110 10");
     }
 }

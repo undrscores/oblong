@@ -3,6 +3,10 @@ def alice(command):
 
 
 def oblong(what, timeout=60):
-    machine.wait_until_succeeds(alice("oblong state") + f" | jq -e '{what}'", timeout=timeout)
+    try:
+        machine.wait_until_succeeds(alice("oblong state") + f" | jq -e '{what}'", timeout=timeout)
+    except Exception:
+        print("oblong says:", machine.execute(alice("oblong state"))[1])
+        raise
 
 

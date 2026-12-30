@@ -10,6 +10,9 @@ use crate::config::Rgba;
 #[derive(Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct State {
+    pub version: Option<String>,
+    /// Goes up when uwc's commands or its state change; 0 in one that does not say so yet.
+    pub protocol: u32,
     /// The monitor that the pointer is on.
     pub selmon: String,
     pub config_rev: u32,
@@ -19,7 +22,22 @@ pub struct State {
     pub mod_held: Option<bool>,
     pub monitors: Vec<Monitor>,
     pub windows: Vec<Window>,
+    pub zones: Vec<Zone>,
     pub keyboard_layout: Keyboard,
+}
+
+/// A place on the canvas of a tag that has a name.
+#[derive(Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Zone {
+    pub name: String,
+    pub tag: u32,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    /// Made while uwc ran, so it can be taken away; the others are in its config.
+    pub saved: bool,
 }
 
 #[derive(Deserialize, Default, Clone, PartialEq, Debug)]
@@ -56,7 +74,16 @@ pub struct Tag {
     pub active: bool,
     pub occupied: bool,
     pub urgent: bool,
+    pub bookmarks: Vec<Bookmark>,
     pub tiling: Option<Tiling>,
+}
+
+/// A view that was remembered.
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Debug)]
+pub struct Bookmark {
+    pub n: u32,
+    #[serde(flatten)]
+    pub view: Viewport,
 }
 
 #[derive(Deserialize, Default, Clone, PartialEq, Debug)]
@@ -91,9 +118,14 @@ pub struct Keyboard {
     pub count: u32,
 }
 
+/// Of a tag, by its number.
+fn bit(n: u32) -> u32 {
+    1u32.checked_shl(n.saturating_sub(1)).unwrap_or(0)
+}
+
 impl Tag {
     pub fn bit(&self) -> u32 {
-        1u32.checked_shl(self.n.saturating_sub(1)).unwrap_or(0)
+        bit(self.n)
     }
 
     pub fn label(&self) -> String {
@@ -109,6 +141,18 @@ impl Monitor {
 }
 
 impl State {
+    /// What does not work with this uwc, because it is older than what oblong was made for.
+    pub fn missing(&self) -> Option<String> {
+        let mut all = Vec::new();
+        if self.mod_held.is_none() {
+            all.push("holding Mod does not show a hidden bar");
+        }
+        if self.protocol < 1 {
+            all.push("the map has no zones, and HDR is forgotten when uwc's config is read again");
+        }
+        (!all.is_empty()).then(|| all.join("; "))
+    }
+
     pub fn monitor(&self, name: &str) -> Option<&Monitor> {
         self.monitors.iter().find(|m| m.name == name)
     }
@@ -116,6 +160,10 @@ impl State {
     /// The windows that lie on the canvas of a monitor, on any of these tags.
     pub fn windows_on<'a>(&'a self, m: &'a Monitor, tags: u32) -> impl Iterator<Item = &'a Window> {
         self.windows.iter().filter(move |w| w.monitor == m.name && w.tags & tags != 0 && !w.minimized && !w.pinned)
+    }
+
+    pub fn zones_on(&self, tags: u32) -> impl Iterator<Item = &Zone> {
+        self.zones.iter().filter(move |z| bit(z.tag) & tags != 0)
     }
 }
 
@@ -129,10 +177,26 @@ pub struct Uwc {
     unread: Vec<u8>,
 }
 
+fn socket() -> std::io::Result<UnixStream> {
+    UnixStream::connect(std::env::var_os("UWC_SOCKET").ok_or(std::io::Error::other("UWC_SOCKET is not set"))?)
+}
+
+/// Its state, once.
+pub fn now() -> std::io::Result<State> {
+    let mut socket = socket()?;
+    socket.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
+    socket.write_all(b"state\n")?;
+    let mut line = Vec::new();
+    std::io::BufRead::read_until(&mut std::io::BufReader::new(socket), b'\n', &mut line)?;
+    match news(&line) {
+        Some(News::State(s)) => Ok(*s),
+        _ => Err(std::io::Error::other("it gives an answer that is not understood")),
+    }
+}
+
 impl Uwc {
     pub fn connect() -> std::io::Result<Self> {
-        let path = std::env::var_os("UWC_SOCKET").ok_or(std::io::Error::other("UWC_SOCKET is not set"))?;
-        let mut socket = UnixStream::connect(path)?;
+        let mut socket = socket()?;
         socket.write_all(b"subscribe\nget focus-color\n")?;
         socket.set_nonblocking(true)?;
         Ok(Self { socket, unread: Vec::new() })

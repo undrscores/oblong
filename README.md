@@ -60,8 +60,10 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | Mod+V | what you copied: type to find it, Enter copies it again. Delete forgets one, Shift+Delete all |
 | Print | a screenshot: click a window, draw a part, or Enter for the whole monitor. It is saved and copied; a click on the line that says so opens it |
 | Shift+Print, Mod+Print | of this monitor or of the window, at once |
-| Mod+Shift+C, or a click on the zoom | the map of the canvas |
-| on the map | click a window or a place to go there, drag to pan, scroll to zoom; arrows or HJKL pan, 1-9 show a tag, Escape closes |
+| Mod+Shift+C, or a click on the zoom | the map of the canvas: windows, the zones and bookmarks of uwc, and what the screen shows |
+| on the map, with the pointer | click a window, a place or the name of a zone to go there; drag a window to move it, onto a tag to send it there; drag beside the windows, or anywhere with the right button, to move the view; scroll to zoom |
+| on the map, with the keyboard | Tab goes from one to the next and Enter goes there; arrows or HJKL move the view, 1-9 show a tag, Alt+1-9 a bookmark, A shows everything. Z gives what the screen shows now a name: a zone. X takes it away |
+| in every panel | arrows, HJKL or Tab choose, Enter does it, Delete or X takes away, Escape closes. Where text is typed, letters do that with Ctrl |
 
 The keys come from a line in `~/.config/uwc/config.kdl` (on NixOS; elsewhere, the path of the file in this repository).
 With the second line uwc's windows are rectangles too:
@@ -77,7 +79,8 @@ include "/run/current-system/sw/share/oblong/theme.kdl"
 
 After 4 minutes without use the screen is dimmed as a warning, after 5 it is locked, and after 6 it is off; `idle { }` in
 the config changes that. Not while a film asks for it, and not while a fullscreen window shows: uwc does not see a
-gamepad. Before the computer sleeps, and for `loginctl lock-session`, it is locked too.
+gamepad. (To have that for some programs only: `idle { fullscreen true; awake "mpv" "steam_app_*"; }`, which counts their
+windows as use while they are on the screen, fullscreen or not.) Before the computer sleeps, and for `loginctl lock-session`, it is locked too.
 
 `oblong lock` is a process of its own, and returns when the screen is locked. If it crashes it is started again, and uwc
 shows nothing until the password was right. PAM says whether it is, with the rules in `/etc/pam.d/oblong` (the NixOS
@@ -137,10 +140,17 @@ Without these services the lists are not there, and nothing else changes.
   That needs access to `/dev/i2c-*`. On NixOS the module gives it to whoever sits at the computer
   (`programs.oblong.monitorBrightness`); elsewhere, load the module `i2c-dev` and add the udev rule
   `SUBSYSTEM=="i2c-dev", TAG+="uaccess"` in a file before `73-seat-late.rules`.
-- **In HDR mode** most monitors lock theirs; there it is how bright white is, which uwc does. HDR and its brightness are as
-  uwc's config says again after its next reload or start.
+- **In HDR mode** most monitors lock theirs; there it is how bright white is, which uwc does. oblong remembers what you
+  chose for the next time you log in, until you write another `hdr-white` in uwc's config.
 
-The night light is off unless you turn it on, or give it a schedule: `night { schedule "21:00" "7:00"; }`.
+The night light is off unless you turn it on, or give it a schedule: `night { schedule "21:00" "7:00"; }`. In HDR mode uwc
+makes the picture warmer itself, because the video card's color ramps would spoil its light.
+
+## When something does not work
+
+`oblong doctor` looks at what is there on your computer (uwc and its version, PAM, polkit, the sound server, NetworkManager,
+BlueZ, access to the monitor's brightness, who shows notifications) and says what does not work without it. What is missing
+costs only that one thing: the rest goes on. What oblong itself has to say is in `journalctl --user -u oblong`.
 
 ## Make it yours
 

@@ -21,7 +21,7 @@ pub struct App {
     pub desktops: String,
 }
 
-fn dir(variable: &str, home: &str) -> Option<PathBuf> {
+pub fn dir(variable: &str, home: &str) -> Option<PathBuf> {
     let set = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     set(variable).or_else(|| Some(set("HOME")?.join(home)))
 }
@@ -229,12 +229,16 @@ impl Used {
         self.apps.insert(id.into(), (worth, now()));
         let Some(file) = &self.file else { return };
         let text: String = self.apps.iter().map(|(id, (n, last))| format!("{n:.3} {last} {id}\n")).collect();
-        // A new file that takes the place of the old one: never half of one.
-        let new = file.with_extension("new");
-        let done = file.parent().map_or(Ok(()), std::fs::create_dir_all);
-        if let Err(e) = done.and_then(|()| std::fs::write(&new, text)).and_then(|()| std::fs::rename(&new, file)) {
-            eprintln!("oblong: {}: {e}", file.display());
-        }
+        write(file, &text);
+    }
+}
+
+/// Something to remember. A new file takes the place of the old one: there is never half of one.
+pub fn write(file: &Path, text: &str) {
+    let new = file.with_extension("new");
+    let done = file.parent().map_or(Ok(()), std::fs::create_dir_all);
+    if let Err(e) = done.and_then(|()| std::fs::write(&new, text)).and_then(|()| std::fs::rename(&new, file)) {
+        eprintln!("oblong: {}: {e}", file.display());
     }
 }
 

@@ -22,7 +22,7 @@ program. It is made to be tinkered with, and looks good untouched.
 | | | |
 |---|---|---|
 | 1 | **Bar**: tags, title, clock, zoom, layout, keyboard, and your own commands; always there, or only while Mod is held, at the edge of the screen and after a tag switch | done |
-| | **Canvas**: a map of the windows on every tag; click, drag, zoom, keys | done |
+| | **Canvas**: a map of the windows on every tag, with uwc's zones and bookmarks; click, drag windows and the view, zoom, keys | done |
 | 2 | **Launcher** for applications: by name or what they do, those used most first | done |
 | 3 | **Volume** (and which speakers and microphone), **brightness** (the monitor's own; in HDR uwc's `hdr-white`), **HDR** on and off, **night light**: a panel with sliders, and one that shows after a key | done |
 | 4 | **Notifications**, a list of the missed ones, do not disturb | done |

@@ -109,6 +109,7 @@ idle {                          // when nobody uses the computer for this long; 
     lock "5m"
     screen-off "6m"
     fullscreen false            // also while a fullscreen window shows: a game, a film
+    awake                       // programs whose windows count as use while they are on the screen: awake "mpv" "steam_app_*"
     lock-before-sleep true      // when a command or a laptop's lid makes the computer sleep: oblong never does
 }
 

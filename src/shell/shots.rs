@@ -159,10 +159,10 @@ impl Shell {
         self.shots.open.is_some()
     }
 
-    pub(super) fn shot_key(&mut self, key: Keysym) {
+    pub(super) fn shot_key(&mut self, key: Key) {
         match key {
-            Keysym::Escape => self.shots.open = None,
-            Keysym::Return | Keysym::KP_Enter | Keysym::space => {
+            Key::Close => self.shots.open = None,
+            Key::Choose => {
                 let on = self.at.as_ref().filter(|a| a.kind == Kind::Shot).map_or(&self.state.selmon, |a| &a.output);
                 let open = self.shots.open.take();
                 let all = open.map(|o| o.all).unwrap_or_default();

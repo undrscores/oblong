@@ -35,7 +35,7 @@ impl Shell {
         let (c, idle) = (&self.config.idle, &mut self.idle);
         idle.before_sleep.store(c.before_sleep, Ordering::Relaxed);
         let mut wanted = Vec::new();
-        if c.fullscreen || !in_use(&self.state) {
+        if !in_use(&self.state, c) {
             let all = [(What::Dim, c.dim), (What::Lock, c.lock), (What::ScreenOff, c.screen_off)];
             wanted.extend(all.into_iter().filter_map(|(what, after)| Some((what, after?))));
         }
@@ -86,11 +86,29 @@ impl Shell {
     }
 }
 
-/// A game or a film fills a screen. Not all of them say so, and a gamepad is not seen by uwc.
-fn in_use(s: &State) -> bool {
-    s.windows.iter().any(|w| {
-        w.fullscreen && !w.minimized && s.monitor(&w.monitor).is_some_and(|m| w.pinned || m.shown() & w.tags != 0)
+/// A game or a film fills a screen. Not all of them say so, and a gamepad is not seen by uwc. Or a program that the
+/// config names is to be seen.
+fn in_use(s: &State, c: &crate::config::Idle) -> bool {
+    s.windows.iter().filter(|w| !w.minimized).any(|w| {
+        let named = || c.awake.iter().any(|a| fits(a, &w.app_id));
+        let Some(m) = s.monitor(&w.monitor).filter(|_| w.fullscreen && !c.fullscreen || named()) else { return false };
+        // (Fullscreen it is on the screen, wherever the view is.)
+        w.pinned || m.shown() & w.tags != 0 && (w.fullscreen || map::shows(m, w))
     })
+}
+
+/// A `*` stands for anything.
+fn fits(wanted: &str, name: &str) -> bool {
+    let (wanted, name) = (wanted.to_lowercase(), name.to_lowercase());
+    let mut parts = wanted.split('*');
+    let Some(mut rest) = parts.next().and_then(|first| name.strip_prefix(first)) else { return false };
+    let mut parts: Vec<_> = parts.collect();
+    let Some(last) = parts.pop() else { return rest.is_empty() };
+    for p in parts {
+        let Some(i) = rest.find(p) else { return false };
+        rest = &rest[i + p.len()..];
+    }
+    rest.ends_with(last)
 }
 
 impl Dispatch<ExtIdleNotificationV1, What> for Shell {
@@ -122,16 +140,34 @@ mod tests {
 
     #[test]
     fn a_game_is_use() {
-        let with = |window: &str| {
+        let state = |window: &str| -> State {
             let s = format!(
-                r#"{{"monitors": [{{"name": "A", "tags": [{{"n": 1, "active": true}}, {{"n": 2, "active": false}}]}}],
+                r#"{{"monitors": [{{"name": "A", "width": 100, "height": 100,
+                    "viewport": {{"x": 0, "y": 0, "zoom": 1}}, "tags": [{{"n": 1, "active": true}}, {{"n": 2, "active": false}}]}}],
                 "windows": [{{"id": 1, "monitor": "A", {window}}}]}}"#
             );
-            in_use(&serde_json::from_str(&s).unwrap())
+            serde_json::from_str(&s).unwrap()
         };
+        let mut c = Config::default().idle;
+        let with = |window: &str| in_use(&state(window), &c);
         assert!(with(r#""tags": 1, "fullscreen": true"#));
         assert!(!with(r#""tags": 1, "fullscreen": false"#));
         assert!(!with(r#""tags": 2, "fullscreen": true"#), "on a tag that does not show");
         assert!(!with(r#""tags": 1, "fullscreen": true, "minimized": true"#));
+        (c.fullscreen, c.awake) = (true, vec!["steam_app_*".into()]);
+        let with = |window: &str| in_use(&state(window), &c);
+        assert!(!with(r#""tags": 1, "fullscreen": true"#));
+        let game = r#""tags": 1, "width": 50, "height": 50, "scale": 1, "app_id": "steam_app_7""#;
+        assert!(with(&format!(r#"{game}, "x": 90, "y": 0"#)));
+        assert!(!with(&format!(r#"{game}, "x": 110, "y": 0"#)), "beside the screen");
+    }
+
+    #[test]
+    fn names_with_stars() {
+        assert!(fits("mpv", "MPV") && !fits("mpv", "mpv2") && !fits("mpv", "xmpv"));
+        assert!(
+            fits("*", "") && fits("steam_app_*", "steam_app_1") && fits("*.mpv", "io.mpv") && fits("a*b*c", "a1b2c")
+        );
+        assert!(!fits("a*b*c", "a1c") && !fits("ab*bc", "abc"));
     }
 }

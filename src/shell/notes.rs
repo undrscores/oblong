@@ -267,30 +267,21 @@ impl Shell {
         }
     }
 
-    pub(super) fn inbox_key(&mut self, key: Keysym) {
+    pub(super) fn inbox_key(&mut self, e: Keysym) {
         self.touch();
         let n = self.notices.notes.all.len();
         let chosen = self.chosen_note();
         let Some(i) = &mut self.notices.inbox else { return };
-        match key {
-            Keysym::Escape => self.notices.inbox = None,
-            Keysym::Up | Keysym::k | Keysym::ISO_Left_Tab => i.at = i.at.saturating_sub(1),
-            Keysym::Down | Keysym::j | Keysym::Tab => i.at = (i.at + 1).min(n.saturating_sub(1)),
-            Keysym::Home => i.at = 0,
-            Keysym::End => i.at = n.saturating_sub(1),
-            Keysym::Return | Keysym::KP_Enter => {
-                if let Some(id) = chosen {
-                    self.open(id, Kind::Inbox);
-                    self.notices.inbox = None;
-                }
+        match (key(e, self.modifiers, false), chosen) {
+            (Some(Key::Close), _) => self.notices.inbox = None,
+            (Some(Key::Choose), Some(id)) => {
+                self.open(id, Kind::Inbox);
+                self.notices.inbox = None;
             }
-            Keysym::Delete | Keysym::BackSpace | Keysym::x => {
-                if let Some(id) = chosen {
-                    self.drop_note(id);
-                }
-            }
-            Keysym::c => self.note_hit(Some(Hit::Clear), true, Kind::Inbox),
-            Keysym::d => self.set_quiet(None),
+            (Some(Key::Remove), Some(id)) => self.drop_note(id),
+            (Some(k), _) => i.at = step(i.at, n, k).unwrap_or(i.at),
+            _ if e == Keysym::c => self.note_hit(Some(Hit::Clear), true, Kind::Inbox),
+            _ if e == Keysym::d => self.set_quiet(None),
             _ => (),
         }
     }

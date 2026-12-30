@@ -3,6 +3,7 @@
 //! `turn` runs after everything that happened. It works out which panels there should be, makes and drops them, and
 //! draws those that look different. Nothing else decides about that, so nothing can be forgotten.
 
+mod canvas;
 mod clips;
 mod idle;
 mod levels;
@@ -38,13 +39,15 @@ use crate::config::{Color, Config, Rgba};
 use crate::controls;
 use crate::draw::{Fonts, Rect};
 use crate::ipc::Request;
+use crate::keys::{key, step, Key};
 use crate::launcher::{self, Launcher, Then};
 use crate::light::Ask;
-use crate::map::{self, Fit, Hit};
+use crate::map;
 use crate::night::Night;
 use crate::panel::{Kind, Maker, Panel, Place};
 use crate::sound::{Side, Sound};
-use crate::uwc::{News, State, Uwc};
+use crate::uwc::{Monitor, News, State, Uwc};
+use crate::white::Whites;
 pub use lists::Click;
 pub use notes::Ticket;
 pub use shots::Of;
@@ -54,6 +57,8 @@ const LEAVE: Duration = Duration::from_millis(400);
 const MESSAGE: Duration = Duration::from_secs(12);
 /// The bar's contents move by one step in this time (`shift`).
 const STEP: u64 = 120;
+/// For uwc: what stands for the screen while a part of it is chosen has to be there at once, and to be gone at once.
+const FROZEN: &str = r#"rule { match namespace="oblong-shot"; layer-ms 0 }"#;
 /// One step of a wheel. A touchpad sends many small ones.
 const NOTCH: f64 = 15.0;
 
@@ -70,20 +75,6 @@ struct Custom {
     asked: Option<Instant>,
     busy: bool,
     run: String,
-}
-
-/// A press on the map that has not ended yet.
-struct Drag {
-    fit: Fit,
-    from: (f32, f32),
-    hit: Option<Hit>,
-    moved: bool,
-}
-
-struct Map {
-    output: String,
-    used: Instant,
-    drag: Option<Drag>,
 }
 
 /// A line at the top of the screen.
@@ -140,7 +131,7 @@ pub struct Shell {
     contents: HashMap<String, (Contents, f32)>,
     custom: HashMap<String, Custom>,
     printed: HashMap<String, String>,
-    map: Option<Map>,
+    map: Option<canvas::Map>,
     search: Option<Search>,
     message: Option<Message>,
     controls: Option<levels::Controls>,
@@ -167,6 +158,9 @@ pub struct Shell {
     ask_light: mpsc::Sender<Ask>,
     /// How bright every monitor is, or why that is not known.
     lights: HashMap<String, Result<f32, String>>,
+    /// The same in HDR mode, and when to write that down.
+    whites: Whites,
+    whites_due: Option<Instant>,
     pub night: Night,
     /// It is on: for whom it is drawn.
     night_on: bool,
@@ -246,6 +240,8 @@ impl Shell {
             sound_wait: Duration::ZERO,
             ask_light,
             lights: HashMap::new(),
+            whites: Whites::read(),
+            whites_due: None,
             night: Night::default(),
             night_on: false,
             scrolled: 0.0,
@@ -313,8 +309,14 @@ impl Shell {
                 }
             }
             News::State(new) => {
-                if new.config_rev != self.state.config_rev {
+                let first = self.state.monitors.is_empty();
+                if first {
+                    self.meet(&new);
+                }
+                if new.config_rev != self.state.config_rev || first {
                     self.uwc.send("get focus-color");
+                    // (It is gone when uwc has read its config again. An older uwc does not know it, and says no.)
+                    self.uwc.send(FROZEN);
                 }
                 match (new.mod_held == Some(true), self.held) {
                     (true, None) => self.held = Some(Instant::now()),
@@ -333,12 +335,25 @@ impl Shell {
                     self.dirty(Kind::Controls);
                     self.dirty(Kind::Level);
                     self.state = *new;
+                    self.whites_again();
                     if others {
                         self.lights.clear();
                         self.look();
                     }
                 }
             }
+        }
+    }
+
+    /// The first that uwc says: whether it is one that this oblong can work with.
+    fn meet(&mut self, uwc: &State) {
+        let version = uwc.version.as_deref().unwrap_or("?");
+        eprintln!("oblong: uwc {version}, protocol {}", uwc.protocol);
+        if let Some(what) = uwc.missing() {
+            self.say(format!("uwc is older than this oblong: {what}"));
+        }
+        if let Err(e) = crate::pam::service() {
+            self.say(format!("the screen cannot be locked: {e}"));
         }
     }
 
@@ -415,7 +430,7 @@ impl Shell {
                 });
                 let v = serde_json::json!({ "panels": panels.collect::<Vec<_>>(), "config_error": self.broken,
                     "levels": self.levels_json(), "notifications": self.notes_json(), "quiet": self.notices.notes.quiet,
-                    "list": self.list_json(), "polkit": self.polkit, "password": self.password_json(), "power": self.power.as_ref().map(|m| self.config.power.show.get(m.at)) });
+                    "list": self.list_json(), "map": self.map_json(), "polkit": self.polkit, "password": self.password_json(), "power": self.power.as_ref().map(|m| self.config.power.show.get(m.at)) });
                 return Ok(format!("{v}\n"));
             }
         }
@@ -513,14 +528,6 @@ impl Shell {
         self.panels.iter_mut().filter(|p| p.kind == kind).for_each(|p| p.dirty = true);
     }
 
-    fn toggle_map(&mut self, output: &str) {
-        let was = self.map.take();
-        self.close_all();
-        if was.is_none() {
-            self.map = Some(Map { output: output.into(), used: Instant::now(), drag: None });
-        }
-    }
-
     /// Of the panels that have the keyboard there is one at a time.
     fn close_all(&mut self) {
         (self.map, self.search, self.controls, self.notices.inbox) = (None, None, None, None);
@@ -581,18 +588,8 @@ impl Shell {
                 Kind::Inbox => self.inbox_moved(p),
                 Kind::Power => self.power_moved(p),
                 Kind::List => self.list_moved(p),
+                Kind::Canvas => self.map_moved(p),
                 _ => (),
-            }
-        }
-        let Some(at) = self.at.clone().filter(|a| a.kind == Kind::Canvas) else { return };
-        let Some(map) = &mut self.map else { return };
-        map.used = Instant::now();
-        let Some(drag) = &mut map.drag else { return };
-        let far = (at.p.0 - drag.from.0).abs().max((at.p.1 - drag.from.1).abs());
-        drag.moved |= far > 4.0;
-        if drag.moved && !matches!(drag.hit, Some(Hit::Tag(_)) | None) {
-            if let Some(m) = self.state.monitor(&map.output) {
-                self.uwc.send(&map::go(m, &drag.fit, at.p));
             }
         }
     }
@@ -619,31 +616,7 @@ impl Shell {
                     self.searched(then);
                 }
             }
-            Kind::Canvas if left => {
-                let Some(m) = self.state.monitor(&at.output) else { return };
-                let size = (self.config.canvas.width, self.config.canvas.height);
-                let Some(map) = &mut self.map else { return };
-                if down {
-                    let l = map::layout(&self.state, m, &self.config, size);
-                    let hit = map::hit(&self.state, m, &l, at.p);
-                    map.drag = Some(Drag { fit: l.fit, from: at.p, hit, moved: false });
-                    return;
-                }
-                let Some(drag) = map.drag.take().filter(|d| !d.moved) else {
-                    // The map fits itself around the windows again.
-                    self.redraw();
-                    return;
-                };
-                match drag.hit {
-                    Some(Hit::Window(id)) => {
-                        self.uwc.send(&format!("focus {id}"));
-                        self.map = None;
-                    }
-                    Some(Hit::Tag(n)) => self.uwc.send(&format!("view {n}")),
-                    Some(Hit::Canvas) => self.uwc.send(&map::go(m, &drag.fit, at.p)),
-                    None => (),
-                }
-            }
+            Kind::Canvas if left || right => self.map_button(&at.output, at.p, left, down),
             _ => (),
         }
     }
@@ -709,44 +682,29 @@ impl Shell {
         if !self.questions.is_empty() {
             return self.password_key(e);
         }
+        let (pressed, k) = (e.keysym, key(e.keysym, self.modifiers, false));
         if self.shot_open() {
-            return self.shot_key(e.keysym);
+            return k.map_or((), |k| self.shot_key(k));
         }
         if let Some(s) = &mut self.search {
             s.used = Instant::now();
             let then = s.it.key(e, self.modifiers, self.config.launcher.lines);
             return self.searched(then);
         }
-        let key = e.keysym;
         if self.controls.is_some() {
-            return self.controls_key(key);
+            return k.map_or((), |k| self.controls_key(k));
         }
         if self.notices.inbox.is_some() {
-            return self.inbox_key(key);
+            return self.inbox_key(pressed);
         }
         if self.power.is_some() {
-            return self.power_key(key);
+            return k.map_or((), |k| self.power_key(k));
         }
         if self.panels.iter().any(|p| p.kind == Kind::List) {
             return self.list_key(e);
         }
-        let Some(map) = &mut self.map else { return };
-        map.used = Instant::now();
-        let digit = key.key_char().and_then(|c| c.to_digit(10)).filter(|n| *n > 0);
-        let step = |x: i32, y: i32| Some(format!("pan {} {}", x * 200, y * 200));
-        let command = match key {
-            Keysym::Escape | Keysym::Return | Keysym::KP_Enter => {
-                self.map = None;
-                None
-            }
-            Keysym::Left | Keysym::h => step(-1, 0),
-            Keysym::Right | Keysym::l => step(1, 0),
-            Keysym::Up | Keysym::k => step(0, -1),
-            Keysym::Down | Keysym::j => step(0, 1),
-            _ => digit.map(|n| format!("view {n}")),
-        };
-        if let Some(c) = command {
-            self.uwc.send(&c);
+        if self.map.is_some() {
+            self.map_key(e);
         }
     }
 
@@ -950,6 +908,14 @@ impl Shell {
                 wake.at(t);
             }
         }
+        if let Some(t) = self.whites_due {
+            if t <= now {
+                self.whites_due = None;
+                self.whites.write();
+            } else {
+                wake.at(t);
+            }
+        }
         self.listen(now, &mut wake);
         self.turn_night(qh, &mut wake);
         self.turn_idle();
@@ -1025,8 +991,8 @@ impl Shell {
                     }
                 }
                 (Kind::Canvas, Some(m)) => {
-                    let fit = map.as_ref().and_then(|m| m.drag.as_ref()).filter(|d| d.moved).map(|d| d.fit);
-                    map::draw(paper, state, m, config, accent, size, fit, on);
+                    let look = map.as_ref().map(|it| it.look(state, m, config, size, on)).unwrap_or_default();
+                    map::draw(paper, state, m, config, accent, size, &look);
                 }
                 (Kind::Launcher, _) => {
                     if let Some(s) = search {

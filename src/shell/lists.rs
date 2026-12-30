@@ -531,12 +531,13 @@ impl Shell {
             self.lists.asked = None;
             return;
         }
-        if let What::Clipboard(typed) = &mut l.what {
+        let typing = matches!(l.what, What::Clipboard(_));
+        let k = key(e.keysym, held, typing);
+        if let (What::Clipboard(typed), None) = (&mut l.what, k) {
             let was = typed.clone();
             match e.keysym {
                 Keysym::BackSpace => drop(typed.pop()),
                 Keysym::u if held.ctrl => typed.clear(),
-                Keysym::Delete if held.shift => return self.clips.clear(),
                 _ if held.ctrl || held.alt || held.logo => (),
                 _ => typed.extend(e.utf8.iter().flat_map(|t| t.chars()).filter(|c| !c.is_control())),
             }
@@ -549,17 +550,25 @@ impl Shell {
         let mut go = |at: usize| {
             (l.at, l.chosen, l.moved) = (at, acts.get(at).cloned().unwrap_or(Act::Nothing), true);
         };
-        match e.keysym {
-            Keysym::Escape => self.close_list(),
-            Keysym::Up | Keysym::k | Keysym::ISO_Left_Tab => go(view.step(was, -1)),
-            Keysym::Down | Keysym::j | Keysym::Tab => go(view.step(was, 1)),
-            Keysym::Home => go(view.step(acts.len().saturating_sub(1), 1)),
-            Keysym::End => go(view.step(0, -1)),
-            Keysym::Return | Keysym::KP_Enter | Keysym::space => self.list_choose(false),
-            Keysym::Right | Keysym::l | Keysym::Menu => self.list_choose(true),
-            Keysym::Left | Keysym::h | Keysym::BackSpace => self.list_back(),
-            Keysym::Delete | Keysym::x => self.list_forget(),
-            _ => (),
+        let last = acts.len().saturating_sub(1);
+        let lines = self.config.lists.lines;
+        match k {
+            Some(Key::Close) => self.close_list(),
+            Some(Key::Previous) => go(view.step(was, -1)),
+            Some(Key::Next) => go(view.step(was, 1)),
+            // (Not onto a line between others.)
+            Some(Key::Up) => go(view.step(was.saturating_sub(lines) + 1, -1)),
+            Some(Key::Down) => go(view.step((was + lines).min(last + 1).max(1) - 1, 1)),
+            Some(Key::First) => go(view.step(last, 1)),
+            Some(Key::Last) => go(view.step(0, -1)),
+            Some(Key::Choose) => self.list_choose(false),
+            Some(Key::Right) => self.list_choose(true),
+            Some(Key::Left) => self.list_back(),
+            Some(Key::Remove) if typing && held.shift => self.clips.clear(),
+            Some(Key::Remove) => self.list_forget(),
+            None if e.keysym == Keysym::Menu => self.list_choose(true),
+            None if e.keysym == Keysym::BackSpace => self.list_back(),
+            None => (),
         }
     }
 

@@ -8,11 +8,13 @@ mod bus;
 mod clipboard;
 mod config;
 mod controls;
+mod doctor;
 mod draw;
 mod entry;
 mod greet;
 mod ipc;
 mod kdl;
+mod keys;
 mod launcher;
 mod light;
 mod list;
@@ -34,6 +36,7 @@ mod tray;
 mod uwc;
 mod watch;
 mod wayland;
+mod white;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -43,6 +46,7 @@ const HELP: &str = "oblong: a desktop shell for uwc
   oblong                    start it
   oblong -c FILE            with this config instead of ~/.config/oblong/config.kdl
   oblong -t [-c FILE]       only say whether the config is right
+  oblong doctor             look what is missing on this computer, and what does not work without it
   oblong --version
 
   To the oblong that runs:
@@ -92,6 +96,9 @@ fn start(args: &[String]) -> Result<ExitCode, String> {
                     Some(a) => return Err(format!("`lock` takes no `{a}`")),
                 }
                 return done;
+            }
+            "doctor" | "--check" => {
+                return Ok(if doctor::run(file.as_deref()) { ExitCode::SUCCESS } else { ExitCode::FAILURE });
             }
             "greet" => {
                 let file = file.filter(|_| args.iter().any(|a| a == "-c")).unwrap_or(greet::CONFIG.into());
