@@ -90,7 +90,7 @@ testers.runNixOSTest {
 
     def rows():
         found = json.loads(machine.succeed(alice("oblong state")))["list"]
-        names = [r.get("text") or "" for r in found["rows"]]
+        names = [(r or {}).get("text") or "" for r in found["rows"]]
         return names, found["at"]
 
     def choose(text):
