@@ -846,7 +846,8 @@ def lists():
     rows = lambda: [r and r["text"] for r in (state() or {"rows": []})["rows"]]
     row = lambda text: next((r for r in (state() or {"rows": []})["rows"] if r and r["text"] == text), None)
     note = lambda: (state() or {}).get("note")
-    chosen = lambda: (rows() or [None])[state()["at"]]
+    # (Asked once: the list can change between two questions.)
+    chosen = lambda: (r := s["rows"][s["at"]]) and r["text"] if (s := state()) and s["rows"] else None
     press = lambda c: (key(c, True), key(c, False))
     up, down, enter, right, left, delete = 103, 108, 28, 106, 105, 111
     def choose(text):
