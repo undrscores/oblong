@@ -303,8 +303,8 @@ fn words_at(text: &str, start: usize, end: usize) -> (String, String) {
     (beside, above.join(" "))
 }
 
-/// Every setting of oblong, as it is with this config.
-pub fn oblong(text: &str) -> Vec<Item> {
+/// Every setting of oblong, as it is with this config and that of the system under it.
+pub fn oblong(text: &str, system: &str) -> Vec<Item> {
     let mut all = Vec::new();
     let nodes = kdl::parse(DEFAULTS).unwrap_or_default();
     for n in &nodes {
@@ -319,7 +319,7 @@ pub fn oblong(text: &str) -> Vec<Item> {
                     _ => 10.0,
                 };
             }
-            let default = edit::get(DEFAULTS, &w).unwrap_or_default();
+            let default = edit::get(system, &w).or_else(|| edit::get(DEFAULTS, &w)).unwrap_or_default();
             let value = edit::get(text, &w).unwrap_or_else(|| default.clone());
             // (A flag may stand there without a value.)
             let value = if kind == Kind::Flag && value.is_empty() { "true".into() } else { value };
@@ -603,7 +603,7 @@ mod tests {
 
     #[test]
     fn oblongs_own() {
-        let all = oblong("bar { height 40; clock { format \"%H\"; } }\nidle { fullscreen; }");
+        let all = oblong("bar { height 40; clock { format \"%H\"; } }\nidle { fullscreen; }", "");
         let height = find(&all, &["bar", "height"]);
         assert_eq!((height.value.as_str(), height.default.as_str(), height.changed()), ("40", "28", true));
         assert_eq!(height.kind, Kind::Number { min: 8.0, max: 400.0, step: 1.0 });

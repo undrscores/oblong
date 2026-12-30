@@ -24,9 +24,21 @@ uwc.nixosModules.default
 oblong.nixosModules.default
 {
   programs.uwc.enable = true;
-  programs.oblong.enable = true;   # starts it with uwc
+  programs.oblong.enable = true;   # starts it with uwc, and gives uwc its keys
+
+  # All of this can stay away. The words are those of ~/.config/oblong/config.kdl and
+  # ~/.config/uwc/config.kdl, which go over it: use either, or both.
+  programs.oblong.theme = true;    # the canvas and uwc's windows look like oblong
+  programs.oblong.config = ''
+    font "Inter" size=14
+  '';
+  programs.uwc.config = ''
+    monitor "DP-1" { mode 3440 1440 175; }
+  '';
 }
 ```
+
+A mistake in one of the two stops `nixos-rebuild`, and what runs takes a new one over at once.
 
 `nix flake update oblong` then updates both. (With an input of its own for uwc, `inputs.oblong.inputs.uwc.follows = "uwc";`,
 update the two together.) It is a systemd service: `systemctl --user restart oblong`, `journalctl --user -u oblong`.
@@ -74,12 +86,13 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 
 ![The map of the canvas](docs/canvas.png)
 
-The keys come from a line in `~/.config/uwc/config.kdl` (on NixOS; elsewhere, the path of the file in this repository).
-With the second line the canvas and uwc's windows look like oblong too, black with thin lines:
+On NixOS uwc has these keys by itself; what you bind in `~/.config/uwc/config.kdl` with `binds defaults=true { }` goes over
+them. Elsewhere they come from a line in that file. With the second line the canvas and uwc's windows look like oblong
+too, black with thin lines:
 
 ```kdl
-include "/run/current-system/sw/share/oblong/binds.kdl"
-include "/run/current-system/sw/share/oblong/theme.kdl"
+include "/path/to/oblong/binds.kdl"
+include "/path/to/oblong/theme.kdl"
 ```
 
 `oblong --help` has the commands behind the keys.
@@ -127,8 +140,8 @@ programs.oblong.greeter.uwcConfig = ''
 ```
 
 Type your password and Enter. With more users or sessions, Up and Down choose the user and Tab the session; it remembers
-both. F11 restarts the computer and F12 turns it off. `programs.oblong.greeter.config` is how it looks, in the words of
-[config.def.kdl](config.def.kdl): it cannot read what is in your home. Should it ever fail: log in on another console
+both. F11 restarts the computer and F12 turns it off. It looks as `programs.oblong.config` says, and
+`programs.oblong.greeter.config` is for what has to be different there: it cannot read what is in your home. Should it ever fail: log in on another console
 (Ctrl+Alt+F3), or start the previous generation from the boot menu.
 
 Elsewhere, in `/etc/greetd/config.toml`: `command = "systemd-cat oblong greet"`, with `oblong` and `uwc` in the `PATH`,
@@ -205,7 +218,8 @@ costs only that one thing: the rest goes on. What oblong itself has to say is in
 When oblong itself is started again (`systemctl --user restart oblong`, after an update), the programs that you started
 stay, and so do timers, staying awake, do not disturb, the notifications that you missed and a film that is being made.
 
-`~/.config/oblong/config.kdl` is read again when you save it; [config.def.kdl](config.def.kdl) has every option.
+`~/.config/oblong/config.kdl` is read again when you save it; [config.def.kdl](config.def.kdl) has every option. What it does
+not say comes from `/etc/xdg/oblong/config.kdl`, if that is there.
 
 ```kdl
 colors { accent "#ff8800"; }

@@ -3,6 +3,7 @@
 oblong:
 {
   config,
+  options,
   lib,
   pkgs,
   ...
@@ -10,6 +11,13 @@ oblong:
 let
   cfg = config.programs.oblong;
   login = cfg.greeter;
+  # With a mistake in it there is no new system, instead of one that says so at the login.
+  checked =
+    name: text:
+    pkgs.writeTextFile {
+      inherit name text;
+      checkPhase = "${lib.getExe cfg.package} -t -c $target";
+    };
 in
 {
   options.programs.oblong = {
@@ -22,6 +30,34 @@ in
       };
       defaultText = lib.literalMD "oblong from this repository, built with your nixpkgs";
       description = "The oblong to use.";
+    };
+
+    config = lib.mkOption {
+      type = lib.types.lines;
+      default = "";
+      example = ''
+        font "Inter" size=14
+        bar { position "bottom"; }
+      '';
+      description = ''
+        The config for everybody, the login screen too, as in {file}`~/.config/oblong/config.kdl`, which goes over it. A
+        mistake in it stops the build. An oblong that runs has the new one at once.
+      '';
+    };
+
+    keys = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Whether uwc has the keys of oblong ({file}`share/oblong/binds.kdl`): those in your own config go over them. Needs
+        uwc's module.
+      '';
+    };
+
+    theme = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Whether the canvas and the windows of uwc look like oblong ({file}`share/oblong/theme.kdl`).";
     };
 
     autoStart = lib.mkOption {
@@ -61,7 +97,9 @@ in
         lock { size 96; }
         greeter { users "me"; }
       '';
-      description = "How it looks, as in {file}`~/.config/oblong/config.kdl`: it cannot read yours.";
+      description = ''
+        What is different there from {option}`programs.oblong.config`. (It cannot read what is in your home.)
+      '';
     };
 
     uwcConfig = lib.mkOption {
@@ -76,6 +114,19 @@ in
   };
 
   config = lib.mkMerge [
+    (lib.mkIf (cfg.config != "") {
+      environment.etc."xdg/oblong/config.kdl".source = checked "oblong-config.kdl" cfg.config;
+    })
+    # (Its module may not be there, or be one from before it had this.)
+    (lib.optionalAttrs (options ? programs.uwc.config) {
+      programs.uwc.config = lib.mkIf cfg.enable (
+        lib.mkBefore (
+          lib.concatMapStrings (name: "include \"${cfg.package}/share/oblong/${name}.kdl\"\n") (
+            lib.optional cfg.keys "binds" ++ lib.optional cfg.theme "theme"
+          )
+        )
+      );
+    })
     (lib.mkIf login.enable {
       services.greetd = {
         enable = true;
@@ -88,7 +139,7 @@ in
         ];
       };
       environment.etc = {
-        "oblong/greeter.kdl".text = login.config;
+        "oblong/greeter.kdl".source = checked "oblong-greeter.kdl" login.config;
         "oblong/greeter-uwc.kdl".text = login.uwcConfig;
       };
       # Who logged in last.

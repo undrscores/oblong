@@ -5,9 +5,15 @@ testers.runNixOSTest {
   name = "oblong";
 
   nodes.machine =
-    { pkgs, ... }:
+    { lib, pkgs, ... }:
     {
       imports = modules ++ [ ./machine.nix ];
+      programs.oblong.config = "bar { height 30; }";
+      # What `nixos-rebuild switch` does with a session that runs.
+      specialisation.other.configuration = {
+        programs.oblong.config = lib.mkForce "bar { height 36; }";
+        programs.uwc.config = "options { border-width 5; }";
+      };
       security.polkit.enablePkexecWrapper = true; # for the test's program that asks for rights
       services.pipewire = {
         enable = true;
@@ -40,6 +46,14 @@ testers.runNixOSTest {
     machine.succeed(alice("uwc msg binds") + " | grep -q close-window")
     # And windows are rectangles.
     machine.succeed(alice("uwc msg get corner-radius") + " | grep -w 0")
+
+    # The config of the system, and another one.
+    height = lambda px: oblong(f'.config_error == null and (.panels | any(.panel == "bar" and .height == {px}))')
+    height(30)
+    print(machine.succeed("/run/current-system/specialisation/other/bin/switch-to-configuration test 2>&1"))
+    height(36)
+    machine.wait_until_succeeds(alice("uwc msg get border-width") + " | jq -e '.value == 5'", timeout=30)
+    machine.succeed("test $(pgrep -c -x oblong) = 1")
 
     # A real keyboard: its keys work, and Mod held is the bar.
     machine.send_key("meta_l-b")

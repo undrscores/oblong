@@ -75,9 +75,21 @@ pub fn run(file: Option<&Path>) -> bool {
 }
 
 fn check_config(r: &mut Report, file: Option<&Path>) -> Config {
+    let under = match crate::config::under(file) {
+        Ok(c) => {
+            if let Some(f) = file.and_then(crate::config::system).filter(|f| f.exists()) {
+                r.say(Is::Good, "config", &format!("{}, under yours", f.display()));
+            }
+            c
+        }
+        Err(e) => {
+            r.say(Is::Bad, "config", &e);
+            Config::default()
+        }
+    };
     let read = file.map(|f| (f, std::fs::read_to_string(f)));
     match read {
-        Some((f, Ok(text))) => match Config::default().with(&text) {
+        Some((f, Ok(text))) => match under.with(&text) {
             Ok(c) => {
                 r.say(Is::Good, "config", &f.display().to_string());
                 return c;
@@ -90,7 +102,7 @@ fn check_config(r: &mut Report, file: Option<&Path>) -> Config {
         Some((f, _)) => r.say(Is::Good, "config", &format!("none, which is fine: it would be {}", f.display())),
         None => r.say(Is::Less, "config", "HOME is not set, so it cannot be found"),
     }
-    Config::default()
+    under
 }
 
 fn check_uwc(r: &mut Report) -> Vec<crate::uwc::Monitor> {

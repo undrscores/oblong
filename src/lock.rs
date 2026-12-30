@@ -227,7 +227,7 @@ struct Screen {
     end: Option<bool>,
 }
 
-pub fn screen(file: Option<PathBuf>, greet: bool) -> ExitCode {
+pub fn screen(file: Option<&Path>, greet: bool) -> ExitCode {
     // No picture of the memory in a crash report, and no debugger from another program of this user.
     // SAFETY: only sets a flag of this process.
     unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
@@ -248,15 +248,15 @@ fn code(unlocked: Option<bool>, shown: bool) -> u8 {
     }
 }
 
-fn show(file: Option<PathBuf>, greet: bool) -> Result<bool, Box<dyn std::error::Error>> {
+fn show(file: Option<&Path>, greet: bool) -> Result<bool, Box<dyn std::error::Error>> {
     let connection = Connection::connect_to_env()?;
     let (globals, queue) = registry_queue_init::<Screen>(&connection)?;
     let qh = queue.handle();
     let mut events = EventLoop::<Screen>::try_new()?;
     let handle = events.handle();
     WaylandSource::new(connection.clone(), queue).insert(handle.clone())?;
-    // (With a mistake in it: as if there were none. This is no moment to be difficult.)
-    let config = file.and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| Config::default().with(&t).ok());
+    // (With a mistake in it: as if it were empty. This is no moment to be difficult.)
+    let config = crate::config::read(file).or_else(|_| crate::config::under(file));
     let config = config.unwrap_or_default();
     let greet = greet.then(|| Greet::new(&config.greeter));
     let mut fonts = Fonts::new();

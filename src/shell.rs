@@ -273,20 +273,13 @@ impl Shell {
 
     pub fn reload(&mut self) -> Result<(), String> {
         self.written = None;
-        let result = match self.file.as_ref().map(std::fs::read_to_string) {
-            Some(Ok(text)) => Config::default().with(&text),
-            Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-            _ => Ok(Config::default()),
-        };
-        match result {
+        match crate::config::read(self.file.as_deref()) {
             Ok(c) => {
                 (self.broken, self.message) = (None, None);
                 self.change(c);
                 Ok(())
             }
             Err(e) => {
-                let name = self.file.as_ref().and_then(|f| f.file_name()).unwrap_or_default().to_string_lossy();
-                let e = format!("{name}, {e}");
                 eprintln!("oblong: {e}");
                 self.tell(e.clone(), None);
                 self.broken = Some(e.clone());

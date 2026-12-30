@@ -1,8 +1,9 @@
 //! `~/.config/oblong/config.kdl`: everything that can be changed. What it does not name keeps its default, and
-//! `config.def.kdl` has every option with its default (a test compares the two).
+//! `config.def.kdl` has every option with its default (a test compares the two). One for everybody who uses the computer,
+//! `/etc/xdg/oblong/config.kdl`, is under yours.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::kdl::{self, Node, Val};
@@ -949,6 +950,41 @@ pub fn path() -> Option<PathBuf> {
     let set = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let dir = set("XDG_CONFIG_HOME").or_else(|| Some(set("HOME")?.join(".config")))?;
     Some(dir.join("oblong/config.kdl"))
+}
+
+/// The file that is under this one: only under yours and that of the login screen, not under one that was asked for.
+pub fn system(file: &Path) -> Option<PathBuf> {
+    if file != Path::new(crate::greet::CONFIG) && path().as_deref() != Some(file) {
+        return None;
+    }
+    let dirs = std::env::var("XDG_CONFIG_DIRS").unwrap_or_default();
+    let dirs = dirs.split(':').filter(|d| d.starts_with('/')).chain(["/etc/xdg"]);
+    let mut all = dirs.map(|d| Path::new(d).join("oblong/config.kdl")).peekable();
+    let first = all.peek().cloned(); // (Where it would be, if there is none yet.)
+    all.find(|f| f.exists()).or(first)
+}
+
+/// What is under this file: the defaults, with what the system says.
+pub fn under(file: Option<&Path>) -> R<Config> {
+    let system = file.and_then(system);
+    let text = system.as_ref().map_or(Ok(None), |f| read_text(f))?;
+    let named = |e| format!("{}, {e}", system.unwrap_or_default().display());
+    text.map_or(Ok(Config::default()), |t| Config::default().with(&t).map_err(named))
+}
+
+/// Everything together. A file that is not there is as good as an empty one.
+pub fn read(file: Option<&Path>) -> R<Config> {
+    let (under, Some(file)) = (under(file)?, file) else { return Ok(Config::default()) };
+    let named = |e| format!("{}, {e}", file.file_name().unwrap_or_default().to_string_lossy());
+    read_text(file)?.map_or(Ok(under.clone()), |t| under.with(&t).map_err(named))
+}
+
+pub fn read_text(file: &Path) -> R<Option<String>> {
+    match std::fs::read_to_string(file) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", file.display())),
+    }
 }
 
 #[cfg(test)]

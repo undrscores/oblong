@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym, Modifiers};
 
-use crate::config::{rgba, Config, Rgba};
+use crate::config::{self, rgba, Config, Rgba};
 use crate::edit::{self, Way};
 use crate::keys::{key, step, Key};
 use crate::uwc::{News, State, Uwc};
@@ -126,16 +126,18 @@ impl Settings {
     fn refresh(&mut self) {
         let (own, uwc) = (self.text(App::Oblong), self.text(App::Uwc));
         // (With a mistake in it, oblong goes on with what was there before, and so does this.)
-        if let Ok(c) = Config::default().with(&own) {
+        let file = self.oblong_file.as_deref();
+        if let Ok(c) = config::under(file).and_then(|c| c.with(&own)) {
             self.config = c;
         }
+        let system = file.and_then(config::system).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
         let mut all = Vec::new();
         if self.options.config.is_some() {
             all.extend(model::monitors(&self.state.monitors, &uwc));
             all.extend(model::input(&uwc));
         }
         all.extend(model::uwc(&self.options));
-        all.extend(model::oblong(&own));
+        all.extend(model::oblong(&own, &system));
         if let Some((_, app, way, value)) = &self.waits {
             if let Some(i) = all.iter_mut().find(|i| i.app == *app && i.way == *way) {
                 i.value.clone_from(value);
@@ -430,9 +432,9 @@ impl Settings {
             return Ok(());
         }
         let file = self.file(app).ok_or("there is no place for a config")?.clone();
-        let checker = self.checker.clone();
+        let (checker, under) = (self.checker.clone(), config::under(self.oblong_file.as_deref()));
         edit::write(&file, new, |file| match app {
-            App::Oblong => Config::default().with(new).map(|_| ()),
+            App::Oblong => under?.with(new).map(|_| ()),
             App::Uwc => check(&checker, file),
         })?;
         self.undo.push((app, was.into()));

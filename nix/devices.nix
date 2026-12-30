@@ -62,13 +62,7 @@ testers.runNixOSTest {
       hardware.bluetooth.enable = true;
       environment.systemPackages = [ pkgs.networkmanagerapplet ];
       # Looking for networks takes longer than a list stays without use.
-      systemd.tmpfiles.settings.oblong = {
-        "/home/alice/.config/oblong".d.user = "alice";
-        "/home/alice/.config/oblong/config.kdl".f = {
-          user = "alice";
-          argument = ''lists { timeout "10m"; }'';
-        };
-      };
+      programs.oblong.config = ''lists { timeout "10m"; }'';
       # Two controllers of a computer that has none.
       systemd.services.btvirt = {
         wantedBy = [ "multi-user.target" ];

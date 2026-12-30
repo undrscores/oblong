@@ -77,7 +77,7 @@ def start(config="", before=lambda: None, screens=None):
     DIR = tempfile.mkdtemp(prefix="oblong-test-")
     log = open(DIR + "/log", "a")
     atexit.register(clean)
-    for d in ("run", "config/oblong", "state", "cache"):
+    for d in ("run", "config/oblong", "system/oblong", "state", "cache"):
         os.makedirs(f"{DIR}/{d}", 0o700)
     r, w = os.pipe()
     env = dict(os.environ)
@@ -85,7 +85,7 @@ def start(config="", before=lambda: None, screens=None):
     os.close(w)
     display = os.fdopen(r).readline().strip() or sys.exit("Xvfb did not start")
     env.update(DISPLAY=":" + display, XDG_RUNTIME_DIR=DIR + "/run", XDG_STATE_HOME=DIR + "/state", HOME=DIR, LC_ALL="C.UTF-8",
-               RUST_LOG="error", XDG_CACHE_HOME=DIR + "/cache", XDG_CONFIG_HOME=DIR + "/config", LIBGL_ALWAYS_SOFTWARE="1",
+               RUST_LOG="error", XDG_CACHE_HOME=DIR + "/cache", XDG_CONFIG_HOME=DIR + "/config", XDG_CONFIG_DIRS=DIR + "/system", LIBGL_ALWAYS_SOFTWARE="1",
                UWC_DEBUG_INPUT="1", LP_NUM_THREADS="1", TZ="UTC")
     # (Never the bus of whoever runs this: oblong would take their notifications.)
     env.update(DBUS_SESSION_BUS_ADDRESS=f"unix:path={DIR}/no-bus", DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={DIR}/no-bus")
@@ -134,14 +134,13 @@ def panels(kind=None):
 
 
 def bar():
-    """The texts in the bar, or None when there is none."""
-    b = panels("bar")
-    return [c["text"] for c in b[0]["contents"]] if b else None
+    """The texts in the bar. (None yet: nothing in it.)"""
+    return [c["text"] for b in panels("bar")[:1] for c in b["contents"]]
 
 
 def cell(text):
     """The middle of what shows this in the bar."""
-    c = poll(lambda: next((c for c in panels("bar")[0]["contents"] if text in c["text"]), None)) or sys.exit(f"no {text} in the bar")
+    c = poll(lambda: next((c for b in panels("bar")[:1] for c in b["contents"] if text in c["text"]), None)) or sys.exit(f"no {text} in the bar")
     return c["x"] + c["width"] / 2
 
 
@@ -1460,6 +1459,20 @@ def config():
     r = subprocess.run([OBLONG, "doctor"], env=env, capture_output=True, text=True, timeout=TIMEOUT)
     check("the doctor", lambda: [l.split()[:2] for l in r.stdout.splitlines() if " uwc " in l or " config " in l],
           [["ok", "config"], ["ok", "uwc"]])
+    # That of the system is under it: a link to another file is noticed too.
+    write("one.kdl", "bar { height 34; shift 0; }"), write("two.kdl", "bar { height 36; }")
+    os.symlink(DIR + "/one.kdl", DIR + "/system/oblong/config.kdl")
+    check("the config of the system", lambda: panels("bar")[0]["height"], 34)
+    write("config/oblong/config.kdl", "bar { height 32; }")
+    check("yours goes over it", lambda: panels("bar")[0]["height"], 32)
+    write("config/oblong/config.kdl", "bar { shift 1; }")
+    check("for what it says", lambda: panels("bar")[0]["height"], 34)
+    os.symlink(DIR + "/two.kdl", DIR + "/new.kdl"), os.rename(DIR + "/new.kdl", DIR + "/system/oblong/config.kdl")
+    check("another one", lambda: panels("bar")[0]["height"], 36)
+    write("two.kdl", "bar { height; }")
+    check("a mistake there", lambda: (json.loads(oblong("state").stdout)["config_error"] or "").startswith(DIR + "/system/oblong/config.kdl, line 1"))
+    write("two.kdl", "")
+    check("put right too", lambda: (json.loads(oblong("state").stdout)["config_error"], panels("bar")[0]["height"]), (None, 28))
     second = subprocess.run([OBLONG], env=env, capture_output=True, text=True, timeout=TIMEOUT)
     check("only one runs", lambda: (second.returncode, "runs already" in second.stderr), (1, True))
 

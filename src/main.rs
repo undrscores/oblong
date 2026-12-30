@@ -100,7 +100,7 @@ fn start(args: &[String]) -> Result<ExitCode, String> {
                 match rest.next().map(String::as_str) {
                     None => lock::start(file.as_deref())?,
                     Some("--hold") => lock::hold(file.as_deref())?,
-                    Some("--screen") => return Ok(lock::screen(file, false)),
+                    Some("--screen") => return Ok(lock::screen(file.as_deref(), false)),
                     Some(a) => return Err(format!("`lock` takes no `{a}`")),
                 }
                 return done;
@@ -119,7 +119,7 @@ fn start(args: &[String]) -> Result<ExitCode, String> {
                 greet::start(Some(&file).filter(|f| f.exists()).map(PathBuf::as_path))?;
                 return Ok(match rest.next().map(String::as_str) {
                     None => lock::greet(&file),
-                    Some("--screen") => lock::screen(Some(file), true),
+                    Some("--screen") => lock::screen(Some(&file), true),
                     Some(a) => return Err(format!("`greet` takes no `{a}`")),
                 });
             }
@@ -132,7 +132,7 @@ fn start(args: &[String]) -> Result<ExitCode, String> {
     if test {
         let file = file.ok_or("no config")?;
         let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        return config::Config::default()
+        return config::under(Some(&file))?
             .with(&text)
             .map(|_| ExitCode::SUCCESS)
             .map_err(|e| format!("{}: {e}", file.display()));
