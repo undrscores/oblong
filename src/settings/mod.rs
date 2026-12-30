@@ -119,7 +119,16 @@ impl Settings {
     }
 
     fn text(&self, app: App) -> String {
-        self.file(app).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default()
+        self.read(app).unwrap_or_default()
+    }
+
+    /// What is in a file, to change it: one that is there but cannot be read is not an empty one.
+    fn read(&self, app: App) -> Result<String, edit::Wrong> {
+        let Some(file) = self.file(app) else { return Ok(String::new()) };
+        match std::fs::read_to_string(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", file.display()).into()),
+            text => Ok(text.unwrap_or_default()),
+        }
     }
 
     /// Everything as it is now.
@@ -391,19 +400,20 @@ impl Settings {
     /// Writes what waits for that. Whether nothing was wrong with it.
     fn save(&mut self) -> bool {
         let Some((_, app, way, value)) = self.waits.take() else { return true };
-        let was = self.text(app);
         // (Nothing is what it is without the line.)
-        let new = if value == "\"\"" { edit::unset(&was, &way) } else { edit::set(&was, &way, &value) };
+        let set = |text: &str| if value == "\"\"" { edit::unset(text, &way) } else { edit::set(text, &way, &value) };
         let risky =
             way[0].name == "monitor" && way.last().is_some_and(|w| w.name != "vrr" && !w.name.starts_with("hdr"));
         let mut good = true;
-        match new.map_err(edit::Wrong::from).and_then(|new| self.write(app, &was, &new)) {
-            Ok(()) => {
-                self.expect = (app == App::Uwc).then_some((way, value));
+        match self.edit(app, set) {
+            Ok(was) => {
                 if risky {
                     let was = self.confirm.take().map_or(was, |c| c.1);
                     self.confirm = Some((Instant::now() + KEEP, was));
+                } else {
+                    self.keep_too(app, set);
                 }
+                self.expect = (app == App::Uwc).then_some((way, value));
             }
             Err(e) if e.read_only => self.only_now(app, &way, &value, &e.what),
             Err(e) => (self.note, good) = (Some((e.what, true)), false),
@@ -428,6 +438,23 @@ impl Settings {
         self.note = Some((format!("{why}. {so}, put this there: {line}"), true));
     }
 
+    /// Changes a file. Returns what was in it.
+    fn edit(&mut self, app: App, how: impl Fn(&str) -> Result<String, String>) -> Result<String, edit::Wrong> {
+        let was = self.read(app)?;
+        let new = how(&was)?;
+        self.write(app, &was, &new)?;
+        Ok(was)
+    }
+
+    /// What has nothing to do with the picture stays if that goes back.
+    fn keep_too(&mut self, app: App, how: impl Fn(&str) -> Result<String, String>) {
+        if let Some((_, was)) = self.confirm.as_mut().filter(|_| app == App::Uwc) {
+            if let Ok(new) = how(was) {
+                *was = new;
+            }
+        }
+    }
+
     fn write(&mut self, app: App, was: &str, new: &str) -> Result<(), edit::Wrong> {
         if was == new {
             return Ok(());
@@ -448,17 +475,17 @@ impl Settings {
         let Some(i) = self.chosen() else { return };
         let (app, way, name, default) = (i.app, i.way.clone(), i.name.clone(), i.default.clone());
         let to = if default.is_empty() { String::new() } else { format!(": {}", i.show(&default)) };
-        let was = self.text(app);
-        match edit::unset(&was, &way) {
-            Ok(new) if new == was => self.note = Some((format!("{name} is not in your config"), false)),
-            Ok(new) => match self.write(app, &was, &new) {
-                Ok(()) => {
-                    self.note = Some((format!("{name} is as it comes{to}"), false));
+        let unset = |text: &str| edit::unset(text, &way);
+        match self.edit(app, unset) {
+            Ok(was) if was == self.text(app) => self.note = Some((format!("{name} is not in your config"), false)),
+            Ok(_) => {
+                if way[0].name != "monitor" {
+                    self.keep_too(app, unset);
                 }
-                Err(e) if e.read_only => self.only_now(app, &way, &default, &e.what),
-                Err(e) => self.note = Some((e.what, true)),
-            },
-            Err(e) => self.note = Some((e, true)),
+                self.note = Some((format!("{name} is as it comes{to}"), false));
+            }
+            Err(e) if e.read_only => self.only_now(app, &way, &default, &e.what),
+            Err(e) => self.note = Some((e.what, true)),
         }
         self.refresh();
     }
@@ -471,9 +498,8 @@ impl Settings {
             self.note = Some(("There is nothing to undo.".into(), false));
             return;
         };
-        let was = self.text(app);
-        match self.write(app, &was, &text) {
-            Ok(()) => {
+        match self.edit(app, |_| Ok(text.clone())) {
+            Ok(_) => {
                 self.undo.pop();
                 self.note = Some(("Undone.".into(), false));
             }
@@ -486,12 +512,17 @@ impl Settings {
         let Some((_, was)) = self.confirm.take() else { return };
         self.note = None;
         if !right {
-            let now = self.text(App::Uwc);
-            if let Err(e) = self.write(App::Uwc, &now, &was) {
+            if let Err(e) = self.edit(App::Uwc, |_| Ok(was.clone())) {
                 self.note = Some((e.what, true));
             }
             self.refresh();
         }
+    }
+
+    /// The window closes. Nobody has said that the picture is right then: it may be closed because there is none.
+    fn close(&mut self) {
+        self.save();
+        self.confirmed(false);
     }
 
     /// Does what it is time for. Returns when there is something to do again.

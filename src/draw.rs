@@ -39,6 +39,9 @@ impl Rect {
     }
 }
 
+/// In letters.
+const LONGEST: usize = 4000;
+
 #[derive(Hash, PartialEq, Eq, Clone)]
 struct Line {
     text: String,
@@ -84,6 +87,9 @@ impl Fonts {
         if self.lines.len() > 500 {
             self.lines.clear();
         }
+        // (No line shows as many letters, and to look at all that a program can send takes long.)
+        let end = text.char_indices().nth(LONGEST).filter(|_| !wrap);
+        let text = end.map_or(text, |(i, _)| &text[..i]);
         let key = Line { text: text.into(), size: (px * 8.0) as u32, room: room.map(|r| r.max(0.0) as u32), wrap };
         let (_, w) = self.lines.entry(key.clone()).or_insert_with(|| {
             if self.system.db().is_empty() {

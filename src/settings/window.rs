@@ -139,7 +139,7 @@ pub fn run(file: Option<PathBuf>, open: &str) -> Result<(), Box<dyn std::error::
         app.draw(&qh);
         events.dispatch(next.map(|n| n.saturating_duration_since(now).max(Duration::from_millis(1))), &mut app)?;
     }
-    app.settings.save();
+    app.settings.close();
     Ok(())
 }
 

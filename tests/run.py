@@ -1290,6 +1290,20 @@ def lock():
     check("and shows nothing else", lambda: paint(), 0)
     tap(30)
     check("it takes the keyboard", lambda: light() > 20)
+    # Whoever would start another one dies itself, and so does the next: there always is one again.
+    for _ in range(2):
+        one, holds = lockers(), lockers("--hold")
+        os.kill(holds[0], 9)
+        check("another one holds it", lambda: len(new := lockers("--hold")) == 1 and new != holds)
+        check("the screen stays", lambda: lockers(), one)
+        check("still: locked already", lambda: (again().returncode, lockers()), (0, one))
+        os.kill(one[0], 9)
+        check("it crashes after that: another one comes", lambda: len(new := lockers()) == 1 and new != one)
+        check("with its clock, too", lambda: seen((0x78, 0x78, 0x78)) > 100)
+        check("and only that", lambda: paint(), 0)
+    holds = lockers("--hold")
+    os.kill(holds[0], 9)
+    check("and another one", lambda: len(new := lockers("--hold")) == 1 and new != holds)
     started[1].kill()
     check("without uwc they end", lambda: lockers() + lockers("--hold"), [])
 
@@ -1776,8 +1790,31 @@ def settings():
     i = of()["id"]
     check("once more: the same window", lambda: oblong("settings").returncode, 0)
     check("there is one", lambda: [w["id"] for w in uwc("state")["windows"]], [i])
-    press("Escape", "Escape")
+    # It is closed (there may be nothing to see) before anybody said so: back too, and only that.
+    press("ctrl+u")
+    typed("monitors scale")
+    press("Return", "ctrl+u")
+    typed("1.5")
+    press("Return")
+    check("another scale again", lambda: uwc("state")["monitors"][0]["scale"], 1.5)
+    press("ctrl+u")
+    typed("corner radius")
+    press("Right")
+    check("something else meanwhile", lambda: "corner-radius" in theirs())
+    uwc(f"close {i}")
     check("away with it", of, None)
+    check("the scale goes back", lambda: uwc("state")["monitors"][0]["scale"], 1)
+    check("nothing else does", lambda: "corner-radius" in theirs() and "scale" not in theirs())
+    # What cannot be read is not written over.
+    broken = b'bar { height 30; } // \xff\n'
+    open(DIR + "/config/oblong/config.kdl", "wb").write(broken)
+    open_()
+    typed("bar height")
+    press("Right")
+    picture("settings-unreadable")
+    stays("a file that is no text stays as it is", lambda: open(DIR + "/config/oblong/config.kdl", "rb").read(), broken)
+    press("Escape", "Escape")
+    check("closed", of, None)
     # A config that is not ours to change.
     os.chmod(DIR + "/config/oblong", 0o500)
     if os.access(DIR + "/config/oblong", os.W_OK):

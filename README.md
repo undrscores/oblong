@@ -5,7 +5,8 @@ with. It is black and moves its bar's contents about by a few px, because OLED m
 
 ![The launcher, over a canvas with terminals](docs/launcher.png)
 
-It is young. [docs/PLAN.md](docs/PLAN.md) says what there is and what comes next.
+It is young. [docs/PLAN.md](docs/PLAN.md) says what there is and what comes next, and [CHANGELOG.md](CHANGELOG.md) what its
+limits are.
 
 ## NixOS
 
@@ -124,8 +125,8 @@ shows: uwc does not see a gamepad. (To have that for some programs only: `idle {
 "steam_app_*"; }`, which counts their windows as use while they are on the screen, fullscreen or not.) Before the
 computer sleeps, and for `loginctl lock-session`, it is locked too.
 
-`oblong lock` is a process of its own, and returns when the screen is locked. If it crashes it is started again, and uwc
-shows nothing until the password was right. PAM says whether it is, with the rules in `/etc/pam.d/oblong` (the NixOS
+`oblong lock` is a process of its own, and returns when the screen is locked. If it crashes it is started again, also when
+what starts it again was killed itself, and uwc shows nothing until the password was right. PAM says whether it is, with the rules in `/etc/pam.d/oblong` (the NixOS
 module makes them), or else those of `login`; without either it does not lock. Should you ever be locked out: log in on
 another console (Ctrl+Alt+F3), and `loginctl terminate-session` ends the session, with everything in it.
 

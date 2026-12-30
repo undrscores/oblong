@@ -4,15 +4,17 @@
 //! - `oblong lock` starts the next one, and ends when the screen is locked.
 //! - `oblong lock --hold` starts the screen, and starts it again if it should crash. (uwc shows nothing meanwhile: it
 //!   unlocks only when it is told to.)
-//! - `oblong lock --screen` shows it, and asks PAM (pam.rs) about what is typed.
+//! - `oblong lock --screen` shows it, and asks PAM (pam.rs) about what is typed. Should the one that holds it die, it
+//!   starts another one for that: `oblong lock --hold --again`.
 //!
 //! The login screen (greet.rs) is this one too.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{ChildStdin, Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
@@ -106,13 +108,15 @@ fn note() -> Result<PathBuf, String> {
     Ok(PathBuf::from(dir).join(format!("oblong-lock-{display}")))
 }
 
-pub fn hold(file: Option<&Path>) -> Result<(), String> {
+/// Starts the lock screen, and another one when it crashes. `later`: there is one already, whose holder is gone: that
+/// one writes to the standard input of this when it is no longer needed.
+pub fn hold(file: Option<&Path>, later: bool) -> Result<(), String> {
     // One at a time. The file says "locked" once the screen is there.
     let path = note()?;
     let wrong = |e: std::io::Error| format!("{}: {e}", path.display());
     let one = std::fs::File::options().write(true).create(true).truncate(false).open(&path).map_err(wrong)?;
     while rustix::fs::flock(&one, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err() {
-        if std::fs::read_to_string(&path).is_ok_and(|s| s == LOCKED) {
+        if !later && std::fs::read_to_string(&path).is_ok_and(|s| s == LOCKED) {
             println!("{LOCKED}");
             return Ok(());
         }
@@ -120,13 +124,25 @@ pub fn hold(file: Option<&Path>) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(10));
     }
     one.set_len(0).map_err(wrong)?;
-    let mut first = true;
+    if later {
+        std::fs::write(&path, LOCKED).map_err(wrong)?;
+        // (Its end of this closes with it.)
+        if std::io::stdin().read(&mut [0]).is_ok_and(|n| n > 0) {
+            let _ = one.set_len(0);
+            return Ok(());
+        }
+        complain("the lock screen has crashed; another one comes");
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let mut first = !later;
     loop {
         let mut c = again(file, "lock", "--screen")?;
         if !first {
             c.stdout(Stdio::null()).stderr(Stdio::null());
         }
-        let mut child = c.spawn().map_err(|e| e.to_string())?;
+        let mut child = c.stdin(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+        // Nothing is written there: it closes when this dies, and so the screen hears of that.
+        let _here = child.stdin.take();
         if std::mem::take(&mut first) {
             // Only the screen has it now: whoever waits for its word hears it too when it dies before that.
             let null = std::fs::File::open("/dev/null").map_err(|e| e.to_string())?;
@@ -140,6 +156,55 @@ pub fn hold(file: Option<&Path>) -> Result<(), String> {
         }
         complain(&format!("the lock screen has crashed ({end}); another one comes"));
         std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// The one that holds the screen, when it is one that the screen started itself.
+struct Holder {
+    /// The screen ends as it should: none is needed any more.
+    over: bool,
+    tell: Option<ChildStdin>,
+}
+
+static HOLDER: Mutex<Holder> = Mutex::new(Holder { over: false, tell: None });
+
+/// For a thread of the screen: there is always somebody who starts another one if this one crashes.
+fn stay_held(file: Option<&Path>) {
+    let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+    loop {
+        let mut child = {
+            let Ok(mut h) = HOLDER.lock() else { return };
+            if h.over {
+                return;
+            }
+            let started = again(file, "lock", "--hold").and_then(|mut c| {
+                c.arg("--again").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().map_err(|e| e.to_string())
+            });
+            match started {
+                Ok(mut c) => {
+                    h.tell = c.stdin.take();
+                    Some(c)
+                }
+                Err(e) => {
+                    complain(&e);
+                    None
+                }
+            }
+        };
+        if let Some(c) = &mut child {
+            let _ = c.wait();
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// The screen ends, and no other one has to come.
+fn no_more() {
+    if let Ok(mut h) = HOLDER.lock() {
+        h.over = true;
+        if let Some(to) = &mut h.tell {
+            let _ = to.write_all(b".");
+        }
     }
 }
 
@@ -242,11 +307,22 @@ pub fn screen(file: Option<&Path>, greet: bool) -> ExitCode {
     // No picture of the memory in a crash report, and no debugger from another program of this user.
     // SAFETY: only sets a flag of this process.
     unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+    // (Only one that was started by a holder has a pipe there.)
+    let pipe =
+        rustix::fs::fstat(std::io::stdin()).is_ok_and(|s| rustix::fs::FileType::from_raw_mode(s.st_mode).is_fifo());
+    if pipe && !greet {
+        let file = file.map(Path::to_path_buf);
+        std::thread::spawn(move || stay_held(file.as_deref()));
+    }
     let end = show(file, greet);
     if let Err(e) = &end {
         complain(&e.to_string());
     }
-    ExitCode::from(code(end.ok(), SHOWN.load(Relaxed)))
+    let code = code(end.ok(), SHOWN.load(Relaxed));
+    if code == 0 || code == NO_USE {
+        no_more();
+    }
+    ExitCode::from(code)
 }
 
 /// How the screen ends. `unlocked` is None for a mistake: a reason to start another one if it was there already, since

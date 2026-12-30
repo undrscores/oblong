@@ -125,7 +125,13 @@ testers.runNixOSTest {
     machine.sleep(5)
     machine.screenshot("lock")
     machine.succeed(screen)
+    # Whoever would start another one after a crash dies: a new one does that, and it too knows when it is over.
+    machine.succeed("pkill -9 -f 'lock --[h]old'")
+    machine.wait_until_succeeds("pgrep -f 'lock --[h]old --again'", timeout=30)
     unlock()
+    machine.sleep(2)
+    machine.fail(screen)
+    machine.fail("pgrep -f 'lock --[h]old'")
     machine.succeed("loginctl lock-sessions")
     unlock()
     machine.succeed("systemd-inhibit --list | grep oblong")

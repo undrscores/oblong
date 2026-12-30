@@ -120,7 +120,7 @@ fn start(args: &[String]) -> Result<ExitCode, String> {
             "lock" => {
                 match rest.next().map(String::as_str) {
                     None => lock::start(file.as_deref())?,
-                    Some("--hold") => lock::hold(file.as_deref())?,
+                    Some("--hold") => lock::hold(file.as_deref(), rest.next().is_some_and(|a| a == "--again"))?,
                     Some("--screen") => return Ok(lock::screen(file.as_deref(), false)),
                     Some(a) => return Err(format!("`lock` takes no `{a}`")),
                 }
