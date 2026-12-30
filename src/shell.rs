@@ -328,7 +328,12 @@ impl Shell {
                     self.redraw();
                 }
             }
-            News::State(new) => {
+            News::State(mut new) => {
+                for m in &mut new.monitors {
+                    if let Some(hdr) = &mut m.hdr {
+                        hdr.white = self.whites.told(&m.name, hdr.white, Instant::now());
+                    }
+                }
                 let first = self.state.monitors.is_empty();
                 if first {
                     self.meet(&new);
