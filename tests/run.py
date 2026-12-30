@@ -1212,8 +1212,13 @@ def lock():
     paint = lambda: seen((0x88, 0x44, 0x22), off=12)
     check("a window", lambda: paint() > 20000)
     again = lambda: subprocess.run([OBLONG, "-c", DIR + "/config/oblong/config.kdl", "lock"], env=env, capture_output=True, text=True, timeout=TIMEOUT)
-    r = again()
-    check("locked", lambda: (r.returncode, r.stderr), (0, ""))
+    # Several at once (the key, and the idle timer): one lock screen, and nobody says "locked" before it is.
+    many = [subprocess.Popen([OBLONG, "-c", DIR + "/config/oblong/config.kdl", "lock"], env=env, stderr=subprocess.PIPE, text=True) for _ in range(4)]
+    done = lambda: [p for p in many if p.poll() is not None]
+    poll(done)
+    check("whoever says so is right", lambda: paint(), 0)
+    ends = [(p.wait(TIMEOUT), p.stderr.read()) for p in many]
+    check("locked, for all of them", lambda: ends, [(0, "")] * 4)
     check("the window is gone", lambda: paint(), 0)
     check("a dim clock", lambda: seen((0x70, 0x70, 0x70)) > 100)
     picture("lock")

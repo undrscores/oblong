@@ -97,16 +97,27 @@ fn complain(text: &str) {
     let _ = writeln!(std::io::stderr(), "oblong: {text}");
 }
 
-pub fn hold(file: Option<&Path>) -> Result<(), String> {
-    // One at a time.
+/// The file that whoever holds the lock screen holds on to.
+fn note() -> Result<PathBuf, String> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
     let display = std::env::var("WAYLAND_DISPLAY").map_err(|_| "WAYLAND_DISPLAY is not set")?.replace('/', "_");
-    let one = PathBuf::from(dir).join(format!("oblong-lock-{display}"));
-    let one = std::fs::File::create(&one).map_err(|e| format!("{}: {e}", one.display()))?;
-    if rustix::fs::flock(&one, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err() {
-        println!("{LOCKED}");
-        return Ok(());
+    Ok(PathBuf::from(dir).join(format!("oblong-lock-{display}")))
+}
+
+pub fn hold(file: Option<&Path>) -> Result<(), String> {
+    // One at a time. The file says "locked" once the screen is there.
+    let path = note()?;
+    let wrong = |e: std::io::Error| format!("{}: {e}", path.display());
+    let one = std::fs::File::options().write(true).create(true).truncate(false).open(&path).map_err(wrong)?;
+    while rustix::fs::flock(&one, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err() {
+        if std::fs::read_to_string(&path).is_ok_and(|s| s == LOCKED) {
+            println!("{LOCKED}");
+            return Ok(());
+        }
+        // (Should the other one not manage, it is this one's turn.)
+        std::thread::sleep(Duration::from_millis(10));
     }
+    one.set_len(0).map_err(wrong)?;
     let mut first = true;
     loop {
         let mut c = again(file, "lock", "--screen")?;
@@ -121,6 +132,7 @@ pub fn hold(file: Option<&Path>) -> Result<(), String> {
         }
         let end = child.wait().map_err(|e| e.to_string())?;
         if end.success() {
+            let _ = one.set_len(0);
             return Ok(());
         }
         if end.code() == Some(i32::from(NO_USE)) {
@@ -529,6 +541,9 @@ impl SessionLockHandler for Screen {
         SHOWN.store(true, Relaxed);
         if self.greet.is_some() {
             return;
+        }
+        if let Err(e) = note().and_then(|n| std::fs::write(n, LOCKED).map_err(|e| e.to_string())) {
+            complain(&e);
         }
         let mut out = std::io::stdout();
         let _ = writeln!(out, "{LOCKED}").and_then(|()| out.flush());
