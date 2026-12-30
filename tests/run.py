@@ -42,8 +42,14 @@ def poll(fn, want=ANYTHING, saw=None):
 def check(what, fn, want=True):
     """Whether `fn()` becomes `want`."""
     global failed
+    def there():
+        # (What it looks into may not be there yet: that is no answer, but no reason to give up before the time is over.)
+        try:
+            return fn()
+        except (IndexError, KeyError, TypeError) as e:
+            return f"nothing there ({e!r})"
     saw = []
-    got = poll(fn, want, saw)
+    got = poll(there, want, saw)
     failed += got != want
     # (What it was before may say more: what waits for this may have given up by now.)
     was = f", after {', '.join(map(repr, saw[-4:-1]))}" if len(saw) > 1 else ""
@@ -857,13 +863,16 @@ def lists():
     chosen = lambda: (r := s["rows"][s["at"]]) and r["text"] if (s := state()) and s["rows"] else None
     press = lambda c: (key(c, True), key(c, False))
     up, down, enter, right, left, delete = 103, 108, 28, 106, 105, 111
+    shown = lambda: poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
     def choose(text):
         # (It is told as open before it is on the screen, and only then it has the keyboard.)
-        poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
+        shown()
         for _ in range(20):
-            if chosen() == text:
+            if (now := chosen()) == text:
                 return
             press(down)
+            # (One key at a time: one that is still on its way would move on from what was found.)
+            poll(lambda: chosen() != now)
         check("to choose " + text, chosen, text)
     def middle(text):
         """Where this row is, under the bar."""
@@ -906,10 +915,12 @@ def lists():
     check("and it closes", state, None)
     click(cell("Radio"), 14, 3)
     check("it is on now", lambda: row("Play")["on"], True)
+    shown()
     click(300, 600)
     check("a click beside it closes it", state, None)
     click(cell("Mail"), 14)
     check("a program that has only a menu", title, "Mail")
+    shown()
     click(cell("Mail"), 14)
     check("again: gone", state, None)
     oblong("tray")
@@ -1049,6 +1060,7 @@ def lists():
         press(c)
     check("the stick is pulled out meanwhile", lambda: "device is gone" in (note() or ""))
     press(ESC)
+    check("closed, before the next one opens", state, None)
     oblong("controls")
     labels = lambda: [r["label"] for r in panels("controls")[0]["rows"]]
     check("the controls have both", lambda: {"Network", "Bluetooth"} <= set(labels()))
