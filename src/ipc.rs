@@ -267,7 +267,8 @@ mod tests {
             Ok(Request::Timer(Some((s(600), "10m".into(), "green tea".into()))))
         );
         assert_eq!(Request::parse("awake 45m"), Ok(Request::Awake(Some(Awake::For(s(2700))))));
-        let now: jiff::Zoned = "2026-12-30T18:29:30[UTC]".parse().unwrap();
+        let now: jiff::Zoned =
+            jiff::civil::date(2026, 12, 30).at(18, 29, 30, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
         assert_eq!((until("18:30", &now), until("18:29", &now)), (Some(s(30)), Some(s(86400 - 30))));
         assert_eq!(
             Request::parse("microphone mute on"),
