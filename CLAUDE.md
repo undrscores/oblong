@@ -9,7 +9,9 @@ rectangles, kind to OLED monitors, everything configurable, other programs are l
 - `UWC=../uwc/target/release/uwc python3 tests/run.py [SECTION...]`: oblong in a real uwc in Xvfb, about 35 seconds. It
   needs uwc's `examples/paint` too (`cargo build --example paint` there). `PICTURES=DIR` keeps pictures. Add a check with
   every feature and bug fix. Never sleep for something to happen: `check` polls, `stays` is for what must not happen.
-- `nix build .#checks.x86_64-linux.session -L`: a NixOS machine that somebody logs in to.
+- `examples/fakes.rs` pretends to be NetworkManager, BlueZ and programs in the tray, for the section `lists`.
+- `nix build .#checks.x86_64-linux.session -L`: a NixOS machine that somebody logs in to; `.devices`: one with the real
+  NetworkManager and an access point, BlueZ, and a real program in the tray; `.greeter`: the login screen with greetd.
 - Tests never touch the user's files; kill test processes by PID.
 
 ## Code
@@ -20,9 +22,12 @@ rectangles, kind to OLED monitors, everything configurable, other programs are l
   `launcher.rs`, `controls.rs`, `notes.rs` what is on them (pure, unit-tested); `shell/notes.rs` what clicks and keys do
   with notifications, `bus.rs` the D-Bus service that brings them (in threads); `shell/levels.rs` what sliders and keys do, with
   `sound.rs` (PulseAudio's protocol), `light.rs` (backlight and DDC/CI, in a thread) and `night.rs` (gamma); `apps.rs` the `.desktop` files;
-  `lock.rs` the lock screen (its own processes and Wayland client) with `pam.rs`; `entry.rs` where a password is typed; `polkit.rs` programs
+  `lock.rs` the lock screen (its own processes and Wayland client) with `pam.rs`, and the login screen, with `greet.rs`; `entry.rs` where a password is typed; `polkit.rs` programs
   that need more rights and `power.rs` the power menu (both used by `shell/power.rs`); `shell/idle.rs` what happens when nobody
   is there, `session.rs` logind;
+  `list.rs` a panel with a list, `shell/lists.rs` what is in them: `tray.rs`, `network.rs`, `bluetooth.rs` (each a thread;
+  `objects.rs` is what the last two share), and `clipboard.rs` (`shell/clips.rs`); `shot.rs` pictures, `shell/shots.rs`
+  taking them;
   `uwc.rs` uwc's socket; `ipc.rs` ours; `config.rs` the config; `kdl.rs` is uwc's parser; `wayland.rs` the handlers.
 - A new option: a field with its default, a match arm in `config.rs`, and a line in `config.def.kdl` (tests compare).
 - uwc repeats the pointer's position after every frame: only a change of it may draw a new one.

@@ -29,10 +29,12 @@ bar {
     shift 4                     // against burn-in: while it is always there, its contents move about by this many px
 
     // What is in it: tags, title, clock, zoom (when it is not 100%), layout (on a tiled tag), keyboard (with several
-    // layouts), notifications (how many you missed), volume (click it for the controls, scroll on it), and your own.
+    // layouts), notifications (how many you missed), volume (click it for the controls, scroll on it), tray (programs that
+    // go on without a window), network (the wireless one, tunnels, or that there is none), bluetooth (a battery that is
+    // nearly empty), and your own.
     left "tags" "title"
     center "clock"
-    right "zoom" "layout" "keyboard" "notifications" "volume"
+    right "tray" "zoom" "layout" "keyboard" "notifications" "bluetooth" "network" "volume"
 
     // Anything in the bar can have these: color, background ("#rrggbb", or the name of one of the colors above), size
     // (of its text), padding, and commands for click, right-click, scroll-up and scroll-down.
@@ -96,6 +98,11 @@ lock {                          // the lock screen: `oblong lock`. It is somewhe
     screen-off "1m"             // turn the screen off when nothing is typed for this long, or "never"
 }
 
+greeter {                       // the login screen, `oblong greet`: greetd reads /etc/oblong/greeter.kdl for it, not this file
+    users "auto"                // who can be chosen: everybody who can log in, or their names
+    session "uwc"               // until somebody has chosen something else: then that is remembered
+}
+
 idle {                          // when nobody uses the computer for this long; each can be "never"
     dim "4m"                    // a warning; any key or movement ends it
     dim-by 70                   // how much darker, in %
@@ -103,6 +110,25 @@ idle {                          // when nobody uses the computer for this long; 
     screen-off "6m"
     fullscreen false            // also while a fullscreen window shows: a game, a film
     lock-before-sleep true      // when a command or a laptop's lid makes the computer sleep: oblong never does
+}
+
+lists {                         // `oblong tray`, `oblong network`, `oblong bluetooth`
+    width 360
+    lines 16                    // how many show at once
+    timeout "30s"               // it goes away when it is not used for this long
+}
+
+screenshot {                    // `oblong screenshot`
+    folder "$PICTURES/Screenshots" // $PICTURES is your folder for pictures
+    save true
+    copy true                   // to the clipboard
+}
+
+clipboard {                     // `oblong clipboard`: what you copied. It is only in memory: gone when you log out
+    keep 100                    // 0 remembers nothing
+    // Not what is copied in these programs (a part of the name of their windows). What a password manager marks as a
+    // secret is never kept.
+    skip "keepassxc" "bitwarden" "1password" "proton-pass" "enpass"
 }
 
 power {                         // `oblong power`

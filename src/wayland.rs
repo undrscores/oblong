@@ -7,7 +7,7 @@ use smithay_client_toolkit::activation::ActivationState;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop::generic::Generic;
-use smithay_client_toolkit::reexports::calloop::{channel, EventLoop, Interest, Mode, PostAction};
+use smithay_client_toolkit::reexports::calloop::{channel, EventLoop, Interest, LoopHandle, Mode, PostAction};
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
 use smithay_client_toolkit::reexports::client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface};
@@ -29,6 +29,21 @@ use wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_view
 
 use crate::panel::Panel;
 use crate::shell::{maker, At, Parts, Shell};
+
+/// What a thread of oblong's sends goes to the shell.
+fn hear<T: 'static>(
+    handle: &LoopHandle<'static, Shell>,
+    then: impl Fn(&mut Shell, T) + 'static,
+) -> Result<channel::Sender<T>, Box<dyn std::error::Error>> {
+    let (to_shell, heard) = channel::channel();
+    let source = move |event, (): &mut (), s: &mut Shell| {
+        if let channel::Event::Msg(e) = event {
+            then(s, e);
+        }
+    };
+    handle.insert_source(heard, source).map_err(|e| e.to_string())?;
+    Ok(to_shell)
+}
 
 pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     let uwc = crate::uwc::Uwc::connect().map_err(|e| format!("cannot reach uwc: {e}. oblong is for uwc only"))?;
@@ -55,43 +70,26 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
         shm,
         make,
     };
-    let (results, printed) = channel::channel();
-    let (to_shell, lights) = channel::channel();
     let socket = Generic::new(uwc.socket.try_clone()?, Interest::READ, Mode::Level);
-    let mut shell =
-        Shell::new(parts, handle.clone(), qh.clone(), uwc, file.clone(), results, crate::light::start(to_shell));
+    let results = hear(&handle, |s, (name, text): (String, _)| s.printed(&name, text))?;
+    let lights = crate::light::start(hear(&handle, Shell::found)?);
+    let mut shell = Shell::new(parts, handle.clone(), qh.clone(), uwc, file.clone(), results, lights);
     shell.night.manager = gamma;
     shell.activation = activation;
-    let (to_shell, said) = channel::channel();
-    crate::bus::start(to_shell);
-    let (to_shell, polkit) = channel::channel();
-    crate::polkit::start(to_shell);
-    handle.insert_source(polkit, |event, (), s: &mut Shell| {
-        if let channel::Event::Msg(e) = event {
-            s.polkit(e);
-        }
-    })?;
-    let (to_shell, checks) = channel::channel::<(String, crate::pam::Said)>();
-    shell.checks = Some(to_shell);
-    handle.insert_source(checks, |event, (), s: &mut Shell| {
-        if let channel::Event::Msg((cookie, said)) = event {
-            s.checked(&cookie, said);
-        }
-    })?;
-    let (failed, failures) = channel::channel();
+    shell.clips.manager = globals.bind(&qh, 1..=1, ()).ok();
+    shell.clips.arrived = Some(hear(&handle, Shell::copied)?);
+    shell.shots.manager = globals.bind(&qh, 1..=2, ()).ok();
+    shell.shots.done = Some(hear(&handle, Shell::shot_done)?);
+    crate::bus::start(hear(&handle, Shell::said)?);
+    crate::polkit::start(hear(&handle, Shell::polkit)?);
+    shell.checks = Some(hear(&handle, |s, (cookie, said): (String, _)| s.checked(&cookie, said))?);
+    shell.lists.tray = Some(crate::tray::start(hear(&handle, Shell::tray)?));
+    shell.lists.network = Some(crate::network::start(hear(&handle, Shell::network)?));
+    shell.lists.bluetooth = Some(crate::bluetooth::start(hear(&handle, Shell::bluetooth)?));
+    let failed = hear(&handle, Shell::say)?;
     shell.idle.notifier = notifier;
     shell.idle.failed = Some(failed.clone());
     crate::session::start(file.clone(), shell.idle.before_sleep.clone(), failed);
-    handle.insert_source(failures, |event, (), s: &mut Shell| {
-        if let channel::Event::Msg(e) = event {
-            s.say(e);
-        }
-    })?;
-    handle.insert_source(said, |event, (), s: &mut Shell| {
-        if let channel::Event::Msg(said) = event {
-            s.said(said);
-        }
-    })?;
 
     handle.insert_source(socket, |_, _, s: &mut Shell| {
         match s.uwc.read() {
@@ -105,16 +103,6 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
             s.asked(from);
         }
         Ok(PostAction::Continue)
-    })?;
-    handle.insert_source(printed, |event, (), s: &mut Shell| {
-        if let channel::Event::Msg((name, text)) = event {
-            s.printed(&name, text);
-        }
-    })?;
-    handle.insert_source(lights, |event, (), s: &mut Shell| {
-        if let channel::Event::Msg(found) = event {
-            s.found(found);
-        }
     })?;
     if let (Some(watch), Some(file)) = (crate::watch::new(), file) {
         crate::watch::add(&watch, &file);

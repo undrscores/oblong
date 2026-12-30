@@ -8,9 +8,9 @@ Needs Xvfb, xdotool, python3-pil, fontconfig, for `controls` pulseaudio and pact
 notify-send, and a uwc: UWC=PATH, or `uwc` in the PATH. Sections have an X screen, a uwc and temporary directories of
 their own, and run at the same time. Never sleep for something to happen: `check` polls.
 """
-import atexit, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time
+import atexit, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
-from PIL import Image
+from PIL import Image, ImageChops
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OBLONG = os.environ.get("OBLONG", HERE + "/../target/debug/oblong")
@@ -555,6 +555,298 @@ def notes():
     check("is not kept", lambda: "Passing" not in str(all_()))
 
 
+def lists():
+    """The tray, networks and Bluetooth, with examples/fakes.rs as the programs that oblong asks."""
+    said = lambda: open(DIR + "/said").read().split("\n")
+    def bus():
+        for kind in ("session", "system"):
+            at = f"unix:path={DIR}/run/{kind}"
+            # (The session's rules for both: a system bus lets nobody but root have a name.)
+            spawn(["dbus-daemon", "--session", "--nofork", f"--address={at}"])
+            env[f"DBUS_{kind.upper()}_BUS_ADDRESS"] = at
+            poll(lambda: os.path.exists(f"{DIR}/run/{kind}"))
+        spawn([os.path.dirname(OBLONG) + "/examples/fakes"], stdout=open(DIR + "/said", "w"))
+    start('bar { right "tray" "bluetooth" "network"; }', before=bus)
+    state = lambda: json.loads(oblong("state").stdout)["list"]
+    title = lambda: (state() or {}).get("title")
+    rows = lambda: [r and r["text"] for r in (state() or {"rows": []})["rows"]]
+    row = lambda text: next((r for r in (state() or {"rows": []})["rows"] if r and r["text"] == text), None)
+    note = lambda: (state() or {}).get("note")
+    chosen = lambda: (rows() or [None])[state()["at"]]
+    press = lambda c: (key(c, True), key(c, False))
+    up, down, enter, right, left, delete = 103, 108, 28, 106, 105, 111
+    def choose(text):
+        for _ in range(20):
+            if chosen() == text:
+                return
+            press(down)
+        check("to choose " + text, chosen, text)
+    def middle(text):
+        """Where this row is, under the bar."""
+        p, all_ = panels("list")[0], state()["rows"]
+        h = round(13 * 2.2)
+        above = sum(9 if r is None else h for r in all_[:rows().index(text)])
+        return p["x"] + p["width"] / 2, 28 + 1 + h + above + h / 2
+
+    check("both programs are in the bar, by name", lambda: {"Radio", "Mail"} <= set(bar()))
+    click(cell("Radio"), 14)
+    check("a click", lambda: "activate Radio" in said())
+    click(cell("Radio"), 14, 5)
+    check("the wheel", lambda: "scroll 1 vertical" in said())
+    stays("neither opens anything", state, None, 0.2)
+    click(cell("Radio"), 14, 3)
+    check("the right button: its menu", rows, ["Play", None, "Not now", "Sound"])
+    check("what is not on", lambda: (row("Play")["on"], row("Not now")["dim"]), (False, True))
+    check("it is under it", lambda: (p := panels("list")[0])["x"] <= cell("Radio") <= p["x"] + p["width"])
+    check("right below the bar", lambda: (px(panels("list")[0]["x"] + 50, 28), px(panels("list")[0]["x"] + 50, 30)), (LINE, BLACK))
+    move(*middle("Sound")), move(middle("Sound")[0] + 3, middle("Sound")[1])
+    check("the pointer chooses", chosen, "Sound")
+    picture("tray-menu")
+    click(*middle("Sound"))
+    check("a menu in it", rows, ["< Sound", "Loud", "Quiet"])
+    press(left)
+    check("back", chosen, "Sound")
+    press(up), press(up), press(enter)
+    check("Enter chooses", lambda: "chosen 1" in said())
+    check("and it closes", state, None)
+    click(cell("Radio"), 14, 3)
+    check("it is on now", lambda: row("Play")["on"], True)
+    click(300, 600)
+    check("a click beside it closes it", state, None)
+    click(cell("Mail"), 14)
+    check("a program that has only a menu", title, "Mail")
+    click(cell("Mail"), 14)
+    check("again: gone", state, None)
+    oblong("tray")
+    check("all of them, with the keyboard", lambda: sorted(rows()), ["Mail", "Radio"])
+    choose("Radio"), press(right)
+    check("Right: the menu, and the way back", lambda: rows()[:2], ["< Tray", "Play"])
+    press(left)
+    check("Left", chosen, "Radio")
+    press(ESC)
+    check("Escape", state, None)
+
+    check("not connected to Wi-Fi: nothing in the bar", lambda: "Home" in bar(), False)
+    oblong("network")
+    check("networks", rows, ["Wi-Fi", None, "Cable enp5s0", None, "Neighbour", "Home", "Café", None, "Work"])
+    check("each once, the best", lambda: (row("Home")["right"], row("Café")["right"]), ("80%", "open, 60%"))
+    check("Enter would not turn all of it off", chosen, "Neighbour")
+    check("it looks for them", lambda: "scan" in said())
+    picture("network")
+    choose("Café"), press(enter)
+    check("an open one", lambda: (row("Café") or {}).get("on"), True)
+    check("the bar", lambda: "Café" in bar())
+    choose("Home"), press(enter)
+    check("it wants a password", lambda: state()["letters"], 0)
+    press(30), press(48)
+    check("typed", lambda: state()["letters"], 2)
+    picture("password-wifi")
+    press(enter)
+    check("wrong", lambda: (note(), state()["letters"]), ("Home: it did not connect: is the password right?", 0))
+    check("which is not kept", lambda: said().count("forget Home"), 1)
+    for c in (38, 24, 31, 20, 28):   # lost
+        press(c)
+    check("no address is another matter", lambda: "address" in (note() or "") and state()["letters"] is None)
+    choose("Home")
+    check("and it is known now", lambda: row("Home")["right"], "known, 80%")
+    press(delete)
+    check("until it is forgotten", lambda: row("Home")["right"], "80%")
+    press(enter)
+    check("once more", lambda: state()["letters"], 0)
+    for c in (46, 24, 19, 19, 18, 46, 20, 57, 35, 24, 19, 31, 18):   # correct horse
+        press(c)
+    press(enter)
+    check("right", lambda: (row("Home") or {}).get("on"), True)
+    check("what it heard", lambda: [s for s in said() if s.startswith("new Home")], ["new Home ab", "new Home lost", "new Home correct horse"])
+    check("it is asked no more", lambda: state()["letters"], None)
+    choose("Home"), press(enter)
+    check("again: disconnect", lambda: row("Home"), dict(text="Home", right="known, 80%", on=False, dim=False))
+    press(delete)
+    check("Delete forgets it", lambda: row("Home")["right"], "80%")
+    choose("Wi-Fi"), press(enter)
+    check("off", lambda: (row("Wi-Fi")["on"], "wifi false" in said()), (False, True))
+    oblong("network")
+    check("the same command closes it", state, None)
+
+    oblong("bluetooth")
+    check("devices", rows, ["Bluetooth", None, "Trackpad", None, "Headphones"])
+    check("a battery", lambda: row("Trackpad")["right"], "9%")
+    check("it searches", lambda: "search" in said())
+    choose("Trackpad"), press(enter)
+    check("a known one", lambda: row("Trackpad")["on"], True)
+    check("nearly empty: in the bar", lambda: "Trackpad 9%" in bar())
+    choose("Headphones"), press(enter)
+    check("a new one asks", lambda: "001234" in (note() or ""))
+    picture("bluetooth")
+    press(ESC)
+    check("no", lambda: "refused" in said())
+    press(enter)
+    check("once more", lambda: "001234" in (note() or ""))
+    press(enter)
+    check("yes", lambda: row("Headphones")["on"], True)
+    check("paired first", lambda: said().index("paired") < said().index("connect Headphones"))
+    press(delete)
+    check("Delete removes it", lambda: row("Headphones") is None and "remove" in said())
+    press(ESC)
+    check("closed: it searches no more", lambda: "search no more" in said())
+    oblong("controls")
+    labels = lambda: [r["label"] for r in panels("controls")[0]["rows"]]
+    check("the controls have both", lambda: {"Network", "Bluetooth"} <= set(labels()))
+    picture("controls-more")
+    move(300, 600), click(300, 600)
+    started[-2].kill()   # the pretend programs
+    check("the programs end: gone from the bar", lambda: set(bar()) & {"Radio", "Mail", "Trackpad 9%"}, set())
+    check("no NetworkManager: it says so", lambda: "NetworkManager" in oblong("network").stderr)
+
+
+def shots():
+    """Screenshots: of a part, a window and all of it; and with a monitor that is turned."""
+    start('bar { show "hold-mod"; }')
+    window("One", 100, 100, 300, 200)
+    check("a window", lambda: px(200, 200), (0x88, 0x44, 0x22))
+    folder = DIR + "/Pictures/Screenshots"
+    # (The oldest first; two in a second have names that sort otherwise.)
+    when = lambda f: os.stat(f"{folder}/{f}").st_mtime_ns
+    names = lambda: sorted((f for f in os.listdir(folder) if f.endswith(".png")), key=when) if os.path.isdir(folder) else []
+    def taken(n):
+        """The n-th picture, when it is there."""
+        poll(lambda: len(names()) == n)
+        def load():
+            try:
+                with Image.open(f"{folder}/{names()[n - 1]}") as im:
+                    return im.convert("RGB")
+            except (OSError, IndexError):
+                return None
+        return poll(load) or sys.exit(f"FAIL there is no picture {n}: {names()}, {panels('shot')}")
+    # (uwc fades what goes: the next picture would have it.)
+    uwc("rule { match namespace=\"oblong-*\"; layer-ms 0 }")
+    BACK, WINDOW = (0x40, 0x60, 0x40), (0x88, 0x44, 0x22)
+    half = lambda c: tuple(v // 2 for v in c)
+    press = lambda c: (key(c, True), key(c, False))
+    move(900, 600)
+    oblong("screenshot")
+    check("it covers the screen", lambda: len(panels("shot")), 1)
+    move(905, 600)
+    check("beside a window: all of it", lambda: (px(600, 50), px(200, 200)), (BACK, WINDOW))
+    move(200, 200)
+    check("on a window: that is what stays bright", lambda: (px(600, 50), px(250, 250)), (half(BACK), WINDOW))
+    picture("shot-window")
+    click(200, 200)
+    im = taken(1)
+    check("the picture is the window", lambda: (im.size, im.getpixel((150, 100)), im.getpixel((1, 100)) != BACK), ((300, 200), WINDOW, True))
+    check("it says so", lambda: len(panels("message")), 1)
+    check("the screen goes on", lambda: (panels("shot"), px(600, 50)), ([], BACK))
+    oblong("screenshot")
+    check("again", lambda: len(panels("shot")), 1)
+    move(50, 50)
+    subprocess.run(["xdotool", "mousedown", "1"], env=env)
+    move(120, 140)
+    check("a part, while it is drawn", lambda: (px(60, 60), px(110, 130), px(140, 160)), (BACK, WINDOW, half(WINDOW)))
+    picture("shot-part")
+    subprocess.run(["xdotool", "mouseup", "1"], env=env)
+    im = taken(2)
+    check("is what was drawn", lambda: (im.size, im.getpixel((5, 5)), im.getpixel((65, 85))), ((70, 90), BACK, WINDOW))
+    oblong("screenshot")
+    check("a third time", lambda: px(600, 700), half(BACK))
+    press(ESC)
+    check("Escape", lambda: (panels("shot"), len(names())), ([], 2))
+    oblong("screenshot", "screen")
+    im = taken(3)
+    check("the screen, at once", lambda: (im.size, im.getpixel((600, 700))), ((W, H), BACK))
+    oblong("screenshot", "window")
+    im = taken(4)
+    check("the window, at once", lambda: (im.size, im.getpixel((150, 100))), ((300, 200), WINDOW))
+    uwc("zoom 0.5")
+    check("zoomed out, the window is smaller", lambda: px(350, 250), BACK)
+    time.sleep(0.3)   # (until oblong has heard of it, which nothing shows)
+    oblong("screenshot", "window")
+    im = taken(5)
+    check("zoomed out", lambda: (im.size, im.getpixel((75, 50))), ((150, 100), WINDOW))
+    uwc("zoom 1")
+    r = oblong("set", 'screenshot { save false; copy false; }')
+    oblong("screenshot", "screen")
+    stays("not saved when the config says so", lambda: len(names()), 5)
+    # A monitor that is turned: grim knows how, so the two pictures are the same.
+    oblong("set", 'screenshot { save true; copy false; }')
+    for turn in ("90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270"):
+        subprocess.run(["wlr-randr", "--output", "winit", "--transform", turn], env=env, timeout=TIMEOUT)
+        check(f"turned: {turn}", lambda: [uwc("state")["monitors"][0][k] for k in ("width", "height")], [H, W] if "90" in turn or "270" in turn else [W, H])
+        poll(lambda: not panels("message"))
+        subprocess.run(["grim", DIR + "/grim.png"], env=env, timeout=TIMEOUT)
+        n = len(names()) + 1
+        oblong("screenshot", "screen")
+        im = taken(n)
+        def off():
+            with Image.open(DIR + "/grim.png") as g:
+                g = g.convert("RGB")
+            return g.size, im.size, [b for b in [ImageChops.difference(g, im).getbbox() if g.size == im.size else 0] if b]
+        check("the same as grim's", lambda: (off()[0] == im.size, off()[2]), (True, []))
+
+
+def clipboard():
+    """What programs copy, in a list; and what stays when they end."""
+    start()
+    state = lambda: json.loads(oblong("state").stdout)["list"]
+    rows = lambda: [r["text"] for r in (state() or {"rows": []})["rows"]]
+    paste = lambda *a: subprocess.run(["wl-paste", "-n", *a], env=env, capture_output=True, timeout=TIMEOUT).stdout
+    press = lambda c: (key(c, True), key(c, False))
+    down, enter, delete, shift = 108, 28, 111, 42
+    def open_():
+        """And it has the keyboard."""
+        oblong("clipboard")
+        poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
+    def copy(data, *kind):
+        """As a program that stays until something else is copied. Waits until oblong has it."""
+        n = len(kept())
+        p = spawn(["wl-copy", "-f", *kind], stdin=subprocess.PIPE)
+        p.stdin.write(data), p.stdin.close()
+        return p, n
+    def kept():
+        oblong("clipboard")
+        r = rows()
+        oblong("clipboard")
+        return r
+    oblong("clipboard")
+    check("nothing yet", lambda: state()["note"], "nothing was copied yet")
+    oblong("clipboard")
+    copy(b"first line\nsecond")
+    check("a text", kept, ["first line"])
+    p, _ = copy("caf\u00e9".encode())
+    check("another", kept, ["caf\u00e9", "first line"])
+    p.kill(), p.wait()
+    check("its program ends: it stays", lambda: paste().decode(), "caf\u00e9")
+    im = Image.new("RGB", (40, 30), (255, 0, 0))
+    im.save(DIR + "/red.png")
+    red = open(DIR + "/red.png", "rb").read()
+    copy(red, "-t", "image/png")
+    check("a picture", kept, ["Picture", "caf\u00e9", "first line"])
+    oblong("clipboard")
+    check("with its size", lambda: state()["rows"][0]["right"], "40 x 30")
+    check("it can be seen", lambda: seen((255, 0, 0)) >= 28 * 38)
+    picture("clipboard")
+    press(33), press(23)   # "fi"
+    check("type to find it", rows, ["first line"])
+    press(14)
+    check("and back", lambda: len(rows()), 2)
+    press(23)
+    press(enter)
+    check("Enter copies it again", lambda: (state(), paste().decode()), (None, "first line\nsecond"))
+    check("it is the newest now", kept, ["first line", "Picture", "caf\u00e9"])
+    open_()
+    press(down), press(enter)
+    check("the picture again", lambda: paste("-t", "image/png") == red)
+    open_()
+    press(down), press(delete)
+    check("Delete forgets one", rows, ["Picture", "caf\u00e9"])
+    key(shift, True), press(delete), key(shift, False)
+    check("Shift+Delete all", rows, [])
+    press(ESC)
+    oblong("screenshot", "screen")
+    check("a screenshot is copied too", lambda: paste("-t", "image/png")[:4], b"\x89PNG")
+    copy(b"hunter2", "-t", "x-kde-passwordManagerHint")
+    stays("no secrets", lambda: [r for r in kept() if "hunter2" in r], [])
+
+
 def lockers(how="--screen"):
     """The processes of this section's lock screen."""
     found = []
@@ -614,6 +906,69 @@ def lock():
     check("it takes the keyboard", lambda: light() > 20)
     started[1].kill()
     check("without uwc they end", lambda: lockers() + lockers("--hold"), [])
+
+
+def greet():
+    """The login screen, with a greetd that is not one."""
+    start()
+    asked, talks = [], []
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(DIR + "/greetd"), server.listen()
+    env.update(GREETD_SOCK=DIR + "/greetd", XDG_DATA_DIRS=DIR + "/share", XDG_STATE_HOME=DIR + "/greeter")
+    os.makedirs(DIR + "/share/wayland-sessions"), os.makedirs(DIR + "/greeter")
+    for id, name in ("uwc", "uwc"), ("another", "Another one"):
+        write(f"share/wayland-sessions/{id}.desktop", f"[Desktop Entry]\nType=Application\nName={name}\nExec=/bin/{id} \"a b\"\nDesktopNames={id};more;\n")
+    write("greeter.kdl", 'greeter { users "ann" "bob"; }\nlock { screen-off "never"; }\n')
+    def greetd():
+        """Somebody connects, for one password: "abc" and then the code "12" are right."""
+        while True:
+            c, _ = server.accept()
+            def say(**m):
+                c.sendall(struct.pack("=I", len(json.dumps(m))) + json.dumps(m).encode())
+            step = 0
+            while head := c.recv(4):
+                m = json.loads(c.recv(struct.unpack("=I", head)[0]))
+                asked.append(m)
+                match m["type"], step:
+                    case "create_session", _:
+                        step = 1
+                        say(type="auth_message", auth_message_type="secret", auth_message="Password: ")
+                    case "post_auth_message_response", 1 if m["response"] == "abc":
+                        step = 2
+                        say(type="auth_message", auth_message_type="info", auth_message="nearly")
+                    case "post_auth_message_response", 2:
+                        step = 3
+                        say(type="auth_message", auth_message_type="visible", auth_message="Code")
+                    case "post_auth_message_response", 3 if m["response"] == "12":
+                        say(type="success")
+                    case "post_auth_message_response", _:
+                        say(type="error", error_type="auth_error", description="pam_authenticate: AUTH_ERR")
+                    case _:
+                        say(type="success")
+    threading.Thread(target=greetd, daemon=True).start()
+    p = spawn([OBLONG, "-c", DIR + "/greeter.kdl", "greet"])
+    check("the login screen", lambda: seen((0x70, 0x70, 0x70)) > 300 and px(5, 5) == BLACK)
+    picture("greet")
+    def tap(*codes):
+        for c in codes:
+            key(c, True)
+            key(c, False)
+    a, b, c, up, tab, enter = 30, 48, 46, 103, 15, 28
+    tap(up), tap(tab)
+    tap(a), tap(enter)
+    check("a wrong password", lambda: [m["type"] for m in asked], ["create_session", "post_auth_message_response", "cancel_session"])
+    check("of who was chosen", lambda: (asked[0]["username"], asked[1]["response"]), ("bob", "a"))
+    check("it says so", lambda: seen(URGENT) > 20)
+    asked.clear()
+    tap(a, b, c, enter)
+    check("a right one, and something to read", lambda: [m.get("response") for m in asked], [None, "abc", None])
+    tap(2, 3)
+    picture("greet-code")
+    tap(enter)
+    check("the session starts", lambda: asked[-1], {"type": "start_session", "cmd": ["'/bin/another' 'a b'"],
+          "env": ["XDG_SESSION_TYPE=wayland", "XDG_SESSION_DESKTOP=another", "XDG_CURRENT_DESKTOP=another:more"]})
+    check("the login screen ends, and uwc with it", lambda: (p.poll(), started[1].poll()), (0, 0))
+    check("it is remembered", lambda: open(DIR + "/greeter/last").read(), "bob\nanother.desktop\n")
 
 
 def idle():
@@ -781,7 +1136,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, light, notes, lock, idle, power, config, scale]
+ALL = [shows, clicks, canvas, launcher, controls, light, notes, lists, shots, clipboard, lock, greet, idle, power, config, scale]
 
 
 def one(name):

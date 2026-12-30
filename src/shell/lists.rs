@@ -1,0 +1,719 @@
+//! The lists: the tray and its menus, networks and Bluetooth. What is in them, and what keys and clicks do there.
+
+use std::sync::Arc;
+
+use super::*;
+use crate::bluetooth::{self, Asked, Bluetooth, Device, Wants};
+use crate::clipboard::Clip;
+use crate::entry::Entry;
+use crate::list::{Row, View};
+use crate::network::{self, Is, Lock, Net, Network};
+use crate::tray::{self, Item, Tray};
+
+/// What was done to an item in the bar.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Click {
+    Main,
+    Menu,
+    Scroll(i32),
+}
+
+/// Which list.
+#[derive(Clone, PartialEq)]
+enum What {
+    Tray,
+    Menu {
+        item: Item,
+        /// All of it, and how deep in it we are.
+        menu: tray::Entry,
+        path: Vec<i32>,
+        /// It was opened in the list of the tray, and goes back there.
+        back: bool,
+    },
+    Network,
+    Bluetooth,
+    /// What was typed: only what matches shows.
+    Clipboard(String),
+}
+
+/// What a row is for.
+#[derive(Clone, PartialEq)]
+enum Act {
+    Nothing,
+    Item(Item),
+    Back,
+    Entry { id: i32, more: bool },
+    Wifi(bool),
+    Net(Box<Net>),
+    Power(bool),
+    Device(Box<Device>),
+    Clip(Arc<Clip>),
+}
+
+impl Act {
+    /// It is the same thing, whatever has changed about it.
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Item(a), Self::Item(b)) => a.same(&b.bus, b.path()),
+            (Self::Entry { id: a, .. }, Self::Entry { id: b, .. }) => a == b,
+            (Self::Net(a), Self::Net(b)) => a.same(b),
+            (Self::Device(a), Self::Device(b)) => a.path() == b.path(),
+            (Self::Clip(a), Self::Clip(b)) => Arc::ptr_eq(a, b),
+            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
+        }
+    }
+}
+
+/// What the typed text is for.
+enum Typing {
+    Net(Box<Net>),
+    Code,
+}
+
+struct Listing {
+    what: What,
+    output: String,
+    /// Where in the bar it was asked for.
+    near: Option<f32>,
+    used: Instant,
+    chosen: Act,
+    /// Somebody chose that. Until then it is the first that Enter may do something with.
+    moved: bool,
+    at: usize,
+    from: usize,
+    typing: Option<(Typing, Entry)>,
+    note: Option<(String, bool)>,
+}
+
+#[derive(Default)]
+pub struct Lists {
+    open: Option<Listing>,
+    pub tray: Option<Tray>,
+    pub network: Option<Network>,
+    pub bluetooth: Option<Bluetooth>,
+    items: Vec<Item>,
+    /// Whose menu was asked for, on which monitor, and where.
+    waits: Option<(Item, String, Option<f32>, bool)>,
+    /// None: no NetworkManager, no Bluetooth.
+    pub net: Option<network::State>,
+    pub blue: Option<bluetooth::State>,
+    /// What a device that pairs wants to know.
+    asked: Option<Asked>,
+    /// Whether the two know that somebody looks.
+    looking: (bool, bool),
+}
+
+impl Lists {
+    pub fn items(&self) -> impl Iterator<Item = &Item> {
+        self.items.iter().filter(|i| !i.hidden)
+    }
+}
+
+fn mark(text: impl Into<String>, on: bool, right: String) -> Row {
+    Row { mark: Some(on), right, ..Row::new(text) }
+}
+
+fn net_row(n: &Net) -> Row {
+    let right = match (&n.kind, n.is) {
+        (_, Is::Connecting) => "connecting".into(),
+        (network::Kind::Wired, Is::Off) if !n.ready() => "nothing in it".into(),
+        (network::Kind::Wifi { strength, .. }, Is::On) => format!("{strength}%"),
+        (network::Kind::Wifi { strength, .. }, _) if n.known() => format!("known, {strength}%"),
+        (network::Kind::Wifi { strength, lock: Lock::Open }, _) => format!("open, {strength}%"),
+        (network::Kind::Wifi { strength, .. }, _) => format!("{strength}%"),
+        (network::Kind::Vpn, _) => "tunnel".into(),
+        _ => String::new(),
+    };
+    Row { dim: !n.ready(), ..mark(n.name.clone(), n.is == Is::On, right) }
+}
+
+fn device_row(d: &Device) -> Row {
+    let right = match d.battery {
+        Some(b) => format!("{b}%"),
+        None if !d.known => "new".into(),
+        None => String::new(),
+    };
+    mark(d.name.clone(), d.is == Is::On, right)
+}
+
+impl Shell {
+    // ---- open and close ------------------------------------------------------------------------
+
+    fn list(&mut self, what: What, output: &str, near: Option<f32>) {
+        self.close_all();
+        self.lists.open = Some(Listing {
+            what,
+            output: output.into(),
+            near,
+            used: Instant::now(),
+            chosen: Act::Nothing,
+            moved: false,
+            at: 0,
+            from: 0,
+            typing: None,
+            note: None,
+        });
+    }
+
+    fn toggle_list(&mut self, what: What, output: &str) {
+        let same = |l: &Listing| std::mem::discriminant(&l.what) == std::mem::discriminant(&what);
+        let was = self.lists.open.as_ref().is_some_and(same);
+        self.close_all();
+        if !was {
+            self.list(what, output, self.near);
+        }
+    }
+
+    pub(super) fn toggle_tray(&mut self, output: &str) {
+        self.toggle_list(What::Tray, output);
+    }
+
+    pub(super) fn toggle_network(&mut self, output: &str) -> Result<(), String> {
+        if self.lists.net.is_none() {
+            return Err("NetworkManager does not run: that is what oblong asks about networks".into());
+        }
+        self.toggle_list(What::Network, output);
+        Ok(())
+    }
+
+    pub(super) fn toggle_bluetooth(&mut self, output: &str) -> Result<(), String> {
+        if self.lists.blue.is_none() {
+            return Err("there is no Bluetooth: no adapter, or its service (bluez) does not run".into());
+        }
+        self.toggle_list(What::Bluetooth, output);
+        Ok(())
+    }
+
+    pub(super) fn toggle_clipboard(&mut self, output: &str) -> Result<(), String> {
+        if self.config.clipboard.keep == 0 {
+            return Err("oblong remembers nothing: clipboard { keep 100; } in the config".into());
+        }
+        self.toggle_list(What::Clipboard(String::new()), output);
+        Ok(())
+    }
+
+    pub(super) fn close_list(&mut self) {
+        self.lists.open = None;
+        if let Some(a) = self.lists.asked.take() {
+            a.no();
+        }
+    }
+
+    // ---- what the services say ----------------------------------------------------------------
+
+    pub fn tray(&mut self, e: tray::Event) {
+        match e {
+            tray::Event::Items(all) => {
+                // Whose menu this is has ended.
+                let there = |i: &Item| all.iter().any(|a| a.same(&i.bus, i.path()));
+                if self.lists.open.as_ref().is_some_and(|l| matches!(&l.what, What::Menu { item, .. } if !there(item)))
+                {
+                    self.close_list();
+                }
+                self.lists.items = all;
+            }
+            tray::Event::Menu(item, new) => {
+                if let Some(What::Menu { item: is, menu, .. }) = self.lists.open.as_mut().map(|l| &mut l.what) {
+                    if is.same(&item.bus, item.path()) {
+                        *menu = new;
+                        self.dirty(Kind::List);
+                        return;
+                    }
+                }
+                // (A menu that has changed is no reason to open it.)
+                let waited = self.lists.waits.take_if(|w| w.0.same(&item.bus, item.path()));
+                if let Some((_, output, near, back)) = waited {
+                    self.list(What::Menu { item, menu: new, path: Vec::new(), back }, &output, near);
+                }
+            }
+            tray::Event::NoMenu(item, why) => {
+                if self.lists.waits.take_if(|w| w.0.same(&item.bus, item.path())).is_some() {
+                    self.say(format!("{}: {why}", item.name));
+                }
+            }
+        }
+        self.dirty(Kind::List);
+    }
+
+    pub fn network(&mut self, e: network::Event) {
+        match e {
+            network::Event::State(s) => {
+                self.lists.net = s;
+                if self.lists.net.is_none() && self.lists.open.as_ref().is_some_and(|l| l.what == What::Network) {
+                    self.close_list();
+                }
+                if let Some(l) = self.lists.open.as_mut().filter(|l| l.what == What::Network && l.typing.is_none()) {
+                    l.note.take_if(|n| !n.1);
+                }
+            }
+            network::Event::Failed(net, why, password) => match &mut self.lists.open {
+                Some(l) if l.what == What::Network && l.typing.is_none() => {
+                    l.used = Instant::now();
+                    l.note = Some((format!("{}: {why}", net.name), true));
+                    if password {
+                        l.typing = Some((Typing::Net(net), Entry::new()));
+                    }
+                }
+                _ => self.say(format!("{}: {why}", net.name)),
+            },
+        }
+        self.dirty(Kind::List);
+        self.dirty(Kind::Controls);
+    }
+
+    pub fn bluetooth(&mut self, e: bluetooth::Event) {
+        let ours = self.lists.open.as_ref().is_some_and(|l| l.what == What::Bluetooth);
+        match e {
+            bluetooth::Event::State(s) => {
+                self.lists.blue = s;
+                if ours && self.lists.blue.is_none() {
+                    self.close_list();
+                }
+            }
+            bluetooth::Event::Asked(a) => {
+                if !ours {
+                    let output = self.state.selmon.clone();
+                    self.list(What::Bluetooth, &output, None);
+                }
+                if let Some(old) = self.lists.asked.replace(*a) {
+                    old.no();
+                }
+                let Some((l, a)) = self.lists.open.as_mut().zip(self.lists.asked.as_ref()) else { return };
+                l.used = Instant::now();
+                let (text, typing) = match &a.wants {
+                    Wants::Same(code) => (format!("{} shows {code}? Enter: yes, Escape: no", a.device), None),
+                    Wants::Allow => (format!("Connect to {}? Enter: yes, Escape: no", a.device), None),
+                    Wants::Code { .. } => {
+                        (format!("Type the code of {}", a.device), Some((Typing::Code, Entry::new())))
+                    }
+                };
+                (l.note, l.typing) = (Some((text, false)), typing);
+            }
+            bluetooth::Event::Show(text) => {
+                if let Some(l) = self.lists.open.as_mut().filter(|_| ours) {
+                    (l.note, l.used) = (Some((text, false)), Instant::now());
+                } else {
+                    self.say(text);
+                }
+            }
+            bluetooth::Event::Never => {
+                self.lists.asked = None;
+                if let Some(l) = self.lists.open.as_mut().filter(|_| ours) {
+                    (l.note, l.typing) = (None, None);
+                }
+            }
+            bluetooth::Event::Done(why) => match self.lists.open.as_mut().filter(|_| ours) {
+                Some(l) => (l.note, l.used) = (why.map(|w| (w, true)), Instant::now()),
+                None => why.into_iter().for_each(|w| self.say(format!("Bluetooth: {w}"))),
+            },
+        }
+        self.dirty(Kind::List);
+        self.dirty(Kind::Controls);
+    }
+
+    // ---- what shows ---------------------------------------------------------------------------
+
+    fn list_rows(&self, l: &Listing) -> (String, Vec<(Row, Act)>) {
+        let line = || (Row::line(), Act::Nothing);
+        let mut all = Vec::new();
+        let title = match &l.what {
+            What::Tray => {
+                all.extend(self.lists.items().map(|i| (Row::new(i.name.clone()), Act::Item(i.clone()))));
+                "Tray".into()
+            }
+            What::Menu { item, menu, path, back } => {
+                let here = menu.inside(path);
+                if *back || !path.is_empty() {
+                    let from = here.filter(|_| !path.is_empty()).map_or("Tray", |h| &h.label);
+                    all.push((Row { dim: true, ..Row::new(format!("< {from}")) }, Act::Back));
+                }
+                let kids = here.map(|h| &h.kids[..]).unwrap_or_default();
+                all.extend(kids.iter().map(|k| (k.row(), Act::Entry { id: k.id, more: k.more })));
+                item.name.clone()
+            }
+            What::Network => {
+                let Some(s) = &self.lists.net else { return (String::new(), all) };
+                if let Some(on) = s.wifi {
+                    all.push((mark("Wi-Fi", on, String::new()), Act::Wifi(on)));
+                }
+                let group = |n: &Net| std::mem::discriminant(&n.kind);
+                let mut last = None;
+                for n in &s.nets {
+                    if last.is_some_and(|l| l != group(n)) || (last.is_none() && !all.is_empty()) {
+                        all.push(line());
+                    }
+                    last = Some(group(n));
+                    all.push((net_row(n), Act::Net(Box::new(n.clone()))));
+                }
+                "Network".into()
+            }
+            What::Bluetooth => {
+                let Some(s) = &self.lists.blue else { return (String::new(), all) };
+                all.push((mark("Bluetooth", s.on, String::new()), Act::Power(s.on)));
+                let (known, new): (Vec<_>, Vec<_>) = s.devices.iter().partition(|d| d.known || d.is == Is::On);
+                for part in [known, new].into_iter().filter(|p| s.on && !p.is_empty()) {
+                    all.push(line());
+                    all.extend(part.into_iter().map(|d| (device_row(d), Act::Device(Box::new(d.clone())))));
+                }
+                "Bluetooth".into()
+            }
+            What::Clipboard(typed) => {
+                let row =
+                    |c: &Arc<Clip>| Row { right: c.about.clone(), picture: c.picture.clone(), ..Row::new(&c.title) };
+                all.extend(self.clips.matching(typed).map(|c| (row(c), Act::Clip(c.clone()))));
+                "Clipboard".into()
+            }
+        };
+        (title, all)
+    }
+
+    /// The list that is open: what it is for, and how it looks. What was chosen still is, wherever it is now.
+    fn listing(&mut self) -> Option<(View, Vec<Act>)> {
+        let (title, rows) = self.list_rows(self.lists.open.as_ref()?);
+        let (rows, acts): (Vec<Row>, Vec<Act>) = rows.into_iter().unzip();
+        let l = self.lists.open.as_mut()?;
+        let mut note = l.note.clone();
+        if note.is_none() && l.typing.is_none() {
+            note = match l.what {
+                What::Tray if rows.is_empty() => Some(("nothing is there".into(), false)),
+                What::Clipboard(ref t) if rows.is_empty() && t.is_empty() => {
+                    Some(("nothing was copied yet".into(), false))
+                }
+                What::Clipboard(_) if rows.is_empty() => Some(("nothing like that".into(), false)),
+                What::Bluetooth if rows.len() == 1 && self.lists.blue.as_ref().is_some_and(|b| b.on) => {
+                    Some(("looking for devices".into(), false))
+                }
+                _ => None,
+            };
+        }
+        let entry = l.typing.as_ref().map(|(t, e)| {
+            let hint = match t {
+                Typing::Net(n) => format!("the password of {}", n.name),
+                Typing::Code => "the code".into(),
+            };
+            (e.look(), hint)
+        });
+        let hint = match l.chosen {
+            Act::Net(ref n) if n.known() && matches!(n.kind, network::Kind::Wifi { .. }) => "Delete: forget it",
+            Act::Device(ref d) if d.known => "Delete: forget it",
+            Act::Item(ref i) if i.has_menu() => "Right: its menu",
+            Act::Clip(_) => "Delete: forget it, with Shift: all",
+            _ => "",
+        };
+        let typed = if let What::Clipboard(t) = &l.what { Some(t.clone()) } else { None };
+        let view = View { title, typed, hint: hint.into(), rows, note, entry };
+        // (Not on the switch, so that Enter does not turn it off, and not on the way back.)
+        if !l.moved {
+            let first = |(r, a): (&Row, &Act)| {
+                !r.dim && matches!(a, Act::Net(_) | Act::Device(_) | Act::Item(_) | Act::Entry { .. } | Act::Clip(_))
+            };
+            l.at = view.rows.iter().zip(&acts).position(first).unwrap_or(0);
+            l.chosen = Act::Nothing;
+        }
+        let there = acts.iter().position(|a| a.same(&l.chosen) && *a != Act::Nothing);
+        l.at = there.unwrap_or_else(|| l.at.min(acts.len().saturating_sub(1)));
+        if acts.get(l.at).is_none_or(|a| *a == Act::Nothing) {
+            l.at = view.step(l.at, 1);
+        }
+        let now = acts.get(l.at).cloned().unwrap_or(Act::Nothing);
+        // What was chosen is gone and only the switch is left, or nothing else is there yet: Enter is not to turn it off.
+        let falls_on_switch = matches!(now, Act::Wifi(true) | Act::Power(true)) && !now.same(&l.chosen);
+        l.chosen = if falls_on_switch { Act::Nothing } else { now };
+        l.from = view.from(l.from, l.at, &self.config);
+        Some((view, acts))
+    }
+
+    /// The panel, if there should be one.
+    pub(super) fn list_panel(&mut self, now: Instant, wake: &mut Wake) -> Option<(String, Place)> {
+        let timeout = self.config.lists.timeout;
+        let gone = |l: &Listing| now >= l.used + timeout || self.state.monitor(&l.output).is_none();
+        if self.lists.open.as_ref().is_some_and(gone) {
+            self.close_list();
+        }
+        self.look_around();
+        let (view, _) = self.listing()?;
+        let l = self.lists.open.as_ref()?;
+        wake.at(l.used + timeout);
+        let size = view.size(&self.config);
+        let mut p =
+            Place { size, anchor: Anchor::empty(), margin: 0, x: 0, zone: 0, layer: Layer::Overlay, keyboard: true };
+        if let Some((near, m)) = l.near.zip(self.state.monitor(&l.output)) {
+            // Next to the bar, where it was clicked.
+            p.anchor = Anchor::LEFT | if self.config.bar.bottom { Anchor::BOTTOM } else { Anchor::TOP };
+            p.x = near.min(m.width - size.0 as f32).max(0.0) as i32;
+            p.margin = if self.always() { 0 } else { self.config.bar.height as i32 };
+        }
+        Some((l.output.clone(), p))
+    }
+
+    /// NetworkManager and BlueZ look for what is there only while somebody wants to see it.
+    fn look_around(&mut self) {
+        let open = |w: &What| self.lists.open.as_ref().is_some_and(|l| l.what == *w);
+        let now = (open(&What::Network), open(&What::Bluetooth));
+        let was = std::mem::replace(&mut self.lists.looking, now);
+        if let Some(n) = self.lists.network.as_ref().filter(|_| was.0 != now.0) {
+            n.ask(network::Do::Look(now.0));
+        }
+        if let Some(b) = self.lists.bluetooth.as_ref().filter(|_| was.1 != now.1) {
+            b.ask(bluetooth::Do::Look(now.1));
+        }
+    }
+
+    pub(super) fn list_look(&mut self) -> Option<(View, (usize, usize))> {
+        let (view, _) = self.listing()?;
+        let at = |l: &Listing| if l.chosen == Act::Nothing { usize::MAX } else { l.at };
+        self.lists.open.as_ref().map(|l| (view, (l.from, at(l))))
+    }
+
+    // ---- what is done with it -----------------------------------------------------------------
+
+    pub(super) fn tray_click(&mut self, item: Item, click: Click, output: &str) {
+        let Some(t) = &self.lists.tray else { return };
+        let menu = |l: &Listing| matches!(&l.what, What::Menu { item: i, .. } if i.same(&item.bus, item.path()));
+        match click {
+            Click::Scroll(by) => t.ask(tray::Do::Scroll(item, by)),
+            // Again: it goes.
+            _ if self.lists.open.as_ref().is_some_and(menu) => self.close_list(),
+            _ => {
+                let back = self.lists.open.as_ref().is_some_and(|l| l.what == What::Tray);
+                self.lists.waits = Some((item.clone(), output.into(), self.near, back));
+                t.ask(if click == Click::Main { tray::Do::Activate(item) } else { tray::Do::Menu(item, 0) });
+            }
+        }
+    }
+
+    pub(super) fn list_key(&mut self, e: &KeyEvent) {
+        self.dirty(Kind::List);
+        let Some((view, acts)) = self.listing() else { return };
+        let held = self.modifiers;
+        let Some(l) = &mut self.lists.open else { return };
+        l.used = Instant::now();
+        l.moved |= l.chosen != Act::Nothing;
+        if let Some((_, entry)) = &mut l.typing {
+            if e.keysym == Keysym::Escape {
+                (l.typing, l.note) = (None, None);
+                if let Some(a) = self.lists.asked.take() {
+                    a.no();
+                }
+                return;
+            }
+            l.note.take_if(|n| n.1);
+            let Some((typed, _)) = entry.key(e, held) else { return };
+            match l.typing.take() {
+                Some((Typing::Net(net), _)) => {
+                    l.note = Some((format!("connecting to {}", net.name), false));
+                    if let Some(n) = &self.lists.network {
+                        n.ask(network::Do::Connect(net, Some(typed)));
+                    }
+                }
+                Some((Typing::Code, _)) => {
+                    l.note = Some(("one moment".into(), false));
+                    if let Some(a) = self.lists.asked.take() {
+                        a.yes(typed.text());
+                    }
+                }
+                None => (),
+            }
+            return;
+        }
+        if let Some(a) = &self.lists.asked {
+            match e.keysym {
+                Keysym::Return | Keysym::KP_Enter => {
+                    a.yes("");
+                    l.note = Some(("one moment".into(), false));
+                }
+                Keysym::Escape => {
+                    a.no();
+                    l.note = None;
+                }
+                _ => return,
+            }
+            self.lists.asked = None;
+            return;
+        }
+        if let What::Clipboard(typed) = &mut l.what {
+            let was = typed.clone();
+            match e.keysym {
+                Keysym::BackSpace => drop(typed.pop()),
+                Keysym::u if held.ctrl => typed.clear(),
+                Keysym::Delete if held.shift => return self.clips.clear(),
+                _ if held.ctrl || held.alt || held.logo => (),
+                _ => typed.extend(e.utf8.iter().flat_map(|t| t.chars()).filter(|c| !c.is_control())),
+            }
+            if *typed != was {
+                (l.moved, l.from) = (false, 0);
+                return;
+            }
+        }
+        let was = l.at;
+        let mut go = |at: usize| {
+            (l.at, l.chosen, l.moved) = (at, acts.get(at).cloned().unwrap_or(Act::Nothing), true);
+        };
+        match e.keysym {
+            Keysym::Escape => self.close_list(),
+            Keysym::Up | Keysym::k | Keysym::ISO_Left_Tab => go(view.step(was, -1)),
+            Keysym::Down | Keysym::j | Keysym::Tab => go(view.step(was, 1)),
+            Keysym::Home => go(view.step(acts.len().saturating_sub(1), 1)),
+            Keysym::End => go(view.step(0, -1)),
+            Keysym::Return | Keysym::KP_Enter | Keysym::space => self.list_choose(false),
+            Keysym::Right | Keysym::l | Keysym::Menu => self.list_choose(true),
+            Keysym::Left | Keysym::h | Keysym::BackSpace => self.list_back(),
+            Keysym::Delete | Keysym::x => self.list_forget(),
+            _ => (),
+        }
+    }
+
+    /// Out of the menu in a menu, and from the menu to the tray.
+    fn list_back(&mut self) {
+        let Some(l) = &mut self.lists.open else { return };
+        if let What::Menu { item, path, back, .. } = &mut l.what {
+            if let Some(id) = path.pop() {
+                l.chosen = Act::Entry { id, more: true };
+            } else if *back {
+                l.chosen = Act::Item(item.clone());
+                l.what = What::Tray;
+            }
+        }
+    }
+
+    fn list_forget(&mut self) {
+        match self.lists.open.as_ref().map(|l| &l.chosen) {
+            Some(Act::Net(n)) if n.known() && matches!(n.kind, network::Kind::Wifi { .. }) => {
+                let forget = network::Do::Forget(n.clone());
+                self.lists.network.iter().for_each(|t| t.ask(network::Do::Look(true)));
+                if let Some(t) = &self.lists.network {
+                    t.ask(forget);
+                }
+            }
+            Some(Act::Clip(c)) => {
+                let c = c.clone();
+                self.clips.remove(&c);
+            }
+            Some(Act::Device(d)) if d.known => {
+                let forget = bluetooth::Do::Forget(d.clone());
+                if let Some(t) = &self.lists.bluetooth {
+                    t.ask(forget);
+                }
+            }
+            _ => (),
+        }
+    }
+
+    /// `more`: what is behind it, not what a click does.
+    fn list_choose(&mut self, more: bool) {
+        let Some(l) = &mut self.lists.open else { return };
+        l.note = None;
+        let (act, output) = (l.chosen.clone(), l.output.clone());
+        match act {
+            Act::Nothing => (),
+            Act::Back => self.list_back(),
+            Act::Item(i) => {
+                if !more {
+                    // What it opens is not under a list.
+                    let (tray, near) = (self.lists.tray.as_ref(), l.near);
+                    self.lists.waits = Some((i.clone(), output, near, true));
+                    tray.into_iter().for_each(|t| t.ask(tray::Do::Activate(i.clone())));
+                    self.lists.open = None;
+                } else if i.has_menu() {
+                    self.near = l.near;
+                    self.tray_click(i, Click::Menu, &output);
+                    self.near = None;
+                }
+            }
+            Act::Entry { id, more: inside } => {
+                let What::Menu { item, path, menu, .. } = &mut l.what else { return };
+                let enabled =
+                    menu.inside(path).and_then(|m| m.kids.iter().find(|k| k.id == id)).is_some_and(|k| k.enabled);
+                let Some(t) = self.lists.tray.as_ref().filter(|_| enabled) else { return };
+                if inside {
+                    path.push(id);
+                    t.ask(tray::Do::Menu(item.clone(), id));
+                    (l.from, l.moved) = (0, false);
+                } else if !more {
+                    t.ask(tray::Do::Choose(item.clone(), id));
+                    self.close_list();
+                }
+            }
+            Act::Clip(c) => {
+                self.close_list();
+                self.copy_again(&c);
+            }
+            _ if more => (),
+            Act::Wifi(on) => self.lists.network.iter().for_each(|t| t.ask(network::Do::Wifi(!on))),
+            Act::Power(on) => self.lists.bluetooth.iter().for_each(|t| t.ask(bluetooth::Do::Power(!on))),
+            Act::Net(n) => {
+                let Some(t) = &self.lists.network else { return };
+                let locked = matches!(n.kind, network::Kind::Wifi { lock: Lock::Password | Lock::Sae, .. });
+                let account = matches!(n.kind, network::Kind::Wifi { lock: Lock::Account, .. });
+                if n.is != Is::Off {
+                    t.ask(network::Do::Disconnect(n));
+                } else if !n.ready() {
+                    l.note = Some(("there is no cable in it".into(), true));
+                } else if account && !n.known() {
+                    l.note = Some(("it wants an account too: nmtui, in a terminal, sets that up".into(), true));
+                } else if locked && !n.known() {
+                    l.typing = Some((Typing::Net(n), Entry::new()));
+                } else {
+                    l.note = Some((format!("connecting to {}", n.name), false));
+                    t.ask(network::Do::Connect(n, None));
+                }
+            }
+            Act::Device(d) => {
+                let Some(t) = &self.lists.bluetooth else { return };
+                if d.is == Is::On {
+                    t.ask(bluetooth::Do::Disconnect(d));
+                } else {
+                    l.note = Some((format!("connecting to {}", d.name), false));
+                    t.ask(bluetooth::Do::Connect(d));
+                }
+            }
+        }
+        self.dirty(Kind::List);
+    }
+
+    pub(super) fn list_moved(&mut self, p: (f32, f32)) {
+        let Some((view, acts)) = self.listing() else { return };
+        let c = &self.config;
+        let Some(l) = self.lists.open.as_mut().filter(|l| l.typing.is_none()) else { return };
+        if let Some(i) = view.at(p, l.from, c).filter(|i| *i != l.at) {
+            (l.at, l.chosen, l.used, l.moved) = (i, acts[i].clone(), Instant::now(), true);
+            self.dirty(Kind::List);
+        }
+    }
+
+    pub(super) fn list_button(&mut self, p: (f32, f32), left: bool) {
+        self.list_moved(p);
+        let Some((view, _)) = self.listing() else { return };
+        let hit = |l: &Listing| l.typing.is_none() && view.at(p, l.from, &self.config).is_some();
+        if self.lists.asked.is_none() && self.lists.open.as_ref().is_some_and(hit) {
+            self.list_choose(!left);
+        }
+    }
+
+    /// Down is more than 0.
+    pub(super) fn list_scroll(&mut self, by: i32) {
+        let Some((view, acts)) = self.listing() else { return };
+        let Some(l) = self.lists.open.as_mut().filter(|l| l.typing.is_none()) else { return };
+        for _ in 0..by.abs() {
+            let next = view.step(l.at, by.signum());
+            // (Not around the ends.)
+            if (next > l.at) == (by > 0) {
+                l.at = next;
+            }
+        }
+        (l.chosen, l.used) = (acts.get(l.at).cloned().unwrap_or(Act::Nothing), Instant::now());
+        self.dirty(Kind::List);
+    }
+
+    /// For `oblong state`.
+    pub(super) fn list_json(&mut self) -> serde_json::Value {
+        let Some((view, _)) = self.listing() else { return serde_json::Value::Null };
+        let l = self.lists.open.as_ref();
+        let row = |r: &Row| match r.line {
+            true => serde_json::Value::Null,
+            false => serde_json::json!({ "text": r.text, "right": r.right, "on": r.mark, "dim": r.dim }),
+        };
+        serde_json::json!({ "title": view.title, "rows": view.rows.iter().map(row).collect::<Vec<_>>(),
+            "at": l.filter(|l| l.chosen != Act::Nothing).map(|l| l.at), "note": view.note.map(|n| n.0), "letters": view.entry.map(|e| e.0.typed) })
+    }
+}

@@ -6,6 +6,8 @@ use crate::config::{Color, Config, Item, Rgba};
 use crate::controls::Level;
 use crate::draw::{Fonts, Paper, Rect};
 use crate::ipc::{Change, Request};
+use crate::shell::Click;
+use crate::tray::Item as Program;
 use crate::uwc::{Monitor, State};
 
 #[derive(Clone, PartialEq, Debug)]
@@ -16,6 +18,8 @@ pub enum Action {
     Run(String),
     Canvas,
     Oblong(Request),
+    /// To a program in the tray.
+    Tray(Program, Click),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -56,6 +60,10 @@ pub struct Facts<'a> {
     pub volume: Option<(f32, bool)>,
     /// How many notifications were missed, and whether it is quiet.
     pub notes: (usize, bool),
+    pub tray: Vec<&'a Program>,
+    /// What there is to say about them.
+    pub network: String,
+    pub bluetooth: String,
 }
 
 impl Facts<'_> {
@@ -89,11 +97,29 @@ impl Facts<'_> {
         m.tags.iter().filter(|t| item.all || t.active || t.occupied).map(cell).collect()
     }
 
+    fn tray(&self, item: &Item) -> Vec<Cell> {
+        let cell = |p: &&Program| {
+            let does = |c| Some(Action::Tray((*p).clone(), c));
+            let does = [does(Click::Main), does(Click::Menu), does(Click::Scroll(-1)), does(Click::Scroll(1))];
+            let mut c = self.cell(item, p.name.clone(), does);
+            if p.urgent {
+                c.background = Some(Color::Accent);
+            } else if item.look.color.is_none() {
+                c.color = Color::Dim;
+            }
+            c
+        };
+        self.tray.iter().map(cell).collect()
+    }
+
     fn cells(&self, name: &str, m: &Monitor) -> Vec<Cell> {
         let Some(item) = self.config.bar.items.get(name) else { return Vec::new() };
         let uwc = |c: &str| Some(Action::Uwc(c.into()));
         let (text, does) = match name {
             "tags" => return self.tags(item, m),
+            "tray" => return self.tray(item),
+            "network" => (self.network.clone(), [Some(Action::Oblong(Request::Network)), None, None, None]),
+            "bluetooth" => (self.bluetooth.clone(), [Some(Action::Oblong(Request::Bluetooth)), None, None, None]),
             "title" => {
                 let focused = self.state.windows.iter().find(|w| w.focused && w.monitor == m.name);
                 let name = |w: &crate::uwc::Window| if w.title.is_empty() { w.app_id.clone() } else { w.title.clone() };
@@ -246,6 +272,9 @@ mod tests {
             broken: false,
             notes: (3, text.contains("quiet")),
             volume: Some((0.4, text.contains("quiet"))),
+            tray: Vec::new(),
+            network: String::new(),
+            bluetooth: String::new(),
         };
         f.contents(&state.monitors[0], width, 1.0, &mut Fonts::new()).0
     }

@@ -3,10 +3,13 @@
 //! `turn` runs after everything that happened. It works out which panels there should be, makes and drops them, and
 //! draws those that look different. Nothing else decides about that, so nothing can be forgotten.
 
+mod clips;
 mod idle;
 mod levels;
+mod lists;
 mod notes;
 mod power;
+mod shots;
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -42,7 +45,9 @@ use crate::night::Night;
 use crate::panel::{Kind, Maker, Panel, Place};
 use crate::sound::{Side, Sound};
 use crate::uwc::{News, State, Uwc};
+pub use lists::Click;
 pub use notes::Ticket;
+pub use shots::Of;
 
 /// How long the bar waits for a pointer that touched the edge, or has just left it.
 const LEAVE: Duration = Duration::from_millis(400);
@@ -79,6 +84,14 @@ struct Map {
     output: String,
     used: Instant,
     drag: Option<Drag>,
+}
+
+/// A line at the top of the screen.
+struct Message {
+    text: String,
+    until: Instant,
+    /// What a click on it opens.
+    opens: Option<PathBuf>,
 }
 
 /// The launcher while it is there.
@@ -129,13 +142,18 @@ pub struct Shell {
     printed: HashMap<String, String>,
     map: Option<Map>,
     search: Option<Search>,
-    message: Option<(String, Instant)>,
+    message: Option<Message>,
     controls: Option<levels::Controls>,
     notices: notes::Notices,
     pub idle: idle::Idle,
     power: Option<power::Menu>,
     /// Of programs that need more rights; the first one shows.
     questions: Vec<power::Question>,
+    pub lists: lists::Lists,
+    pub clips: clips::Clips,
+    pub shots: shots::Shots,
+    /// Where in the bar the click is that is being handled.
+    near: Option<f32>,
     /// Whether it asks here.
     polkit: bool,
     /// What is said about their passwords.
@@ -216,6 +234,10 @@ impl Shell {
             idle: idle::Idle::default(),
             power: None,
             questions: Vec::new(),
+            lists: lists::Lists::default(),
+            clips: clips::Clips::default(),
+            shots: shots::Shots::default(),
+            near: None,
             polkit: false,
             checks: None,
             level: None,
@@ -251,7 +273,7 @@ impl Shell {
                 let name = self.file.as_ref().and_then(|f| f.file_name()).unwrap_or_default().to_string_lossy();
                 let e = format!("{name}, {e}");
                 eprintln!("oblong: {e}");
-                self.message = Some((e.clone(), Instant::now() + MESSAGE));
+                self.tell(e.clone(), None);
                 self.broken = Some(e.clone());
                 self.redraw();
                 Err(e)
@@ -353,6 +375,11 @@ impl Shell {
             Request::Quiet(on) => self.set_quiet(on),
             Request::Lock => self.lock(),
             Request::Power => self.toggle_power(&self.state.selmon.clone()),
+            Request::Clipboard => self.toggle_clipboard(&self.state.selmon.clone())?,
+            Request::Screenshot(of) => self.shoot(of)?,
+            Request::Tray => self.toggle_tray(&self.state.selmon.clone()),
+            Request::Network => self.toggle_network(&self.state.selmon.clone())?,
+            Request::Bluetooth => self.toggle_bluetooth(&self.state.selmon.clone())?,
             Request::Set(text) => {
                 let c = self.config.with(&text)?;
                 self.change(c);
@@ -374,6 +401,9 @@ impl Shell {
                         v["applications"] = s.it.names(self.config.launcher.lines).into();
                         v["chosen"] = s.it.chosen().map(|a| a.name.clone()).into();
                     }
+                    if p.kind == Kind::List {
+                        v["x"] = p.left.into();
+                    }
                     if p.kind == Kind::Controls {
                         v["rows"] = self.rows().iter().map(Self::row_json).collect();
                         v["at"] = self.controls.as_ref().map(|c| c.at).into();
@@ -385,7 +415,7 @@ impl Shell {
                 });
                 let v = serde_json::json!({ "panels": panels.collect::<Vec<_>>(), "config_error": self.broken,
                     "levels": self.levels_json(), "notifications": self.notes_json(), "quiet": self.notices.notes.quiet,
-                    "polkit": self.polkit, "password": self.password_json(), "power": self.power.as_ref().map(|m| self.config.power.show.get(m.at)) });
+                    "list": self.list_json(), "polkit": self.polkit, "password": self.password_json(), "power": self.power.as_ref().map(|m| self.config.power.show.get(m.at)) });
                 return Ok(format!("{v}\n"));
             }
         }
@@ -403,8 +433,14 @@ impl Shell {
             Action::Oblong(Request::Controls) => self.toggle_controls(output),
             Action::Oblong(Request::Power) => self.toggle_power(output),
             Action::Oblong(Request::Notifications) => self.toggle_inbox(output),
+            Action::Tray(item, click) => self.tray_click(item, click, output),
             Action::Oblong(r) => {
-                if let Err(e) = self.request(r) {
+                let done = match r {
+                    Request::Network => self.toggle_network(output),
+                    Request::Bluetooth => self.toggle_bluetooth(output),
+                    r => self.request(r).map(drop),
+                };
+                if let Err(e) = done {
                     self.say(e);
                 }
             }
@@ -434,7 +470,13 @@ impl Shell {
 
     pub fn say(&mut self, text: String) {
         eprintln!("oblong: {text}");
-        self.message = Some((text, Instant::now() + MESSAGE));
+        self.tell(text, None);
+    }
+
+    /// The same, but there is nothing wrong.
+    fn tell(&mut self, text: String, opens: Option<PathBuf>) {
+        self.message = Some(Message { text, until: Instant::now() + MESSAGE, opens });
+        self.dirty(Kind::Message);
     }
 
     fn launch(&mut self, app: &App) {
@@ -483,6 +525,7 @@ impl Shell {
     fn close_all(&mut self) {
         (self.map, self.search, self.controls, self.notices.inbox) = (None, None, None, None);
         self.power = None;
+        self.close_list();
     }
 
     // ---- the pointer and the keyboard ---------------------------------------------------------
@@ -502,7 +545,14 @@ impl Shell {
         for at in [&was, &self.at].into_iter().flatten() {
             if !matches!(
                 at.kind,
-                Kind::Edge | Kind::Launcher | Kind::Controls | Kind::Inbox | Kind::Power | Kind::Password
+                Kind::Edge
+                    | Kind::Launcher
+                    | Kind::Controls
+                    | Kind::Inbox
+                    | Kind::Power
+                    | Kind::Password
+                    | Kind::List
+                    | Kind::Outside
             ) && !(at.kind == Kind::Bar && same)
             {
                 if let Some(p) = self.panels.iter_mut().find(|p| p.kind == at.kind && p.output == at.output) {
@@ -530,6 +580,7 @@ impl Shell {
                 Kind::Controls => self.controls_moved(p),
                 Kind::Inbox => self.inbox_moved(p),
                 Kind::Power => self.power_moved(p),
+                Kind::List => self.list_moved(p),
                 _ => (),
             }
         }
@@ -551,7 +602,14 @@ impl Shell {
         let Some(at) = self.at.clone() else { return };
         match at.kind {
             Kind::Bar if down && (left || right) => self.on_cell(&at, usize::from(right)),
-            Kind::Message if down => self.message = None,
+            Kind::Outside if down => self.close_all(),
+            Kind::List if down && (left || right) => self.list_button(at.p, left),
+            Kind::Message if down => {
+                if let Some(f) = self.message.take().and_then(|m| m.opens).filter(|_| left) {
+                    self.spawn(&["xdg-open".into(), f.to_string_lossy().into()], None);
+                }
+            }
+            Kind::Shot => self.shot_button(&at, left, down),
             Kind::Notes if down => self.notes_button(at.p, left),
             Kind::Power if down && left => self.power_button(at.p),
             Kind::Inbox if down => self.inbox_button(at.p, left),
@@ -610,6 +668,12 @@ impl Shell {
                     self.inbox_scroll(if by < 0.0 { -n } else { n });
                 }
             }
+            Kind::List => {
+                let n = steps(&mut self.scrolled, by) as i32;
+                if n > 0 {
+                    self.list_scroll(if by < 0.0 { -n } else { n });
+                }
+            }
             Kind::Controls => {
                 let n = steps(&mut self.scrolled, by) as i32;
                 if n > 0 {
@@ -634,14 +698,19 @@ impl Shell {
     }
 
     fn on_cell(&mut self, at: &At, which: usize) {
-        if let Some(a) = self.cell_at(at).and_then(|c| c.does[which].clone()) {
+        if let Some((a, x)) = self.cell_at(at).and_then(|c| Some((c.does[which].clone()?, c.at.x))) {
+            self.near = Some(x + self.shift());
             self.act(a, &at.output);
+            self.near = None;
         }
     }
 
     pub fn key(&mut self, e: &KeyEvent) {
         if !self.questions.is_empty() {
             return self.password_key(e);
+        }
+        if self.shot_open() {
+            return self.shot_key(e.keysym);
         }
         if let Some(s) = &mut self.search {
             s.used = Instant::now();
@@ -657,6 +726,9 @@ impl Shell {
         }
         if self.power.is_some() {
             return self.power_key(key);
+        }
+        if self.panels.iter().any(|p| p.kind == Kind::List) {
+            return self.list_key(e);
         }
         let Some(map) = &mut self.map else { return };
         map.used = Instant::now();
@@ -729,7 +801,8 @@ impl Shell {
     fn wanted(&mut self, now: Instant, wake: &mut Wake) -> Vec<(Kind, String, Place)> {
         let top = if self.config.bar.bottom { Anchor::BOTTOM } else { Anchor::TOP };
         let line = top | Anchor::LEFT | Anchor::RIGHT;
-        let place = |size, anchor, layer| Place { size, anchor, margin: 0, zone: 0, layer, keyboard: false };
+        let place = |size, anchor, layer| Place { size, anchor, margin: 0, x: 0, zone: 0, layer, keyboard: false };
+        let everywhere = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
         let mut all = Vec::new();
         let show = self.config.bar.show;
         if show.edge && !self.always() {
@@ -792,15 +865,27 @@ impl Shell {
                 Place { keyboard: true, ..place(crate::power::size(&self.config), Anchor::empty(), Layer::Overlay) };
             all.push((Kind::Power, m.output.clone(), p));
         }
+        if let Some((output, p)) = self.list_panel(now, wake) {
+            all.push((Kind::List, output, p));
+        }
+        if all.iter().any(|w| w.2.keyboard) {
+            // (First: what is made later is above it.)
+            let p = || Place { zone: -1, ..place((0, 0), everywhere, Layer::Overlay) };
+            let outside = self.state.monitors.iter().map(|m| (Kind::Outside, m.name.clone(), p()));
+            all.splice(0..0, outside.collect::<Vec<_>>());
+        }
         if let Some((output, size)) = self.password_size(now, wake) {
             let p = Place { keyboard: true, ..place(size, Anchor::empty(), Layer::Overlay) };
             all.push((Kind::Password, output, p));
         }
         if self.idle.dim {
             for m in &self.state.monitors {
-                let everywhere = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
                 all.push((Kind::Dim, m.name.clone(), Place { zone: -1, ..place((0, 0), everywhere, Layer::Overlay) }));
             }
+        }
+        for name in self.shot_places(now, wake) {
+            let p = Place { zone: -1, keyboard: true, ..place((0, 0), everywhere, Layer::Overlay) };
+            all.push((Kind::Shot, name, p));
         }
         self.level.take_if(|l| now >= l.2);
         // (Not when the panel has it already.)
@@ -810,8 +895,8 @@ impl Shell {
             let p = Place { margin: 80, ..place(size, Anchor::BOTTOM, Layer::Overlay) };
             all.push((Kind::Level, output.clone(), p));
         }
-        self.message.take_if(|m| now >= m.1);
-        if let Some((text, until)) = &self.message {
+        self.message.take_if(|m| now >= m.until);
+        if let Some(Message { text, until, .. }) = &self.message {
             wake.at(*until);
             let (size, pad) = (self.config.font_size, self.config.padding);
             let widest = self.state.monitor(&self.state.selmon).map_or(800.0, |m| m.width - 40.0);
@@ -868,6 +953,7 @@ impl Shell {
         self.listen(now, &mut wake);
         self.turn_night(qh, &mut wake);
         self.turn_idle();
+        self.turn_clips(qh);
         let night = self.night.on(&self.config.night) && !self.night.failed();
         if std::mem::replace(&mut self.night_on, night) != night {
             self.dirty(Kind::Controls);
@@ -890,9 +976,11 @@ impl Shell {
     }
 
     fn draw(&mut self, qh: &QueueHandle<Self>, wake: &mut Wake) {
+        self.draw_shots(qh);
         let shift = self.shift();
         let list = self.listed();
         let password = self.password_look();
+        let listing = self.list_look();
         let menu = self.power.as_ref().map_or(0, |m| m.at);
         let (rows, row, chosen) = (self.rows(), self.level_row(), self.controls.as_ref().map_or(0, |c| c.at));
         let facts = Facts {
@@ -902,11 +990,14 @@ impl Shell {
             broken: self.broken.is_some(),
             volume: self.volume(Side::Output),
             notes: (self.notices.notes.missed(), self.notices.notes.quiet),
+            tray: self.lists.items().collect(),
+            network: self.lists.net.as_ref().map(crate::network::State::short).unwrap_or_default(),
+            bluetooth: self.lists.blue.as_ref().map(crate::bluetooth::State::short).unwrap_or_default(),
         };
         let shown = self.notices.notes.showing(self.config.notifications.most);
         let chosen_note = self.chosen_note();
         let clock = &self.config.bar.items["clock"].format;
-        for p in self.panels.iter_mut().filter(|p| p.configured) {
+        for p in self.panels.iter_mut().filter(|p| p.configured && p.kind != Kind::Shot) {
             let monitor = self.state.monitor(&p.output);
             if let (Kind::Bar, Some(m)) = (p.kind, monitor) {
                 let new = (facts.contents(m, p.size.0, p.scale, &mut self.fonts), shift);
@@ -955,6 +1046,11 @@ impl Shell {
                     }
                 }
                 (Kind::Power, _) => crate::power::draw(paper, menu, config, accent, all),
+                (Kind::List, _) => {
+                    if let Some((v, at)) = &listing {
+                        v.draw(paper, *at, config, accent, all);
+                    }
+                }
                 (Kind::Password, _) => {
                     if let Some(l) = &password {
                         l.draw(paper, config, accent, all);
@@ -966,7 +1062,7 @@ impl Shell {
                     paper.fill(all, color(Color::Background));
                     paper.outline(all, config.border.max(1.0), color(Color::Urgent));
                     let r = Rect::new(config.padding, 0.0, size.0 - 2.0 * config.padding, size.1);
-                    let text = message.as_ref().map_or("", |m| &m.0);
+                    let text = message.as_ref().map_or("", |m| &m.text);
                     paper.text(text, r, config.font_size, color(Color::Text));
                 }
                 _ => (), // the edge is there, but not to see

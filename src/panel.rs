@@ -27,6 +27,11 @@ pub enum Kind {
     Notes,
     Inbox,
     Power,
+    List,
+    /// The screen as it was, to choose a part of.
+    Shot,
+    /// Over all of the screen while a panel has the keyboard: a click beside it closes it.
+    Outside,
     /// A program needs more rights.
     Password,
     /// Over everything, before the screen is locked.
@@ -48,6 +53,8 @@ pub struct Place {
     pub size: (u32, u32),
     pub anchor: Anchor,
     pub margin: i32,
+    /// From the left, when it is anchored there.
+    pub x: i32,
     pub zone: i32,
     pub layer: Layer,
     pub keyboard: bool,
@@ -64,6 +71,7 @@ pub struct Panel {
     zone: i32,
     asked: (u32, u32),
     on: Layer,
+    pub left: i32,
     pub size: (f32, f32),
     pub scale: f32,
     pub configured: bool,
@@ -85,6 +93,9 @@ impl Panel {
             Kind::Notes => "oblong-notifications",
             Kind::Inbox => "oblong-inbox",
             Kind::Power => "oblong-power",
+            Kind::List => "oblong-list",
+            Kind::Shot => "oblong-screenshot",
+            Kind::Outside => "oblong-outside",
             Kind::Password => "oblong-password",
             Kind::Dim => "oblong-dim",
             Kind::Message => "oblong-message",
@@ -99,7 +110,7 @@ impl Panel {
         let layer = make.layers.create_layer_surface(qh, surface, p.layer, Some(name), Some(on));
         layer.set_anchor(p.anchor);
         // (A side that it is not at does not count.)
-        layer.set_margin(p.margin, p.margin, p.margin, p.margin);
+        layer.set_margin(p.margin, p.margin, p.margin, p.margin + p.x);
         layer.set_exclusive_zone(p.zone);
         layer.set_size(p.size.0, p.size.1);
         if kind == Kind::Dim {
@@ -123,6 +134,7 @@ impl Panel {
             zone: p.zone,
             asked: p.size,
             on: p.layer,
+            left: p.x,
             size,
             scale: 1.0,
             configured: false,
@@ -133,7 +145,7 @@ impl Panel {
 
     /// It is there, and should be like this.
     pub fn put(&mut self, p: &Place) {
-        if (self.zone, self.asked, self.on) == (p.zone, p.size, p.layer) {
+        if (self.zone, self.asked, self.on, self.left) == (p.zone, p.size, p.layer, p.x) {
             return;
         }
         if self.zone != p.zone {
@@ -145,7 +157,10 @@ impl Panel {
         if self.on != p.layer {
             self.layer.set_layer(p.layer);
         }
-        (self.zone, self.asked, self.on) = (p.zone, p.size, p.layer);
+        if self.left != p.x {
+            self.layer.set_margin(p.margin, p.margin, p.margin, p.margin + p.x);
+        }
+        (self.zone, self.asked, self.on, self.left) = (p.zone, p.size, p.layer, p.x);
         self.layer.commit();
     }
 
@@ -166,7 +181,9 @@ impl Panel {
         draw: impl FnOnce(&mut Paper),
     ) {
         let px = |v: f32| (v * self.scale).round().max(1.0) as i32;
-        let (w, h) = (px(self.size.0), px(self.size.1));
+        // (One color all over, or none: one px does for that.)
+        let plain = matches!(self.kind, Kind::Outside | Kind::Dim) && self.viewport.is_some();
+        let (w, h) = if plain { (1, 1) } else { (px(self.size.0), px(self.size.1)) };
         let Ok((buffer, memory)) = pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else { return };
         draw(&mut Paper::new(memory, (w, h), self.scale, fonts));
         let surface = self.layer.wl_surface();

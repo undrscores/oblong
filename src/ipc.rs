@@ -6,9 +6,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::controls::Level;
+use crate::shell::Of;
 
 /// Every command, for `--help`.
-pub const COMMANDS: [(&str, &str); 18] = [
+pub const COMMANDS: [(&str, &str); 23] = [
     ("bar [show|hide]", "have the bar on the screen always, or not (without a word: the other of the two)"),
     ("launcher", "start an application, or put the launcher away"),
     ("controls", "volume, speakers, microphone, brightness, HDR and night light, or put them away"),
@@ -22,6 +23,11 @@ pub const COMMANDS: [(&str, &str); 18] = [
     ("quiet [on|off]", "do not disturb: only urgent notifications show, the others are in the list"),
     ("lock", "lock the screen; it is locked when this returns"),
     ("power", "lock, log out, restart or shut down"),
+    ("tray", "programs that go on without a window, and their menus"),
+    ("network", "wireless networks, cables and tunnels: connect, disconnect"),
+    ("bluetooth", "devices: connect, disconnect, pair new ones"),
+    ("clipboard", "what you copied: type to search, Enter copies it again"),
+    ("screenshot", "... of a part or a window that you choose; or: screenshot screen, screenshot window"),
     ("canvas", "the map of the canvas, or put it away"),
     ("set 'SETTINGS'", "change settings until the config is read again: set 'bar height=40'"),
     ("reload", "read the config again (saving it does that too)"),
@@ -65,6 +71,11 @@ pub enum Request {
     Quiet(Option<bool>),
     Lock,
     Power,
+    Tray,
+    Network,
+    Bluetooth,
+    Clipboard,
+    Screenshot(Of),
     Set(String),
     Reload,
     State,
@@ -98,6 +109,13 @@ impl Request {
             ("bar", "hide") => Self::Bar(Some(false)),
             ("launcher", "") => Self::Launcher,
             ("power", "") => Self::Power,
+            ("tray", "") => Self::Tray,
+            ("network", "") => Self::Network,
+            ("bluetooth", "") => Self::Bluetooth,
+            ("clipboard", "") => Self::Clipboard,
+            ("screenshot", "") => Self::Screenshot(Of::Part),
+            ("screenshot", "screen") => Self::Screenshot(Of::Screen),
+            ("screenshot", "window") => Self::Screenshot(Of::Window),
             ("lock", "") => Self::Lock,
             ("canvas", "") => Self::Canvas,
             ("set", s) if !s.is_empty() => Self::Set(s.into()),

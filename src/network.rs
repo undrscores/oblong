@@ -1,0 +1,472 @@
+//! The network, as NetworkManager has it: what is connected, which wireless networks there are, and connecting to them.
+//! A thread of its own, because the bus can be slow.
+
+use std::collections::HashMap;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use smithay_client_toolkit::reexports::calloop::channel::Sender;
+use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+
+use crate::objects::{get, path, plain, Objects, Props, Service};
+use crate::pam::Secret;
+
+const NM: &str = "org.freedesktop.NetworkManager";
+const ROOT: &str = "/org/freedesktop/NetworkManager";
+const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
+const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
+const POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
+const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
+const SETTINGS: &str = "org.freedesktop.NetworkManager.Settings.Connection";
+
+/// While the list is open: how often to look for networks.
+const SCAN: Duration = Duration::from_secs(12);
+/// How long a new connection may take.
+const PATIENCE: Duration = Duration::from_secs(45);
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Is {
+    #[default]
+    Off,
+    Connecting,
+    On,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Lock {
+    Open,
+    Password,
+    /// WPA3, which has its own name for how a password is used.
+    Sae,
+    /// With more than a password: a school, an office.
+    Account,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Kind {
+    Wired,
+    Wifi { strength: u8, lock: Lock },
+    Vpn,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Net {
+    pub kind: Kind,
+    pub name: String,
+    pub is: Is,
+    /// NetworkManager's names for things: how it is set up, if it is; the device; the access point; the connection.
+    saved: Option<String>,
+    device: Option<String>,
+    point: Option<String>,
+    active: Option<String>,
+}
+
+impl Net {
+    pub fn known(&self) -> bool {
+        self.saved.is_some()
+    }
+
+    /// A cable is in it, or it needs none.
+    pub fn ready(&self) -> bool {
+        self.device.is_some() || self.kind == Kind::Vpn
+    }
+
+    pub fn same(&self, other: &Self) -> bool {
+        self.name == other.name && std::mem::discriminant(&self.kind) == std::mem::discriminant(&other.kind)
+    }
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct State {
+    /// Whether wireless networks are on, if the computer has any.
+    pub wifi: Option<bool>,
+    pub is: Is,
+    pub nets: Vec<Net>,
+}
+
+impl State {
+    /// For the bar: what is worth knowing. Nothing for a cable that works.
+    pub fn short(&self) -> String {
+        let on = |f: fn(&Kind) -> bool| self.nets.iter().filter(move |n| n.is == Is::On && f(&n.kind));
+        let mut words: Vec<&str> = on(|k| matches!(k, Kind::Wifi { .. })).map(|n| n.name.as_str()).collect();
+        words.extend(on(|k| *k == Kind::Vpn).map(|n| n.name.as_str()));
+        match self.is {
+            Is::Off => "offline".into(),
+            Is::Connecting if words.is_empty() => "connecting".into(),
+            _ => words.join("  "),
+        }
+    }
+}
+
+pub enum Do {
+    /// Somebody looks at the list, or no longer.
+    Look(bool),
+    Wifi(bool),
+    Connect(Box<Net>, Option<Secret>),
+    Disconnect(Box<Net>),
+    Forget(Box<Net>),
+}
+
+pub enum Event {
+    /// None: NetworkManager does not run.
+    State(Option<State>),
+    /// This did not work, and why. The password was wrong, or likely so: true.
+    Failed(Box<Net>, String, bool),
+}
+
+enum Job {
+    Changed,
+    Do(Do),
+}
+
+/// To ask for things.
+pub struct Network(mpsc::Sender<Job>);
+
+impl Network {
+    pub fn ask(&self, d: Do) {
+        let _ = self.0.send(Job::Do(d));
+    }
+}
+
+pub fn start(to: Sender<Event>) -> Network {
+    let (jobs, work) = mpsc::channel();
+    let signals = jobs.clone();
+    std::thread::spawn(move || {
+        // (No bus at all: there is nothing to say, the list just is not there.)
+        let news = |m: zbus::Message| (m.message_type() == zbus::message::Type::Signal).then_some(Job::Changed);
+        if let Ok(s) = Service::connect(NM, "/org/freedesktop", signals, news) {
+            serve(&s, &work, &to);
+        }
+    });
+    Network(jobs)
+}
+
+fn serve(s: &Service, work: &mpsc::Receiver<Job>, to: &Sender<Event>) {
+    let (mut looking, mut scanned, mut said) = (false, None::<Instant>, None);
+    let mut next = Some(Job::Changed);
+    loop {
+        let mut changed = false;
+        while let Some(job) = next {
+            match job {
+                Job::Changed => changed = true,
+                Job::Do(Do::Look(on)) => (looking, changed) = (on, true),
+                Job::Do(d) => {
+                    let (s, to) = (s.clone(), to.clone());
+                    // (polkit may ask for a password first, and connecting takes its time.)
+                    std::thread::spawn(move || act(&s, d, &to));
+                }
+            }
+            // Signals come in dozens.
+            if changed {
+                std::thread::sleep(Duration::from_millis(80));
+            }
+            next = work.try_recv().ok();
+        }
+        let state = s.runs().then(|| s.objects().ok()).flatten().map(|o| read(s, &o, looking));
+        if looking && scanned.is_none_or(|t| t.elapsed() >= SCAN) {
+            scanned = Some(Instant::now());
+            if let Ok(o) = s.objects() {
+                for (device, _) in o.with(WIRELESS) {
+                    let _ = s.call(device, WIRELESS, "RequestScan", &(HashMap::<&str, Value>::new(),));
+                }
+            }
+        }
+        if said.as_ref() != Some(&state) {
+            if to.send(Event::State(state.clone())).is_err() {
+                return;
+            }
+            said = Some(state);
+        }
+        next = match work.recv_timeout(if looking { SCAN } else { Duration::from_secs(3600) }) {
+            Ok(j) => Some(j),
+            Err(mpsc::RecvTimeoutError::Timeout) => Some(Job::Changed),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        };
+    }
+}
+
+/// How a saved connection is called, of what type it is, and which wireless network it is for.
+struct Saved {
+    path: String,
+    name: String,
+    kind: String,
+    ssid: String,
+}
+
+fn saved(s: &Service, o: &Objects) -> Vec<Saved> {
+    let one = |path: &str| {
+        let answer = s.call(path, SETTINGS, "GetSettings", &()).ok()?;
+        let all = answer.body().deserialize::<HashMap<String, Props>>().ok()?;
+        let c = all.get("connection")?;
+        let ssid = all.get("802-11-wireless").and_then(|w| get::<Vec<u8>>(w, "ssid")).unwrap_or_default();
+        Some(Saved {
+            path: path.into(),
+            name: get(c, "id")?,
+            kind: get(c, "type")?,
+            ssid: String::from_utf8_lossy(&ssid).into(),
+        })
+    };
+    o.with(SETTINGS).filter_map(|(path, _)| one(path)).collect()
+}
+
+fn is(p: &Props) -> Is {
+    match get::<u32>(p, "State") {
+        Some(1) => Is::Connecting,
+        Some(2) => Is::On,
+        _ => Is::Off,
+    }
+}
+
+fn lock(p: &Props) -> Lock {
+    let of = |name| get::<u32>(p, name).unwrap_or(0);
+    let keys = of("WpaFlags") | of("RsnFlags");
+    match keys {
+        // (An open network can still encrypt: "OWE".)
+        0 if of("Flags") & 1 == 0 => Lock::Open,
+        _ if keys & 0x200 != 0 && keys & 0x500 == 0 => Lock::Account,
+        _ if keys & 0x400 != 0 && keys & 0x100 == 0 => Lock::Sae,
+        _ if keys & 0x500 == 0 && keys & 0x1800 != 0 => Lock::Open,
+        _ => Lock::Password,
+    }
+}
+
+fn read(s: &Service, o: &Objects, all: bool) -> State {
+    let root = o.get(ROOT, NM);
+    let online = match root.and_then(|r| get::<u32>(r, "State")).unwrap_or(0) {
+        40 => Is::Connecting,
+        n if n >= 50 => Is::On,
+        _ => Is::Off,
+    };
+    let radios = o.with(WIRELESS).next().is_some();
+    let wifi = root.filter(|_| radios).and_then(|r| get::<bool>(r, "WirelessEnabled"));
+    let saved = if all { saved(s, o) } else { Vec::new() };
+    let mut nets = Vec::new();
+    // What is connected, by the device or by its setup.
+    let active: Vec<(&str, &Props)> = o.with(ACTIVE).collect();
+    let kind = |p: &Props| get::<String>(p, "Type").unwrap_or_default();
+    let vpn = |kind: &str| matches!(kind, "vpn" | "wireguard");
+
+    for (device, d) in o.with(DEVICE).filter(|(_, d)| get::<u32>(d, "DeviceType") == Some(1)) {
+        // (State 10: not NetworkManager's business; 20: no cable. What a virtual machine or a container has is no news.)
+        let state = get::<u32>(d, "State").unwrap_or(0);
+        let driver = get::<String>(d, "Driver").unwrap_or_default();
+        if state <= 10 || matches!(driver.as_str(), "veth" | "tun") {
+            continue;
+        }
+        let a = path(d, "ActiveConnection").and_then(|a| Some((a.clone(), o.get(&a, ACTIVE)?)));
+        let name = get::<String>(d, "Interface").unwrap_or_default();
+        nets.push(Net {
+            kind: Kind::Wired,
+            name: format!("Cable {name}"),
+            is: a.as_ref().map_or(Is::Off, |a| is(a.1)),
+            saved: a.as_ref().and_then(|a| path(a.1, "Connection")),
+            device: (state > 20).then(|| device.into()),
+            point: None,
+            active: a.map(|a| a.0),
+        });
+    }
+
+    for (device, w) in o.with(WIRELESS) {
+        let on = o.get(device, DEVICE).and_then(|d| path(d, "ActiveConnection"));
+        let on = on.and_then(|a| Some((a.clone(), o.get(&a, ACTIVE)?)));
+        let used = path(w, "ActiveAccessPoint");
+        let points = get::<Vec<OwnedObjectPath>>(w, "AccessPoints").unwrap_or_default();
+        for p in points {
+            let Some(a) = o.get(p.as_str(), POINT) else { continue };
+            let ssid = String::from_utf8_lossy(&get::<Vec<u8>>(a, "Ssid").unwrap_or_default()).into_owned();
+            let here = used.as_deref() == Some(p.as_str());
+            // (One without a name is hidden; and the list is only read when somebody looks.)
+            if ssid.is_empty() || !(here || all) {
+                continue;
+            }
+            let on = on.as_ref().filter(|_| here);
+            let known = saved.iter().find(|s| s.kind == "802-11-wireless" && s.ssid == ssid).map(|s| s.path.clone());
+            let net = Net {
+                kind: Kind::Wifi { strength: get(a, "Strength").unwrap_or(0), lock: lock(a) },
+                name: ssid,
+                is: on.map_or(Is::Off, |a| is(a.1)),
+                saved: on.and_then(|a| path(a.1, "Connection")).or(known),
+                device: Some(device.into()),
+                point: Some(p.to_string()),
+                active: on.map(|a| a.0.clone()),
+            };
+            // A network has an access point in every corner: the one that is used counts, or the strongest.
+            let rank =
+                |n: &Net| (n.is != Is::Off, matches!(n.kind, Kind::Wifi { strength, .. } if strength > 0), strong(n));
+            match nets.iter_mut().find(|n| n.same(&net)) {
+                Some(was) if rank(&net) > rank(was) => *was = net,
+                Some(_) => (),
+                None => nets.push(net),
+            }
+        }
+    }
+
+    let up = active.iter().filter(|(_, a)| vpn(&kind(a)));
+    let mut vpns: Vec<Net> = up
+        .map(|(p, a)| Net {
+            kind: Kind::Vpn,
+            name: get(a, "Id").unwrap_or_default(),
+            is: is(a),
+            saved: path(a, "Connection"),
+            device: None,
+            point: None,
+            active: Some((*p).into()),
+        })
+        .collect();
+    for v in saved.iter().filter(|s| vpn(&s.kind)) {
+        if !vpns.iter().any(|n| n.saved.as_ref() == Some(&v.path)) {
+            let (name, saved) = (v.name.clone(), Some(v.path.clone()));
+            vpns.push(Net { kind: Kind::Vpn, name, is: Is::Off, saved, device: None, point: None, active: None });
+        }
+    }
+    nets.extend(vpns);
+    sort(&mut nets);
+    State { wifi, is: online, nets }
+}
+
+fn strong(n: &Net) -> u8 {
+    if let Kind::Wifi { strength, .. } = n.kind {
+        strength
+    } else {
+        0
+    }
+}
+
+/// Cables, wireless networks (connected, known, others by strength), tunnels.
+fn sort(nets: &mut [Net]) {
+    let group = |n: &Net| match n.kind {
+        Kind::Wired => 0,
+        Kind::Wifi { .. } => 1,
+        Kind::Vpn => 2,
+    };
+    // (Steps of 20%: the order does not change with every breath.)
+    let key = |n: &Net| (group(n), n.is == Is::Off, !n.known(), 5 - strong(n) / 20, n.name.to_lowercase());
+    nets.sort_by_key(key);
+}
+
+/// ("/" is none.)
+fn object(p: Option<&String>) -> ObjectPath<'_> {
+    ObjectPath::try_from(p.map_or("/", |p| p)).unwrap_or_default()
+}
+
+fn act(s: &Service, d: Do, to: &Sender<Event>) {
+    let (net, result) = match d {
+        Do::Look(_) => return,
+        Do::Wifi(on) => {
+            let _ = s.set(ROOT, NM, "WirelessEnabled", Value::from(on));
+            return;
+        }
+        Do::Connect(net, typed) => {
+            let r = connect(s, &net, typed.as_ref());
+            (net, r)
+        }
+        Do::Disconnect(net) => {
+            let path = net.active.as_deref().and_then(|a| ObjectPath::try_from(a).ok());
+            let r = path.map(|p| s.call(ROOT, NM, "DeactivateConnection", &(p,)).map(drop));
+            (net, r.unwrap_or(Ok(())).map_err(|e| (plain(&e), false)))
+        }
+        Do::Forget(net) => {
+            let r = net.saved.as_ref().map(|c| s.call(c, SETTINGS, "Delete", &()).map(drop));
+            (net, r.unwrap_or(Ok(())).map_err(|e| (plain(&e), false)))
+        }
+    };
+    if let Err((why, password)) = result {
+        let _ = to.send(Event::Failed(net, why, password));
+    }
+}
+
+/// The error, and whether it was likely the password.
+fn connect(s: &Service, net: &Net, typed: Option<&Secret>) -> Result<(), (String, bool)> {
+    let failed = |e: zbus::Error| (plain(&e), false);
+    let (device, point) = (object(net.device.as_ref()), object(net.point.as_ref()));
+    let mut fresh = None;
+    // (With a new password it is set up anew: the old one was wrong.)
+    let answer = if let (true, None) = (net.known() || net.kind == Kind::Wired, typed) {
+        s.call(ROOT, NM, "ActivateConnection", &(object(net.saved.as_ref()), &device, &point)).map_err(failed)?
+    } else {
+        if let Some(old) = &net.saved {
+            let _ = s.call(old, SETTINGS, "Delete", &());
+        }
+        let mut settings: HashMap<&str, HashMap<&str, Value>> = HashMap::new();
+        if let (Some(t), Kind::Wifi { lock, .. }) = (typed, &net.kind) {
+            let how = if *lock == Lock::Sae { "sae" } else { "wpa-psk" };
+            let password = t.text();
+            let security = HashMap::from([("key-mgmt", Value::from(how)), ("psk", Value::from(password))]);
+            settings.insert("802-11-wireless-security", security);
+        }
+        let a = s.call(ROOT, NM, "AddAndActivateConnection", &(settings, &device, &point)).map_err(failed)?;
+        fresh = a.body().deserialize::<(OwnedObjectPath, OwnedObjectPath)>().ok();
+        a
+    };
+    let active = match &fresh {
+        Some((_, active)) => active.clone(),
+        None => answer.body().deserialize::<OwnedObjectPath>().map_err(failed)?,
+    };
+    // Whether it works shows later.
+    let until = Instant::now() + PATIENCE;
+    let state = |path: &str, of| {
+        let get = s.call(path, "org.freedesktop.DBus.Properties", "Get", &(of, "State"));
+        get.ok().and_then(|a| u32::try_from(a.body().deserialize::<OwnedValue>().ok()?).ok())
+    };
+    // (From 70 on it is let in, and waits for an address.)
+    let mut inside = false;
+    loop {
+        std::thread::sleep(Duration::from_millis(200));
+        inside |= state(device.as_str(), DEVICE).is_some_and(|s| (70..=100).contains(&s));
+        match state(active.as_str(), ACTIVE) {
+            Some(2) => return Ok(()),
+            Some(0 | 1) if Instant::now() < until => (),
+            // (Gone, or going: it did not work.)
+            _ => break,
+        }
+    }
+    if inside {
+        return Err(("it lets you in, but gives no address".into(), false));
+    }
+    // One that never worked is not kept.
+    if let Some((new, _)) = fresh {
+        let _ = s.call(new.as_str(), SETTINGS, "Delete", &());
+    }
+    let locked = matches!(net.kind, Kind::Wifi { lock: Lock::Password | Lock::Sae, .. });
+    let why = if locked { "it did not connect: is the password right?" } else { "it did not connect" };
+    Err((why.into(), locked))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn net(kind: Kind, name: &str, is: Is) -> Net {
+        Net { kind, name: name.into(), is, saved: None, device: None, point: None, active: None }
+    }
+
+    #[test]
+    fn only_what_is_worth_knowing_is_in_the_bar() {
+        let wifi = |n| Kind::Wifi { strength: n, lock: Lock::Open };
+        let s = |is, nets| State { wifi: None, is, nets }.short();
+        assert_eq!(s(Is::On, vec![net(Kind::Wired, "Cable", Is::On)]), "");
+        assert_eq!(s(Is::On, vec![net(wifi(9), "Home", Is::On), net(Kind::Vpn, "Work", Is::On)]), "Home  Work");
+        assert_eq!(s(Is::Connecting, vec![net(wifi(9), "Home", Is::Connecting)]), "connecting");
+        assert_eq!(s(Is::Off, vec![]), "offline");
+        let mut all = vec![
+            net(Kind::Vpn, "v", Is::Off),
+            net(wifi(30), "weak", Is::Off),
+            net(wifi(90), "strong", Is::Off),
+            net(wifi(5), "mine", Is::On),
+            net(Kind::Wired, "c", Is::Off),
+        ];
+        sort(&mut all);
+        assert_eq!(all.iter().map(|n| &n.name[..]).collect::<Vec<_>>(), ["c", "mine", "strong", "weak", "v"]);
+    }
+
+    #[test]
+    fn how_a_network_is_locked() {
+        let p = |flags: u32, wpa: u32, rsn: u32| {
+            let v = |n: u32| OwnedValue::from(n);
+            lock(&HashMap::from([("Flags".into(), v(flags)), ("WpaFlags".into(), v(wpa)), ("RsnFlags".into(), v(rsn))]))
+        };
+        assert_eq!((p(0, 0, 0), p(1, 0, 0x188), p(1, 0x10a, 0x188)), (Lock::Open, Lock::Password, Lock::Password));
+        assert_eq!((p(1, 0, 0x488), p(1, 0, 0x588)), (Lock::Sae, Lock::Password), "both: the older way works too");
+        assert_eq!((p(1, 0, 0x288), p(0, 0, 0x888)), (Lock::Account, Lock::Open));
+    }
+}

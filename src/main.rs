@@ -3,26 +3,34 @@
 
 mod apps;
 mod bar;
+mod bluetooth;
 mod bus;
+mod clipboard;
 mod config;
 mod controls;
 mod draw;
 mod entry;
+mod greet;
 mod ipc;
 mod kdl;
 mod launcher;
 mod light;
+mod list;
 mod lock;
 mod map;
+mod network;
 mod night;
 mod notes;
+mod objects;
 mod pam;
 mod panel;
 mod polkit;
 mod power;
 mod session;
 mod shell;
+mod shot;
 mod sound;
+mod tray;
 mod uwc;
 mod watch;
 mod wayland;
@@ -80,10 +88,19 @@ fn start(args: &[String]) -> Result<ExitCode, String> {
                 match rest.next().map(String::as_str) {
                     None => lock::start(file.as_deref())?,
                     Some("--hold") => lock::hold(file.as_deref())?,
-                    Some("--screen") => return Ok(lock::screen(file)),
+                    Some("--screen") => return Ok(lock::screen(file, false)),
                     Some(a) => return Err(format!("`lock` takes no `{a}`")),
                 }
                 return done;
+            }
+            "greet" => {
+                let file = file.filter(|_| args.iter().any(|a| a == "-c")).unwrap_or(greet::CONFIG.into());
+                greet::start(Some(&file).filter(|f| f.exists()).map(PathBuf::as_path))?;
+                return Ok(match rest.next().map(String::as_str) {
+                    None => lock::greet(&file),
+                    Some("--screen") => lock::screen(Some(file), true),
+                    Some(a) => return Err(format!("`greet` takes no `{a}`")),
+                });
             }
             _ => {
                 print!("{}", ipc::ask(&args.join(" "))?);

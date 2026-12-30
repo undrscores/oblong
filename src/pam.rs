@@ -39,6 +39,10 @@ impl Secret {
         }
     }
 
+    pub fn text(&self) -> &str {
+        std::str::from_utf8(&self.0).unwrap_or_default()
+    }
+
     pub fn letters(&self) -> usize {
         self.0.iter().filter(|b| **b & 0xc0 != 0x80).count()
     }
@@ -50,6 +54,28 @@ impl Secret {
         }
         std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
         self.0.clear();
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// As a text in JSON, between these.
+    pub fn in_json(&self, before: &str, after: &str) -> Self {
+        // (Room for the longest there can be: six bytes for one.)
+        let mut out = Self(Vec::with_capacity(before.len() + 6 * self.0.len() + after.len() + 2));
+        out.0.extend_from_slice(before.as_bytes());
+        out.0.push(b'"');
+        for b in &self.0 {
+            match b {
+                b'"' | b'\\' => out.0.extend_from_slice(&[b'\\', *b]),
+                0..0x20 => out.0.extend_from_slice(format!("\\u{b:04x}").as_bytes()),
+                b => out.0.push(*b),
+            }
+        }
+        out.0.push(b'"');
+        out.0.extend_from_slice(after.as_bytes());
+        out
     }
 
     /// And the end of a line.
@@ -278,6 +304,10 @@ mod tests {
         s.pop();
         // SAFETY: the memory is still the vector's.
         assert_eq!(unsafe { std::slice::from_raw_parts(at, 6) }, [0; 6]);
+        "a\"\\\u{1}é".chars().for_each(|c| s.push(c));
+        let json = s.in_json("[", "]");
+        assert_eq!(serde_json::from_slice::<Vec<String>>(json.bytes()).unwrap(), [s.text()]);
+        s.clear();
         (0..2000).for_each(|_| s.push('x'));
         assert_eq!((s.0.as_ptr(), s.letters()), (at, Secret::MOST - 1), "it did not move");
     }

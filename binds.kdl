@@ -1,9 +1,6 @@
-// What oblong wants of uwc: `include` this file in ~/.config/uwc/config.kdl. What you write after that line wins.
+// Keys for oblong: `include` this file in ~/.config/uwc/config.kdl. They come on top of uwc's own; a
+// `binds defaults=true { ... }` of yours after that line can still change any of them.
 
-// Rectangles, windows too.
-options { corner-radius 0; }
-
-// The keys. They come on top of uwc's own; a `binds defaults=true { ... }` of yours can still change any of them.
 binds defaults=true {
     Mod+D title="Applications" { spawn "oblong" "launcher"; }
     Mod+Shift+C title="Map of the canvas" { spawn "oblong" "canvas"; }
@@ -12,6 +9,14 @@ binds defaults=true {
     Mod+Shift+I title="Do not disturb, or do" { spawn "oblong" "quiet"; }
     Mod+X title="Lock, log out, restart, shut down" { spawn "oblong" "power"; }
     Mod+Escape title="Lock the screen" { spawn "oblong" "lock"; }
+    Mod+W title="Networks" { spawn "oblong" "network"; }
+    Mod+Shift+B title="Bluetooth" { spawn "oblong" "bluetooth"; }
+    Mod+Shift+T title="The tray" { spawn "oblong" "tray"; }
+    Mod+V title="What you copied" { spawn "oblong" "clipboard"; }
+    // (In place of uwc's own two, which need grim and slurp.)
+    Print title="Screenshot of a part, a window or all" { spawn "oblong" "screenshot"; }
+    Shift+Print title="Screenshot of this monitor" { spawn "oblong" "screenshot" "screen"; }
+    Mod+Print title="Screenshot of the window" { spawn "oblong" "screenshot" "window"; }
     Mod+Shift+A title="Volume, brightness, HDR, night light" { spawn "oblong" "controls"; }
 
     // uwc's own do the same with wpctl and brightnessctl, but show nothing, and know no monitor but a laptop's.

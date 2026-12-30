@@ -41,7 +41,7 @@ impl Fit {
 }
 
 /// Where a window is. (`scale` is about its middle.)
-fn window(w: &Window) -> Rect {
+pub fn window(w: &Window) -> Rect {
     let (width, height) = (w.width * w.scale, w.height * w.scale);
     Rect::new(w.x + (w.width - width) / 2.0, w.y + (w.height - height) / 2.0, width, height)
 }

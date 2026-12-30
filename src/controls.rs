@@ -20,6 +20,8 @@ pub enum What {
     Input(String),
     Hdr,
     Night,
+    Network,
+    Bluetooth,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -33,6 +35,8 @@ pub enum Value {
     Switch(bool),
     /// One of several.
     Choice(bool),
+    /// It opens a list of its own; what is so now.
+    More(String),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -99,16 +103,7 @@ pub fn draw_level(p: &mut Paper, row: &Row, c: &Config, uwc: Rgba, size: Rect) {
 fn draw_row(p: &mut Paper, row: &Row, r: Rect, c: &Config, uwc: Rgba) {
     let color = |n| c.colors.get(n, uwc);
     let (font, pad) = (c.font_size, c.padding);
-    // A square that is full or empty, for what is on or off.
-    let mark = |p: &mut Paper, x: f32, on: bool| {
-        let s = (font * 0.6).round();
-        let square = Rect::new(x, r.y + ((r.h - s) / 2.0).round(), s, s);
-        if on {
-            p.fill(square, color(Color::Accent));
-        }
-        p.outline(square, 1.0, color(if on { Color::Accent } else { Color::Dim }));
-        s
-    };
+    let mark = |p: &mut Paper, x: f32, on: bool| p.mark(Rect { x, ..r }, font, on, c, uwc);
     match &row.value {
         Value::Slider { at, text, quiet } => {
             let t = track(r, c);
@@ -125,6 +120,11 @@ fn draw_row(p: &mut Paper, row: &Row, r: Rect, c: &Config, uwc: Rgba) {
             let s = mark(p, track(r, c).x, *on);
             let word = Rect::new(track(r, c).x + s + pad, r.y, r.w / 2.0, r.h);
             p.text(if *on { "on" } else { "off" }, word, font, color(if *on { Color::Text } else { Color::Dim }));
+        }
+        Value::More(text) => {
+            p.text(&row.label, Rect::new(r.x + pad, r.y, r.w / 2.0, r.h), font, color(Color::Text));
+            let x = track(r, c).x;
+            p.text(text, Rect::new(x, r.y, r.x + r.w - pad - x, r.h), font, color(Color::Dim));
         }
         Value::Choice(on) => {
             // Below the slider that it belongs to.

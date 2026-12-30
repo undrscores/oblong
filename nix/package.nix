@@ -21,6 +21,7 @@ rustPlatform.buildRustPackage {
       ../binds.kdl
       ../config.def.kdl
       ../src
+      ../theme.kdl
     ];
   };
   cargoLock.lockFile = ../Cargo.lock;
@@ -36,7 +37,7 @@ rustPlatform.buildRustPackage {
   ];
 
   postInstall = ''
-    install -Dm644 -t $out/share/oblong binds.kdl config.def.kdl
+    install -Dm644 -t $out/share/oblong binds.kdl config.def.kdl theme.kdl
   '';
   # `fc-match` says which font is the system's.
   postFixup = ''

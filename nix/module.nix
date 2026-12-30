@@ -9,6 +9,7 @@ oblong:
 }:
 let
   cfg = config.programs.oblong;
+  login = cfg.greeter;
 in
 {
   options.programs.oblong = {
@@ -39,29 +40,84 @@ in
     };
   };
 
-  config = lib.mkIf cfg.enable {
-    environment.systemPackages = [ cfg.package ];
-    hardware.i2c.enable = lib.mkIf cfg.monitorBrightness (lib.mkDefault true);
-    # The lock screen asks PAM whether a password is right.
-    security.pam.services.oblong = { };
-    environment.pathsToLink = [ "/share/oblong" ]; # binds.kdl
+  options.programs.oblong.greeter = {
+    enable = lib.mkEnableOption "the login screen of oblong. greetd shows it: turn off the one you have (SDDM, GDM)";
 
-    systemd.user.services.oblong = lib.mkIf cfg.autoStart {
-      description = "oblong, the desktop shell";
-      documentation = [ "https://github.com/undrscores/oblong" ];
-      # With uwc, not with another desktop that is installed too.
-      wantedBy = [ "uwc-session.service" ];
-      partOf = [ "graphical-session.target" ];
-      after = [ "graphical-session.target" ];
-      # What it starts for you needs the PATH that you have.
-      enableDefaultPath = false;
-      serviceConfig = {
-        ExecStart = lib.getExe cfg.package;
-        Restart = "on-failure";
-        RestartSec = 1;
-        # Programs that it started stay when it is started again.
-        KillMode = "process";
-      };
+    config = lib.mkOption {
+      type = lib.types.lines;
+      default = "";
+      example = ''
+        font "Inter"
+        lock { size 96; }
+        greeter { users "me"; }
+      '';
+      description = "How it looks, as in {file}`~/.config/oblong/config.kdl`: it cannot read yours.";
+    };
+
+    uwcConfig = lib.mkOption {
+      type = lib.types.lines;
+      default = "";
+      example = ''
+        monitor "DP-1" { mode 3440 1440 175; }
+        input { keyboard { xkb-layout "de"; } }
+      '';
+      description = "What uwc has to know there, as in {file}`~/.config/uwc/config.kdl`: your monitors, your keyboard.";
     };
   };
+
+  config = lib.mkMerge [
+    (lib.mkIf login.enable {
+      services.greetd = {
+        enable = true;
+        # (What it says is in the journal: `journalctl -t oblong-greeter`.)
+        settings.default_session.command = lib.concatStringsSep " " [
+          (lib.getExe' config.systemd.package "systemd-cat")
+          "--identifier=oblong-greeter"
+          (lib.getExe cfg.package)
+          "greet"
+        ];
+      };
+      environment.etc = {
+        "oblong/greeter.kdl".text = login.config;
+        "oblong/greeter-uwc.kdl".text = login.uwcConfig;
+      };
+      # Who logged in last.
+      systemd.tmpfiles.settings.oblong-greeter."/var/lib/oblong-greeter".d = {
+        user = "greeter";
+        group = "greeter";
+        mode = "0700";
+      };
+      assertions = [
+        {
+          assertion = config.programs.uwc.enable or false;
+          message = "programs.oblong.greeter needs programs.uwc.enable: uwc shows it.";
+        }
+      ];
+    })
+    (lib.mkIf cfg.enable {
+      environment.systemPackages = [ cfg.package ];
+      hardware.i2c.enable = lib.mkIf cfg.monitorBrightness (lib.mkDefault true);
+      # The lock screen asks PAM whether a password is right.
+      security.pam.services.oblong = { };
+      environment.pathsToLink = [ "/share/oblong" ]; # binds.kdl, theme.kdl
+
+      systemd.user.services.oblong = lib.mkIf cfg.autoStart {
+        description = "oblong, the desktop shell";
+        documentation = [ "https://github.com/undrscores/oblong" ];
+        # With uwc, not with another desktop that is installed too.
+        wantedBy = [ "uwc-session.service" ];
+        partOf = [ "graphical-session.target" ];
+        after = [ "graphical-session.target" ];
+        # What it starts for you needs the PATH that you have.
+        enableDefaultPath = false;
+        serviceConfig = {
+          ExecStart = lib.getExe cfg.package;
+          Restart = "on-failure";
+          RestartSec = 1;
+          # Programs that it started stay when it is started again.
+          KillMode = "process";
+        };
+      };
+    })
+  ];
 }

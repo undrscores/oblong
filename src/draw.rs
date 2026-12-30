@@ -7,7 +7,8 @@ use cosmic_text::{
     Attrs, Buffer, Ellipsize, Family, FeatureTag, FontFeatures, FontSystem, Metrics, Shaping, SwashCache,
 };
 
-use crate::config::Rgba;
+use crate::config::{Color, Config, Rgba};
+use crate::shot::Picture;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Rect {
@@ -183,6 +184,37 @@ impl<'a> Paper<'a> {
         self.fill(Rect::new(r.x + r.w - w, r.y + w, w, r.h - 2.0 * w), c);
     }
 
+    /// This part of a picture that is laid over all of the paper.
+    pub fn cover(&mut self, p: &Picture, part: Rect) {
+        self.image(p, Rect::new(0.0, 0.0, self.size.0 as f32 / self.scale, self.size.1 as f32 / self.scale), part);
+    }
+
+    /// A picture that is laid over `r`; only what is in `part` of the paper shows.
+    pub fn image(&mut self, p: &Picture, r: Rect, part: Rect) {
+        let at = |v: f32| (v * self.scale).round() as i32;
+        let (left, top) = (at(r.x), at(r.y));
+        let (w, h) = (at(r.x + r.w) - left, at(r.y + r.h) - top);
+        if p.px.is_empty() || w <= 0 || h <= 0 {
+            return;
+        }
+        let end = |v: f32, max: i32, end: i32| at(v).clamp(0, max.min(end));
+        let (x0, x1) = (end(part.x, self.size.0, left + w).max(left), end(part.x + part.w, self.size.0, left + w));
+        let (y0, y1) = (end(part.y, self.size.1, top + h).max(top), end(part.y + part.h, self.size.1, top + h));
+        for y in y0..y1 {
+            let from = (y - top) as usize * p.h / h as usize * p.w * 4;
+            let to = (y * self.size.0) as usize * 4;
+            if w as usize == p.w && x1 > x0 {
+                let (a, b) = ((x0 - left) as usize * 4, (x1 - left) as usize * 4);
+                self.px[to + x0 as usize * 4..to + x1 as usize * 4].copy_from_slice(&p.px[from + a..from + b]);
+                continue;
+            }
+            for x in x0..x1 {
+                let i = from + (x - left) as usize * p.w / w as usize * 4;
+                self.px[to + x as usize * 4..][..4].copy_from_slice(&p.px[i..i + 4]);
+            }
+        }
+    }
+
     pub fn width(&mut self, text: &str, size: f32) -> f32 {
         self.fonts.width(text, size, self.scale)
     }
@@ -205,6 +237,17 @@ impl<'a> Paper<'a> {
                 over(&mut out[i..i + 4], [c.r(), c.g(), c.b(), c.a()], 255);
             }
         });
+    }
+
+    /// A square at the left of `r` that is full or empty, for what is on or off. Returns how wide it is.
+    pub fn mark(&mut self, r: Rect, font: f32, on: bool, c: &Config, uwc: Rgba) -> f32 {
+        let s = (font * 0.6).round();
+        let square = Rect::new(r.x, r.y + ((r.h - s) / 2.0).round(), s, s);
+        if on {
+            self.fill(square, c.colors.get(Color::Accent, uwc));
+        }
+        self.outline(square, 1.0, c.colors.get(if on { Color::Accent } else { Color::Dim }, uwc));
+        s
     }
 
     pub fn scale(&self) -> f32 {

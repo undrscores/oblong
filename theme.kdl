@@ -1,0 +1,6 @@
+// The look of oblong for uwc's windows: `include` this file in ~/.config/uwc/config.kdl if you want them to match. It has
+// nothing but looks, and what you write after that line wins.
+
+options {
+    corner-radius 0             // rectangles
+}

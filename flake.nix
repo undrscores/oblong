@@ -15,6 +15,14 @@
         "x86_64-linux"
         "aarch64-linux"
       ];
+      test =
+        file: system:
+        nixpkgs.legacyPackages.${system}.callPackage file {
+          modules = [
+            uwc.nixosModules.default
+            self.nixosModules.default
+          ];
+        };
       commit = self.shortRev or self.dirtyShortRev or null;
     in
     {
@@ -23,12 +31,9 @@
       });
       nixosModules.default = import ./nix/module.nix self;
       checks = each (system: {
-        session = nixpkgs.legacyPackages.${system}.callPackage ./nix/test.nix {
-          modules = [
-            uwc.nixosModules.default
-            self.nixosModules.default
-          ];
-        };
+        session = test ./nix/test.nix system;
+        devices = test ./nix/devices.nix system;
+        greeter = test ./nix/greeter.nix system;
       });
     };
 }

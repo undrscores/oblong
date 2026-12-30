@@ -86,6 +86,11 @@ impl Entry {
         None
     }
 
+    /// Somebody is asked.
+    pub fn busy(&self) -> bool {
+        self.asking.is_some()
+    }
+
     /// There is nothing to see.
     pub fn quiet(&self) -> bool {
         self.typed.letters() == 0 && self.note.is_none()

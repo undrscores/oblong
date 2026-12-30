@@ -5,6 +5,8 @@
 //! - `oblong lock --hold` starts the screen, and starts it again if it should crash. (uwc shows nothing meanwhile: it
 //!   unlocks only when it is told to.)
 //! - `oblong lock --screen` shows it, and asks PAM (pam.rs) about what is typed.
+//!
+//! The login screen (greet.rs) is this one too.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
@@ -43,6 +45,7 @@ use wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_view
 use crate::config::{Color, Config, Rgba};
 use crate::draw::{Fonts, Paper, Rect};
 use crate::entry::{Entry, Look};
+use crate::greet::Greet;
 use crate::pam::{self, Said};
 use crate::uwc::{News, Uwc};
 
@@ -51,20 +54,20 @@ const LOCKED: &str = "locked";
 /// How the screen ends when starting it again is no use: it is not locked, or uwc is gone.
 const NO_USE: u8 = 3;
 
-/// `oblong lock` with these words after it.
-fn again(file: Option<&Path>, how: &str) -> Result<Command, String> {
+/// `oblong lock` (or `greet`) with these words after it.
+fn again(file: Option<&Path>, what: &str, how: &str) -> Result<Command, String> {
     let mut c = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
     if let Some(f) = file {
         c.arg("-c").arg(f);
     }
-    c.args(["lock", how]);
+    c.args([what, how]);
     Ok(c)
 }
 
 /// Returns when the screen is locked. It may have been already.
 pub fn start(file: Option<&Path>) -> Result<(), String> {
     pam::service()?;
-    let mut c = again(file, "--hold")?;
+    let mut c = again(file, "lock", "--hold")?;
     // (A group of its own: Ctrl+C in the terminal where this was typed does not reach it. And it holds on to nothing
     // of whoever asked: a script that reads what this prints would wait for the password.)
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
@@ -103,7 +106,7 @@ pub fn hold(file: Option<&Path>) -> Result<(), String> {
     }
     let mut first = true;
     loop {
-        let mut c = again(file, "--screen")?;
+        let mut c = again(file, "lock", "--screen")?;
         if !first {
             c.stdout(Stdio::null()).stderr(Stdio::null());
         }
@@ -124,6 +127,30 @@ pub fn hold(file: Option<&Path>) -> Result<(), String> {
         complain(&format!("the lock screen has crashed ({end}); another one comes"));
         std::thread::sleep(Duration::from_millis(500));
     }
+}
+
+/// The login screen: until somebody has logged in, and then no more of this uwc. What it says goes to uwc's log.
+pub fn greet(file: &Path) -> ExitCode {
+    let end = loop {
+        let end = again(Some(file), "greet", "--screen").and_then(|mut c| c.status().map_err(|e| e.to_string()));
+        match end {
+            Ok(e) if e.success() => break ExitCode::SUCCESS,
+            Ok(e) if e.code() == Some(i32::from(NO_USE)) => break ExitCode::FAILURE,
+            Ok(e) => complain(&format!("the login screen has crashed ({e}); another one comes")),
+            Err(e) => {
+                complain(&e);
+                break ExitCode::FAILURE;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    if let Ok(mut u) = Uwc::connect() {
+        u.send("quit");
+        // (It closes the line when it has heard it.)
+        let _ = u.socket.set_nonblocking(false);
+        while u.read().is_ok() {}
+    }
+    end
 }
 
 /// How a monitor's surface is.
@@ -155,6 +182,8 @@ impl Drop for Face {
 struct Words {
     clock: String,
     date: String,
+    /// Who logs in and to what, and which keys choose that. None of it on a lock screen.
+    greet: Option<([String; 2], [String; 2])>,
     entry: Look,
     /// Caps Lock, the keyboard layout.
     keys: String,
@@ -185,6 +214,8 @@ struct Screen {
     fonts: Fonts,
 
     entry: Entry,
+    greet: Option<Greet>,
+    failed: channel::Sender<String>,
     /// The minute that the clock shows, and the one that says where it is.
     minute: i64,
     place: i64,
@@ -193,11 +224,11 @@ struct Screen {
     end: Option<bool>,
 }
 
-pub fn screen(file: Option<PathBuf>) -> ExitCode {
+pub fn screen(file: Option<PathBuf>, greet: bool) -> ExitCode {
     // No picture of the memory in a crash report, and no debugger from another program of this user.
     // SAFETY: only sets a flag of this process.
     unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
-    match show(file) {
+    match show(file, greet) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(NO_USE),
         Err(e) => {
@@ -207,7 +238,7 @@ pub fn screen(file: Option<PathBuf>) -> ExitCode {
     }
 }
 
-fn show(file: Option<PathBuf>) -> Result<bool, Box<dyn std::error::Error>> {
+fn show(file: Option<PathBuf>, greet: bool) -> Result<bool, Box<dyn std::error::Error>> {
     let connection = Connection::connect_to_env()?;
     let (globals, queue) = registry_queue_init::<Screen>(&connection)?;
     let qh = queue.handle();
@@ -217,9 +248,11 @@ fn show(file: Option<PathBuf>) -> Result<bool, Box<dyn std::error::Error>> {
     // (With a mistake in it: as if there were none. This is no moment to be difficult.)
     let config = file.and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| Config::default().with(&t).ok());
     let config = config.unwrap_or_default();
+    let greet = greet.then(|| Greet::new(&config.greeter));
     let mut fonts = Fonts::new();
     fonts.set(&config.font);
     let (say, said) = channel::channel();
+    let (failed, fails) = channel::channel();
     let shm = Shm::bind(&globals, &qh)?;
     let mut s = Screen {
         registry: RegistryState::new(&globals),
@@ -244,6 +277,8 @@ fn show(file: Option<PathBuf>) -> Result<bool, Box<dyn std::error::Error>> {
         config,
         fonts,
         entry: Entry::new(),
+        greet,
+        failed,
         minute: 0,
         place: 0,
         say,
@@ -252,6 +287,11 @@ fn show(file: Option<PathBuf>) -> Result<bool, Box<dyn std::error::Error>> {
     handle.insert_source(said, |event, (), s: &mut Screen| {
         if let channel::Event::Msg(said) = event {
             s.said(said);
+        }
+    })?;
+    handle.insert_source(fails, |event, (), s: &mut Screen| {
+        if let channel::Event::Msg(e) = event {
+            s.said(Said::Wrong(e));
         }
     })?;
     if let Some(socket) = s.uwc.as_ref().and_then(|u| u.socket.try_clone().ok()) {
@@ -309,7 +349,16 @@ impl Screen {
 
     fn key(&mut self, e: &KeyEvent) {
         self.dirty();
+        if let Some(g) = self.greet.as_mut().filter(|_| !self.entry.busy()) {
+            if g.key(e.keysym, &self.failed) {
+                self.entry = Entry::new();
+                return;
+            }
+        }
         let Some((typed, answers)) = self.entry.key(e, self.modifiers) else { return };
+        if let Some(g) = &self.greet {
+            return g.check(typed, self.say.clone(), answers);
+        }
         let (service, user) = match pam::service().and_then(|s| Ok((s, pam::name_of(pam::me())?))) {
             Ok(both) => both,
             Err(e) => return self.said(Said::Wrong(e)),
@@ -378,6 +427,7 @@ impl Screen {
         let words = Words {
             clock: crate::bar::time(&c.lock.clock).unwrap_or_default(),
             date: crate::bar::time(&c.lock.date).unwrap_or_default(),
+            greet: self.greet.as_ref().map(|g| ([g.who().into(), g.session().into()], g.help())),
             entry: self.entry.look(),
             keys: keys.into_iter().filter(|k| !k.is_empty()).collect::<Vec<_>>().join("   "),
         };
@@ -435,7 +485,7 @@ fn draw(p: &mut Paper, (w, h): (f32, f32), words: &Words, minute: i64, c: &Confi
     let (font, big) = (c.font_size, c.lock.size);
     let line = (font * 1.6).round();
     let wide = (big * 4.0).max(font * 26.0).min(w * 0.9);
-    let high = (big * 1.25 + 4.0 * line).round();
+    let high = (big * 1.25 + if words.greet.is_some() { 9.0 } else { 4.0 } * line).round();
     let margin = (w.min(h) * 0.06).round();
     let (x, y) = corner(minute, ((w - wide - 2.0 * margin).max(0.0), (h - high - 2.0 * margin).max(0.0)));
     let (x, mut y) = (x + margin, y + margin);
@@ -446,15 +496,28 @@ fn draw(p: &mut Paper, (w, h): (f32, f32), words: &Words, minute: i64, c: &Confi
     };
     row(p, &words.clock, big, (big * 1.25).round(), color(Color::Dim));
     row(p, &words.date, font, line, color(Color::Dim));
+    let mut hint = "";
+    if let Some(([who, session], _)) = &words.greet {
+        row(p, "", font, line, color(Color::Dim));
+        row(p, who, font, line, color(Color::Text));
+        row(p, session, font, line, color(Color::Dim));
+        hint = "password";
+    }
     let at = row(p, "", font, 2.0 * line, color(Color::Text));
-    words.entry.draw(p, Rect::new(x, at, wide, 2.0 * line), "", c, uwc);
+    words.entry.draw(p, Rect::new(x, at, wide, 2.0 * line), hint, c, uwc);
     row(p, &words.keys, font, line, color(Color::Dim));
+    for help in words.greet.iter().flat_map(|g| &g.1) {
+        row(p, help, font, line, color(Color::Dim));
+    }
 }
 
 // ---- what Wayland says ---------------------------------------------------------------------------
 
 impl SessionLockHandler for Screen {
     fn locked(&mut self, _: &Connection, _: &QueueHandle<Self>, _: SessionLock) {
+        if self.greet.is_some() {
+            return;
+        }
         let mut out = std::io::stdout();
         let _ = writeln!(out, "{LOCKED}").and_then(|()| out.flush());
     }

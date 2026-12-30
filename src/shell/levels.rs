@@ -249,6 +249,23 @@ impl Shell {
         if self.night.manager.is_some() {
             all.push(switch(What::Night, "Night light", self.night_on));
         }
+        let more = |what, label: &str, text| Row { what, label: label.into(), value: Value::More(text) };
+        if let Some(n) = &self.lists.net {
+            let text = Some(n.short()).filter(|t| !t.is_empty()).unwrap_or("connected".into());
+            all.push(more(What::Network, "Network", text));
+        }
+        if let Some(b) = &self.lists.blue {
+            let on = b.devices.iter().filter(|d| d.is == crate::network::Is::On).map(|d| &d.name[..]);
+            let names = on.collect::<Vec<_>>().join(", ");
+            let text = if !b.on {
+                "off".into()
+            } else if names.is_empty() {
+                "nothing connected".into()
+            } else {
+                names
+            };
+            all.push(more(What::Bluetooth, "Bluetooth", text));
+        }
         all
     }
 
@@ -266,6 +283,8 @@ impl Shell {
             }
             What::Hdr => self.set_hdr(&output, None),
             What::Night => self.set_night(None),
+            What::Network => self.toggle_network(&output),
+            What::Bluetooth => self.toggle_bluetooth(&output),
         };
         if let Err(e) = done {
             self.say(e);
@@ -359,6 +378,7 @@ impl Shell {
             Value::Slider { at, text, quiet } => {
                 serde_json::json!({ "label": r.label, "at": at, "text": text, "quiet": quiet })
             }
+            Value::More(text) => serde_json::json!({ "label": r.label, "text": text }),
             Value::Switch(on) | Value::Choice(on) => serde_json::json!({ "label": r.label, "on": on }),
         }
     }

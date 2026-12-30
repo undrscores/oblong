@@ -168,6 +168,38 @@ pub struct Idle {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+pub struct Lists {
+    pub width: f32,
+    /// How many lines show at once.
+    pub lines: usize,
+    pub timeout: Duration,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Screenshot {
+    pub folder: String,
+    pub save: bool,
+    pub copy: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Clipboard {
+    /// How many things that were copied it remembers.
+    pub keep: usize,
+    /// Nothing that is copied in these programs.
+    pub skip: Vec<String>,
+}
+
+/// The login screen; the rest of its look is that of the lock screen.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Greeter {
+    /// Who can be chosen. Empty: everybody who can log in.
+    pub users: Vec<String>,
+    /// What is chosen until somebody has chosen something else.
+    pub session: String,
+}
+
+#[derive(Clone, PartialEq, Debug)]
 pub struct Power {
     pub width: f32,
     pub show: Vec<String>,
@@ -202,10 +234,15 @@ pub struct Config {
     pub lock: Lock,
     pub idle: Idle,
     pub power: Power,
+    pub greeter: Greeter,
+    pub lists: Lists,
+    pub screenshot: Screenshot,
+    pub clipboard: Clipboard,
 }
 
 /// What a bar can have without `custom`.
-pub const ITEMS: [&str; 8] = ["tags", "title", "clock", "zoom", "layout", "keyboard", "volume", "notifications"];
+pub const ITEMS: [&str; 11] =
+    ["tags", "title", "clock", "zoom", "layout", "keyboard", "volume", "notifications", "tray", "network", "bluetooth"];
 
 impl Default for Config {
     fn default() -> Self {
@@ -235,7 +272,7 @@ impl Default for Config {
                 shift: 4.0,
                 left: list(&["tags", "title"]),
                 center: list(&["clock"]),
-                right: list(&["zoom", "layout", "keyboard", "notifications", "volume"]),
+                right: list(&["tray", "zoom", "layout", "keyboard", "notifications", "bluetooth", "network", "volume"]),
                 items,
             },
             canvas: Canvas { width: 720.0, height: 440.0, titles: true, tags: true, timeout: Duration::from_secs(10) },
@@ -270,6 +307,13 @@ impl Default for Config {
                 fullscreen: false,
                 before_sleep: true,
             },
+            lists: Lists { width: 360.0, lines: 16, timeout: Duration::from_secs(30) },
+            screenshot: Screenshot { folder: "$PICTURES/Screenshots".into(), save: true, copy: true },
+            clipboard: Clipboard {
+                keep: 100,
+                skip: list(&["keepassxc", "bitwarden", "1password", "proton-pass", "enpass"]),
+            },
+            greeter: Greeter { users: Vec::new(), session: "uwc".into() },
             power: Power {
                 width: 200.0,
                 show: list(&["lock", "log-out", "restart", "shut-down"]),
@@ -620,6 +664,51 @@ impl Config {
                         "fullscreen" => c.fullscreen = s.flag()?,
                         "lock-before-sleep" => c.before_sleep = s.flag()?,
                         _ => return s.unknown("idle"),
+                    }
+                }
+            }
+            "lists" => {
+                only(0)?;
+                for s in settings(n)? {
+                    match s.name {
+                        "width" => self.lists.width = s.number(100.0, 2000.0)?,
+                        "lines" => self.lists.lines = s.number(1.0, 200.0)? as usize,
+                        "timeout" => self.lists.timeout = s.time()?,
+                        _ => return s.unknown("lists"),
+                    }
+                }
+            }
+            "screenshot" => {
+                only(0)?;
+                for s in settings(n)? {
+                    match s.name {
+                        "folder" => self.screenshot.folder = s.text()?,
+                        "save" => self.screenshot.save = s.flag()?,
+                        "copy" => self.screenshot.copy = s.flag()?,
+                        _ => return s.unknown("screenshot"),
+                    }
+                }
+            }
+            "clipboard" => {
+                only(0)?;
+                for s in settings(n)? {
+                    match s.name {
+                        "keep" => self.clipboard.keep = s.number(0.0, 10000.0)? as usize,
+                        "skip" => self.clipboard.skip = s.list()?,
+                        _ => return s.unknown("clipboard"),
+                    }
+                }
+            }
+            "greeter" => {
+                only(0)?;
+                for s in settings(n)? {
+                    match s.name {
+                        "users" => {
+                            self.greeter.users = s.list()?;
+                            self.greeter.users.retain(|u| u != "auto");
+                        }
+                        "session" => self.greeter.session = s.text()?,
+                        _ => return s.unknown("greeter"),
                     }
                 }
             }

@@ -27,7 +27,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             pkg-config libwayland-dev libxkbcommon-dev libpam0g-dev libxkbcommon-x11-0 libinput-dev libudev-dev \
             libgbm-dev libseat-dev libegl-dev libgles-dev libdrm-dev \
-            xvfb xdotool python3-pil libgl1-mesa-dri libegl1-mesa-dev fontconfig fonts-dejavu-core pulseaudio pulseaudio-utils dbus-daemon libglib2.0-bin libnotify-bin
+            xvfb xdotool python3-pil grim wlr-randr wl-clipboard libgl1-mesa-dri libegl1-mesa-dev fontconfig fonts-dejavu-core pulseaudio pulseaudio-utils dbus-daemon libglib2.0-bin libnotify-bin
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -35,7 +35,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
-      - run: cargo build --locked
+      - run: cargo build --locked --bins --examples
       # The uwc that flake.lock names. It is built once for each.
       - id: uwc
         run: echo "rev=$(jq -r .nodes.uwc.locked.rev flake.lock)" >> "$GITHUB_OUTPUT"
@@ -54,6 +54,9 @@ jobs:
           path: uwc
       - if: steps.built.outputs.cache-hit != 'true'
         run: cd uwc && cargo build --release --locked --bin uwc --example paint
+      # uwc understands the files that are for its config.
+      - run: |
+          for f in binds.kdl theme.kdl; do uwc/target/release/uwc -t -c "$f"; done
       - run: UWC=$PWD/uwc/target/release/uwc python3 tests/run.py
 
   # The Nix package, and NixOS in a virtual machine that somebody logs in to.
@@ -68,4 +71,4 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: cachix/install-nix-action@v31
-      - run: nix build .#default .#checks.x86_64-linux.session -L
+      - run: nix build .#default .#checks.x86_64-linux.{session,devices,greeter} -L

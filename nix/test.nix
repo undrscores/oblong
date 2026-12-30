@@ -7,40 +7,11 @@ testers.runNixOSTest {
   nodes.machine =
     { pkgs, ... }:
     {
-      imports = modules;
-      programs.uwc.enable = true;
-      programs.oblong.enable = true;
+      imports = modules ++ [ ./machine.nix ];
       security.polkit.enablePkexecWrapper = true; # for the test's program that asks for rights
       services.pipewire = {
         enable = true;
         pulse.enable = true;
-      };
-      users.users.alice = {
-        isNormalUser = true;
-        extraGroups = [ "wheel" ];
-        password = "secret";
-      };
-      systemd.tmpfiles.settings.alice =
-        let
-          mine.user = "alice";
-        in
-        {
-          "/home/alice/.config".d = mine;
-          "/home/alice/.config/uwc".d = mine;
-          "/home/alice/.config/uwc/config.kdl".f = mine // {
-            argument = ''include "/run/current-system/sw/share/oblong/binds.kdl"'';
-          };
-        };
-      services.displayManager = {
-        defaultSession = "uwc";
-        autoLogin = {
-          enable = true;
-          user = "alice";
-        };
-        sddm = {
-          enable = true;
-          wayland.enable = true;
-        };
       };
       # It says that it sleeps, and is awake again.
       systemd.services.systemd-suspend.serviceConfig.ExecStart = [
@@ -49,7 +20,6 @@ testers.runNixOSTest {
       ];
       environment.systemPackages = [
         pkgs.grim
-        pkgs.jq
         (pkgs.writeShellScriptBin "ask-for-rights" ''
           cd
           pkexec id -u > who.new
@@ -58,19 +28,9 @@ testers.runNixOSTest {
         '')
         pkgs.libnotify
       ];
-      virtualisation = {
-        memorySize = 2048;
-        qemu.options = [ "-vga none -device virtio-gpu-pci" ];
-      };
     };
 
-  testScript = ''
-    def alice(command):
-        return f"su - alice -c 'XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 {command}'"
-
-    def oblong(what, timeout=60):
-        machine.wait_until_succeeds(alice("oblong state") + f" | jq -e '{what}'", timeout=timeout)
-
+  testScript = builtins.readFile ./machine.py + ''
     # It starts with uwc: the bar is there.
     machine.wait_for_file("/run/user/1000/uwc-wayland-1.sock")
     machine.wait_until_succeeds(alice("uwc msg state") + " | jq -e '.config_error == null'", timeout=60)

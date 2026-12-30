@@ -28,9 +28,9 @@ program. It is made to be tinkered with, and looks good untouched.
 | 4 | **Notifications**, a list of the missed ones, do not disturb | done |
 | 5 | **Lock screen**, a process of its own: black, with a dim clock that moves. **Idle**: dim, lock, screen off; not during a film or a game | done |
 | 6 | **Power menu**: lock, log out, restart, shut down (no sleep: the computer is on or off). **Password prompt** for programs that need more rights | done |
-| 7 | **Tray**, **network**, **Bluetooth** | |
-| 8 | **Screenshots** of the screen, a window or an area; **clipboard history** | |
-| 9 | **Greeter**: the lock screen as login screen, with greetd. Last, when the lock screen has proven itself: a mistake there keeps people out | |
+| 7 | **Tray** with the menus of its programs, **network** (NetworkManager), **Bluetooth** (BlueZ): lists | done |
+| 8 | **Screenshots** of the screen, a window or an area; **clipboard history** | done |
+| 9 | **Greeter**: the lock screen as login screen, with greetd | done |
 
 Not planned, because uwc has them: a window switcher, a wallpaper, a list of the key binds.
 
