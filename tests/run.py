@@ -807,16 +807,16 @@ def tools():
             time.sleep(0.1)
         check("a film grows", lambda: len(set(films()) - was), 1)
         check("uwc knows that it is watched", lambda: len(uwc("state")["watched"]), 1)
-        check("which is no news", lambda: "sharing" in bar(), False)
+        check("which is no news", lambda: "sharing" in " ".join(bar()), False)
         click(cell("rec "), 14)
         check("a click ends it", lambda: "rec " in " ".join(bar()), False)
         film = subprocess.run(["ffmpeg", "-i", f"{DIR}/Videos/Recordings/{(set(films()) - was).pop()}"], capture_output=True, text=True)
         check("it is a film", size, (W, H) if not how else (200, 150))
     other = spawn(["wf-recorder", "-f", DIR + "/other.mkv", "-c", "libx264"], stdin=subprocess.DEVNULL)
-    check("another program looks: that shows", lambda: "sharing" in bar())
+    check("another program looks: that shows, and at what", lambda: "sharing the screen" in bar())
     picture("sharing")
     other.kill(), other.wait()
-    check("until it ends", lambda: "sharing" in bar(), False)
+    check("until it ends", lambda: "sharing" in " ".join(bar()), False)
 
 
 def lists():

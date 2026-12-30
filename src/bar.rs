@@ -82,8 +82,8 @@ pub struct Facts<'a> {
     pub timer: String,
     pub awake: String,
     pub recording: String,
-    /// A program sees the screen, and not to make the film that oblong asked it for.
-    pub sharing: bool,
+    /// What programs see, other than the one that makes the film oblong asked it for; and a window of it.
+    pub sharing: (String, Option<u32>),
     pub battery: Option<Battery>,
 }
 
@@ -143,10 +143,7 @@ impl Facts<'_> {
             "bluetooth" => (self.bluetooth.clone(), [Some(Action::Oblong(Request::Bluetooth)), None, None, None]),
             "title" => {
                 let focused = self.state.windows.iter().find(|w| w.focused && w.monitor == m.name);
-                let name = |w: &crate::uwc::Window| if w.title.is_empty() { w.app_id.clone() } else { w.title.clone() };
-                // (A title can have several lines, or other things that do not belong in one.)
-                let text = focused.map(name).unwrap_or_default().replace(|c: char| c.is_control(), " ");
-                (text, [None, None, None, None])
+                (focused.map(crate::uwc::Window::name).unwrap_or_default(), [None, None, None, None])
             }
             "clock" => {
                 (time(&item.format).unwrap_or_default(), [Some(Action::Oblong(Request::Calendar)), None, None, None])
@@ -165,9 +162,11 @@ impl Facts<'_> {
                 (self.awake.clone(), [off, None, None, None])
             }
             "sharing" => {
-                let mut c = self.cell(item, "sharing".into(), [None, None, None, None]);
+                let (what, window) = &self.sharing;
+                let to = window.and_then(|id| uwc(&format!("focus {id}")));
+                let mut c = self.cell(item, format!("sharing {what}"), [to, None, None, None]);
                 c.background = c.background.or(Some(Color::Urgent));
-                return if self.sharing { vec![c] } else { Vec::new() };
+                return if what.is_empty() { Vec::new() } else { vec![c] };
             }
             "recording" => {
                 let mut c = self.cell(
@@ -346,7 +345,7 @@ mod tests {
             timer: String::new(),
             awake: String::new(),
             recording: String::new(),
-            sharing: false,
+            sharing: (String::new(), None),
             battery: None,
         };
         f.contents(&state.monitors[0], width, 1.0, &mut Fonts::new()).0

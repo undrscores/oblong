@@ -29,9 +29,13 @@ pub struct State {
     pub watched: Vec<Watcher>,
 }
 
-#[derive(Deserialize, Default, Clone, Copy, PartialEq, Debug)]
+/// It looks at one of the two.
+#[derive(Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
 pub struct Watcher {
     pub pid: i32,
+    pub monitor: Option<String>,
+    pub window: Option<u32>,
 }
 
 /// A place on the canvas of a tag that has a name.
@@ -163,7 +167,36 @@ impl Monitor {
     }
 }
 
+impl Window {
+    /// In one line: a title can have several, or other things that do not belong in one.
+    pub fn name(&self) -> String {
+        let name = if self.title.is_empty() { &self.app_id } else { &self.title };
+        name.replace(|c: char| c.is_control(), " ")
+    }
+}
+
 impl State {
+    /// What others than `mine` look at, in words, and the first window of it.
+    pub fn shared(&self, mine: impl Fn(i32) -> bool) -> (String, Option<u32>) {
+        let mut all: Vec<_> = self.watched.iter().filter(|w| !mine(w.pid)).map(|w| (w.window, &w.monitor)).collect();
+        all.sort();
+        all.dedup();
+        let name = |(window, monitor): &(Option<u32>, &Option<String>)| match (window, monitor) {
+            (Some(id), _) => {
+                let name = self.windows.iter().find(|w| w.id == *id).map_or("a window".into(), Window::name);
+                if name.chars().count() > 24 {
+                    name.chars().take(22).chain("...".chars()).collect()
+                } else {
+                    name
+                }
+            }
+            (_, Some(name)) if self.monitors.len() > 1 => name.clone(),
+            _ => "the screen".into(),
+        };
+        let names: Vec<_> = all.iter().map(name).collect();
+        (names.join(", "), all.iter().find_map(|w| w.0))
+    }
+
     /// What does not work with this uwc, because it is older than what oblong was made for.
     pub fn missing(&self) -> Option<String> {
         let mut all = Vec::new();
@@ -294,5 +327,22 @@ mod tests {
         let color = br##"{"event":"option","name":"focus-color","value":"#00557780"}"##;
         assert!(matches!(news(color), Some(News::Accent([0, 0x55, 0x77, 255]))));
         assert!(news(b"{\"ok\":true}").is_none() && news(b"what").is_none());
+    }
+
+    #[test]
+    fn what_is_shared() {
+        let of = |monitors: &str, watched: &str| {
+            let windows =
+                r#"[{"id":7,"title":"Mail\nand more"},{"id":8,"app_id":"a.name.that.is.far.too.long.for.it"}]"#;
+            let state = format!(r#"{{"monitors":{monitors},"windows":{windows},"watched":{watched}}}"#);
+            serde_json::from_str::<State>(&state).unwrap().shared(|pid| pid == 1)
+        };
+        let (one, two) = (r#"[{"name":"A"}]"#, r#"[{"name":"A"},{"name":"B"}]"#);
+        assert_eq!(of(one, "[]"), (String::new(), None));
+        assert_eq!(of(one, r#"[{"pid":1,"monitor":"A"}]"#), (String::new(), None), "its own film");
+        let a = r#"{"pid":2,"monitor":"A","window":null}"#;
+        assert_eq!(of(one, &format!("[{a},{a}]")), ("the screen".into(), None), "once");
+        let more = format!(r#"[{{"pid":3,"window":8}},{a},{{"pid":3,"window":7}}]"#);
+        assert_eq!(of(two, &more), ("A, Mail and more, a.name.that.is.far.too...".into(), Some(7)));
     }
 }

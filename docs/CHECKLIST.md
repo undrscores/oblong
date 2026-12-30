@@ -23,7 +23,7 @@ First `oblong doctor`: everything there, or a word about what does not work with
 | Lock, turn the monitor off and on, or pull its cable | still be locked, and take your password | |
 | A game in fullscreen for longer than `idle` | not dim or lock | `idle { fullscreen false; }` is the default |
 | `systemctl --user restart oblong` with a timer, a notification and a film | go on with all three | |
-| Share the screen from a browser: a call, or any "share screen" test page | ask which monitor or window; the others see it, and the bar says "sharing" until you stop | `journalctl --user -u xdg-desktop-portal-wlr -b` |
+| Share the screen from a browser: a call, or any "share screen" test page | ask which monitor or window; the others see it, and the bar says "sharing", and what, until you stop | `journalctl --user -u xdg-desktop-portal-wlr -b` |
 | `pkexec true` | ask for your password | another polkit agent |
 | The power menu: restart | restart | polkit |
 | After some weeks: a grey picture over the whole screen | show no shadow of the bar | `bar { shift 8; }`, or `show "hold-mod"` |

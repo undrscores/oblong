@@ -1031,7 +1031,7 @@ impl Shell {
             timer,
             awake,
             recording: self.record.text(now, wake),
-            sharing: self.state.watched.iter().any(|w| !self.record.makes(w.pid)),
+            sharing: self.state.shared(|pid| self.record.makes(pid)),
             battery: self.battery,
             config: &self.config,
             state: &self.state,
