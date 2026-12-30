@@ -27,7 +27,7 @@ program. It is made to be tinkered with, and looks good untouched.
 | 3 | **Volume** (and which speakers and microphone), **brightness** (the monitor's own; in HDR uwc's `hdr-white`), **HDR** on and off, **night light**: a panel with sliders, and one that shows after a key | done |
 | 4 | **Notifications**, a list of the missed ones, do not disturb | done |
 | 5 | **Lock screen**, a process of its own: black, with a dim clock that moves. **Idle**: dim, lock, screen off; not during a film or a game | done |
-| 6 | **Power menu**: lock, log out, sleep, restart, shut down. **Password prompt** for programs that need more rights | |
+| 6 | **Power menu**: lock, log out, restart, shut down (no sleep: the computer is on or off). **Password prompt** for programs that need more rights | done |
 | 7 | **Tray**, **network**, **Bluetooth** | |
 | 8 | **Screenshots** of the screen, a window or an area; **clipboard history** | |
 | 9 | **Greeter**: the lock screen as login screen, with greetd. Last, when the lock screen has proven itself: a mistake there keeps people out | |

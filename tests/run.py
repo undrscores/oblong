@@ -638,6 +638,45 @@ def idle():
     check("and comes back, locked", lambda: (lit(), len(lockers())), (True, 1))
 
 
+def power():
+    """The power menu. (That it turns the computer off, and polkit's questions: nix/test.nix.)"""
+    start('power { show "lock" "Mine" "log-out"; custom "Mine" { run "touch $HOME/mine"; }; timeout "4s"; }')
+    menu = lambda: json.loads(oblong("state").stdout)["power"]
+    press = lambda c: (key(c, True), key(c, False))
+    up, down, enter = 103, 108, 28
+    oblong("power")
+    check("it opens at the harmless one", menu, "lock")
+    check("in the middle", lambda: seen((0x2c, 0x2c, 0x2c), (W // 2 - 99, H // 2 - 80, W // 2 + 99, H // 2 + 80)) > 3000)
+    picture("power")
+    press(down)
+    check("arrows", menu, "Mine")
+    press(ESC)
+    check("Escape", lambda: (menu(), panels("power")), (None, []))
+    oblong("power")
+    check("again", menu, "lock")
+    oblong("power")
+    check("the same command closes it", lambda: menu() is None)
+    oblong("power")
+    check("not used", menu, "lock")
+    check("it goes away", lambda: menu() is None)
+    oblong("power")
+    check("and once more", menu, "lock")
+    check("it takes the keyboard", lambda: (press(down), menu())[1] == "Mine")
+    press(enter)
+    check("your own", lambda: os.path.exists(DIR + "/mine") and menu() is None)
+    oblong("power")
+    check("with the pointer", lambda: len(panels("power")), 1)
+    # (Where the pointer happens to be when it opens chooses nothing: it has to move on it.)
+    move(W // 2, H // 2)
+    move(W // 2, H // 2 + 34)
+    check("what is under it", menu, "log-out")
+    click(W // 2, H // 2 + 34)
+    check("log out: uwc ends", lambda: started[1].poll() is not None)
+    write("config/oblong/config.kdl", 'power { show "sleep"; }')
+    r = subprocess.run([OBLONG], env=env, capture_output=True, text=True, timeout=TIMEOUT)
+    check("without uwc there is no oblong", lambda: r.returncode != 0)
+
+
 def light():
     """HDR, its brightness and the night light, in a uwc without a screen: only that one can do these here."""
     start(None)
@@ -742,7 +781,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, light, notes, lock, idle, config, scale]
+ALL = [shows, clicks, canvas, launcher, controls, light, notes, lock, idle, power, config, scale]
 
 
 def one(name):

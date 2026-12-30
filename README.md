@@ -50,6 +50,7 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | Mod+Shift+I, or a right click on "missed" | do not disturb: only urgent ones show, the others are in the list |
 | a click on a notification | what its program wants then, or else to its window. A right click: gone. While the pointer is on them they stay |
 | Mod+Escape | lock the screen. Type your password and Enter; Escape takes back all of it |
+| Mod+X | the power menu: lock, log out, restart, shut down. Arrows and Enter, or a click; Escape closes |
 | Mod+Shift+A, or a click on the volume | the controls: volume, speakers, microphone, brightness, HDR, night light. Pull, scroll or use the arrows; Enter, or a right click on a slider, switches |
 | scroll on the volume, right click | louder and softer, silent |
 | click a tag, right click | show it, show it as well |
@@ -63,7 +64,8 @@ repository):
 include "/run/current-system/sw/share/oblong/binds.kdl"
 ```
 
-`oblong --help` has the commands behind them.
+`oblong --help` has the commands behind them. The same file makes uwc's windows rectangles; `options { corner-radius 10; }`
+after it makes them round again.
 
 ## Locking
 
@@ -75,6 +77,14 @@ gamepad. Before the computer sleeps, and for `loginctl lock-session`, it is lock
 shows nothing until the password was right. PAM says whether it is, with the rules in `/etc/pam.d/oblong` (the NixOS
 module makes them), or else those of `login`; without either it does not lock. Should you ever be locked out: log in on
 another console (Ctrl+Alt+F3), and `loginctl terminate-session` ends the session, with everything in it.
+
+oblong never makes the computer sleep: it is on or it is off.
+
+## Programs that need more rights
+
+When a program wants to change something of the system, polkit asks oblong for a password. The question says what it is
+for and which program wants it; Escape is no. Another program that does this (hyprpolkitagent, polkit-gnome) has to go:
+polkit takes only one. Without polkit there is nothing to ask, and restarting may be refused too.
 
 ## Brightness
 

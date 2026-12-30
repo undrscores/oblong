@@ -26,6 +26,9 @@ pub enum Kind {
     /// The new notifications, and the list of all.
     Notes,
     Inbox,
+    Power,
+    /// A program needs more rights.
+    Password,
     /// Over everything, before the screen is locked.
     Dim,
     Message,
@@ -81,6 +84,8 @@ impl Panel {
             Kind::Level => "oblong-level",
             Kind::Notes => "oblong-notifications",
             Kind::Inbox => "oblong-inbox",
+            Kind::Power => "oblong-power",
+            Kind::Password => "oblong-password",
             Kind::Dim => "oblong-dim",
             Kind::Message => "oblong-message",
         };

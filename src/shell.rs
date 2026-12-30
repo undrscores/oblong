@@ -6,6 +6,7 @@
 mod idle;
 mod levels;
 mod notes;
+mod power;
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -132,6 +133,13 @@ pub struct Shell {
     controls: Option<levels::Controls>,
     notices: notes::Notices,
     pub idle: idle::Idle,
+    power: Option<power::Menu>,
+    /// Of programs that need more rights; the first one shows.
+    questions: Vec<power::Question>,
+    /// Whether it asks here.
+    polkit: bool,
+    /// What is said about their passwords.
+    pub checks: Option<Sender<(String, crate::pam::Said)>>,
     /// The slider that shows until then: of which monitor, and of what.
     level: Option<(String, controls::Level, Instant)>,
     /// None: there is no sound server, and it is tried again at `sound_next`.
@@ -206,6 +214,10 @@ impl Shell {
             controls: None,
             notices: notes::Notices::default(),
             idle: idle::Idle::default(),
+            power: None,
+            questions: Vec::new(),
+            polkit: false,
+            checks: None,
             level: None,
             sound: None,
             sound_next: Instant::now(),
@@ -340,6 +352,7 @@ impl Shell {
             Request::Dismiss => self.dismiss(),
             Request::Quiet(on) => self.set_quiet(on),
             Request::Lock => self.lock(),
+            Request::Power => self.toggle_power(&self.state.selmon.clone()),
             Request::Set(text) => {
                 let c = self.config.with(&text)?;
                 self.change(c);
@@ -371,7 +384,8 @@ impl Shell {
                     v
                 });
                 let v = serde_json::json!({ "panels": panels.collect::<Vec<_>>(), "config_error": self.broken,
-                    "levels": self.levels_json(), "notifications": self.notes_json(), "quiet": self.notices.notes.quiet });
+                    "levels": self.levels_json(), "notifications": self.notes_json(), "quiet": self.notices.notes.quiet,
+                    "polkit": self.polkit, "password": self.password_json(), "power": self.power.as_ref().map(|m| self.config.power.show.get(m.at)) });
                 return Ok(format!("{v}\n"));
             }
         }
@@ -387,6 +401,7 @@ impl Shell {
             }
             Action::Canvas => self.toggle_map(output),
             Action::Oblong(Request::Controls) => self.toggle_controls(output),
+            Action::Oblong(Request::Power) => self.toggle_power(output),
             Action::Oblong(Request::Notifications) => self.toggle_inbox(output),
             Action::Oblong(r) => {
                 if let Err(e) = self.request(r) {
@@ -467,6 +482,7 @@ impl Shell {
     /// Of the panels that have the keyboard there is one at a time.
     fn close_all(&mut self) {
         (self.map, self.search, self.controls, self.notices.inbox) = (None, None, None, None);
+        self.power = None;
     }
 
     // ---- the pointer and the keyboard ---------------------------------------------------------
@@ -484,8 +500,10 @@ impl Shell {
         };
         let same = cell(&was) == cell(&self.at);
         for at in [&was, &self.at].into_iter().flatten() {
-            if !matches!(at.kind, Kind::Edge | Kind::Launcher | Kind::Controls | Kind::Inbox)
-                && !(at.kind == Kind::Bar && same)
+            if !matches!(
+                at.kind,
+                Kind::Edge | Kind::Launcher | Kind::Controls | Kind::Inbox | Kind::Power | Kind::Password
+            ) && !(at.kind == Kind::Bar && same)
             {
                 if let Some(p) = self.panels.iter_mut().find(|p| p.kind == at.kind && p.output == at.output) {
                     p.dirty = true;
@@ -511,6 +529,7 @@ impl Shell {
                 _ if a.kind != b.kind || p == b.p => (),
                 Kind::Controls => self.controls_moved(p),
                 Kind::Inbox => self.inbox_moved(p),
+                Kind::Power => self.power_moved(p),
                 _ => (),
             }
         }
@@ -534,6 +553,7 @@ impl Shell {
             Kind::Bar if down && (left || right) => self.on_cell(&at, usize::from(right)),
             Kind::Message if down => self.message = None,
             Kind::Notes if down => self.notes_button(at.p, left),
+            Kind::Power if down && left => self.power_button(at.p),
             Kind::Inbox if down => self.inbox_button(at.p, left),
             Kind::Controls if left || right => self.controls_button(at.p, left, down),
             Kind::Launcher if down && left => {
@@ -620,6 +640,9 @@ impl Shell {
     }
 
     pub fn key(&mut self, e: &KeyEvent) {
+        if !self.questions.is_empty() {
+            return self.password_key(e);
+        }
         if let Some(s) = &mut self.search {
             s.used = Instant::now();
             let then = s.it.key(e, self.modifiers, self.config.launcher.lines);
@@ -631,6 +654,9 @@ impl Shell {
         }
         if self.notices.inbox.is_some() {
             return self.inbox_key(key);
+        }
+        if self.power.is_some() {
+            return self.power_key(key);
         }
         let Some(map) = &mut self.map else { return };
         map.used = Instant::now();
@@ -758,6 +784,18 @@ impl Shell {
             let p = Place { margin: 10, ..place((c.width as u32, height as u32), anchor, layer) };
             all.push((Kind::Notes, output, p));
         }
+        let timeout = self.config.power.timeout;
+        self.power.take_if(|m| now >= m.used + timeout || self.state.monitor(&m.output).is_none());
+        if let Some(m) = &self.power {
+            wake.at(m.used + timeout);
+            let p =
+                Place { keyboard: true, ..place(crate::power::size(&self.config), Anchor::empty(), Layer::Overlay) };
+            all.push((Kind::Power, m.output.clone(), p));
+        }
+        if let Some((output, size)) = self.password_size(now, wake) {
+            let p = Place { keyboard: true, ..place(size, Anchor::empty(), Layer::Overlay) };
+            all.push((Kind::Password, output, p));
+        }
         if self.idle.dim {
             for m in &self.state.monitors {
                 let everywhere = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
@@ -854,6 +892,8 @@ impl Shell {
     fn draw(&mut self, qh: &QueueHandle<Self>, wake: &mut Wake) {
         let shift = self.shift();
         let list = self.listed();
+        let password = self.password_look();
+        let menu = self.power.as_ref().map_or(0, |m| m.at);
         let (rows, row, chosen) = (self.rows(), self.level_row(), self.controls.as_ref().map_or(0, |c| c.at));
         let facts = Facts {
             config: &self.config,
@@ -912,6 +952,12 @@ impl Shell {
                 (Kind::Inbox, _) => {
                     if let Some(l) = &list {
                         crate::notes::draw_list(paper, notes, l, chosen_note, config, accent, all, on);
+                    }
+                }
+                (Kind::Power, _) => crate::power::draw(paper, menu, config, accent, all),
+                (Kind::Password, _) => {
+                    if let Some(l) = &password {
+                        l.draw(paper, config, accent, all);
                     }
                 }
                 (Kind::Dim, _) => paper.fill(all, [0, 0, 0, (config.idle.dim_by * 255.0) as u8]),

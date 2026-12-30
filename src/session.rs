@@ -55,15 +55,17 @@ fn watch(file: Option<&std::path::Path>, before_sleep: &AtomicBool, failed: &Sen
             } else if waits.is_none() {
                 waits = Some(wait()?);
             }
-        } else if of(SESSION, "Lock") && head.path().map(zbus::zvariant::ObjectPath::as_str) == ours(&bus).as_deref() {
+        } else if of(SESSION, "Lock")
+            && head.path().map(zbus::zvariant::ObjectPath::as_str) == ours(&bus).map(|o| o.1).as_deref()
+        {
             lock();
         }
     }
     Ok(())
 }
 
-/// The session that this user sits at. (oblong runs as a service, which is in none.)
-fn ours(bus: &Connection) -> Option<String> {
+/// The session that this user sits at: its name, and what it is on the bus. (oblong runs as a service, which is in none.)
+pub fn ours(bus: &Connection) -> Option<(String, String)> {
     let of = ("org.freedesktop.login1.User", "Display");
     let get = bus.call_method(
         Some(LOGIND),
@@ -73,16 +75,16 @@ fn ours(bus: &Connection) -> Option<String> {
         &of,
     );
     let value = get.ok()?.body().deserialize::<zbus::zvariant::OwnedValue>().ok()?;
-    let (_, path) = <(String, OwnedObjectPath)>::try_from(value).ok()?;
-    Some(path.to_string())
+    let (id, path) = <(String, OwnedObjectPath)>::try_from(value).ok()?;
+    Some((id, path.to_string()))
 }
 
-/// Let the computer sleep.
-pub fn sleep(failed: Sender<String>) {
+/// Restart the computer or turn it off: `Reboot`, `PowerOff`. (true: polkit may ask for a password.)
+pub fn end(how: &'static str, failed: Option<Sender<String>>) {
     std::thread::spawn(move || {
-        let call = || Connection::system()?.call_method(Some(LOGIND), PATH, Some(MANAGER), "Suspend", &(false,));
-        if let Err(e) = call() {
-            let _ = failed.send(format!("the computer does not sleep: {e}"));
+        let call = || Connection::system()?.call_method(Some(LOGIND), PATH, Some(MANAGER), how, &(true,));
+        if let (Err(e), Some(to)) = (call(), failed) {
+            let _ = to.send(format!("that did not work: {e}"));
         }
     });
 }

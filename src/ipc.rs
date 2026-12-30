@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::controls::Level;
 
 /// Every command, for `--help`.
-pub const COMMANDS: [(&str, &str); 17] = [
+pub const COMMANDS: [(&str, &str); 18] = [
     ("bar [show|hide]", "have the bar on the screen always, or not (without a word: the other of the two)"),
     ("launcher", "start an application, or put the launcher away"),
     ("controls", "volume, speakers, microphone, brightness, HDR and night light, or put them away"),
@@ -21,6 +21,7 @@ pub const COMMANDS: [(&str, &str); 17] = [
     ("dismiss", "you have seen the notifications that show"),
     ("quiet [on|off]", "do not disturb: only urgent notifications show, the others are in the list"),
     ("lock", "lock the screen; it is locked when this returns"),
+    ("power", "lock, log out, restart or shut down"),
     ("canvas", "the map of the canvas, or put it away"),
     ("set 'SETTINGS'", "change settings until the config is read again: set 'bar height=40'"),
     ("reload", "read the config again (saving it does that too)"),
@@ -63,6 +64,7 @@ pub enum Request {
     Dismiss,
     Quiet(Option<bool>),
     Lock,
+    Power,
     Set(String),
     Reload,
     State,
@@ -95,6 +97,7 @@ impl Request {
             ("bar", "show") => Self::Bar(Some(true)),
             ("bar", "hide") => Self::Bar(Some(false)),
             ("launcher", "") => Self::Launcher,
+            ("power", "") => Self::Power,
             ("lock", "") => Self::Lock,
             ("canvas", "") => Self::Canvas,
             ("set", s) if !s.is_empty() => Self::Set(s.into()),

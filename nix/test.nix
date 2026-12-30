@@ -10,12 +10,14 @@ testers.runNixOSTest {
       imports = modules;
       programs.uwc.enable = true;
       programs.oblong.enable = true;
+      security.polkit.enablePkexecWrapper = true; # for the test's program that asks for rights
       services.pipewire = {
         enable = true;
         pulse.enable = true;
       };
       users.users.alice = {
         isNormalUser = true;
+        extraGroups = [ "wheel" ];
         password = "secret";
       };
       systemd.tmpfiles.settings.alice =
@@ -48,6 +50,12 @@ testers.runNixOSTest {
       environment.systemPackages = [
         pkgs.grim
         pkgs.jq
+        (pkgs.writeShellScriptBin "ask-for-rights" ''
+          cd
+          pkexec id -u > who.new
+          echo $? >> who.new
+          mv who.new who
+        '')
         pkgs.libnotify
       ];
       virtualisation = {
@@ -70,6 +78,8 @@ testers.runNixOSTest {
 
     # uwc's own keys are still there.
     machine.succeed(alice("uwc msg binds") + " | grep -q close-window")
+    # And windows are rectangles.
+    machine.succeed(alice("uwc msg get corner-radius") + " | grep -w 0")
 
     # A real keyboard: its keys work, and Mod held is the bar.
     machine.send_key("meta_l-b")
@@ -150,6 +160,34 @@ testers.runNixOSTest {
     machine.send_key("ret")
     machine.wait_until_succeeds(alice("uwc msg state") + " | jq -e '.windows | any(.app_id == \"foot\")'", timeout=60)
 
+    # A program that needs more rights: polkit asks, and what is typed is that user's password.
+    def rights():
+        oblong(".polkit")
+        machine.succeed("rm -f /home/alice/who")
+        machine.send_chars("ask-for-rights\n") # in foot
+        oblong('.password.message | test("run")')
+        oblong('.panels | any(.panel == "password")')
+        machine.sleep(1)
+    rights()
+    machine.send_chars("wrong\n")
+    oblong('.password.note == "wrong password"')
+    machine.send_chars("sec")
+    oblong('.password.letters == 3')
+    machine.screenshot("password")
+    machine.send_chars("ret\n")
+    oblong('.password == null')
+    machine.wait_until_succeeds("test \"$(cat /home/alice/who | xargs)\" = '0 0'", timeout=30)
+    rights()
+    machine.send_key("esc")
+    oblong('.password == null')
+    machine.wait_until_succeeds("test \"$(cat /home/alice/who | xargs)\" = 126", timeout=30)
+    # polkit is started again: it still knows whom to ask.
+    machine.succeed("systemctl restart polkit")
+    machine.sleep(1)
+    rights()
+    machine.send_chars("secret\n")
+    machine.wait_until_succeeds("test \"$(cat /home/alice/who | xargs)\" = '0 0'", timeout=30)
+
     # It is a service that ends with uwc's session, and says nothing.
     print(machine.succeed("ps -eo rss,comm | grep oblong"))
     machine.succeed(alice("systemctl --user restart oblong"))
@@ -158,5 +196,15 @@ testers.runNixOSTest {
     journal = machine.succeed(alice("journalctl --user -u oblong -o cat --no-pager"))
     print(journal)
     assert "oblong:" not in journal, journal
+
+    # The power menu: up from the first one is the last one.
+    machine.send_key("meta_l-x")
+    oblong('.power == "lock"')
+    machine.sleep(1)
+    machine.send_key("up")
+    oblong('.power == "shut-down"')
+    machine.screenshot("power")
+    machine.send_key("ret")
+    machine.wait_for_shutdown()
   '';
 }

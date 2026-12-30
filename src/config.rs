@@ -162,10 +162,18 @@ pub struct Idle {
     pub dim_by: f32,
     pub lock: Option<Duration>,
     pub screen_off: Option<Duration>,
-    pub sleep: Option<Duration>,
     /// Also while a fullscreen window shows.
     pub fullscreen: bool,
     pub before_sleep: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Power {
+    pub width: f32,
+    pub show: Vec<String>,
+    /// What those of the user's own run.
+    pub custom: BTreeMap<String, String>,
+    pub timeout: Duration,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -193,6 +201,7 @@ pub struct Config {
     pub notifications: Notifications,
     pub lock: Lock,
     pub idle: Idle,
+    pub power: Power,
 }
 
 /// What a bar can have without `custom`.
@@ -258,9 +267,14 @@ impl Default for Config {
                 dim_by: 0.7,
                 lock: Some(Duration::from_secs(5 * 60)),
                 screen_off: Some(Duration::from_secs(6 * 60)),
-                sleep: None,
                 fullscreen: false,
                 before_sleep: true,
+            },
+            power: Power {
+                width: 200.0,
+                show: list(&["lock", "log-out", "restart", "shut-down"]),
+                custom: BTreeMap::new(),
+                timeout: Duration::from_secs(10),
             },
             night: Night { temperature: 3500, schedule: None, fade: Duration::from_secs(1800) },
         }
@@ -463,6 +477,16 @@ impl Config {
                 ));
             }
         }
+        let known = |n: &String| c.power.custom.contains_key(n) || crate::power::ITEMS.iter().any(|i| i.0 == n);
+        if let Some(n) = c.power.show.iter().find(|n| !known(n)) {
+            let all = crate::power::ITEMS.map(|i| i.0).join(", ");
+            return Err(format!(
+                "the power menu has nothing called `{n}`: there are {all}, and your own with `custom \"{n}\" {{ run \"...\"; }}`"
+            ));
+        }
+        if c.power.show.is_empty() {
+            return Err("the power menu has nothing in it".into());
+        }
         Ok(c)
     }
 
@@ -593,10 +617,32 @@ impl Config {
                         "dim-by" => c.dim_by = s.number(0.0, 100.0)? / 100.0,
                         "lock" => c.lock = s.after()?,
                         "screen-off" => c.screen_off = s.after()?,
-                        "sleep" => c.sleep = s.after()?,
                         "fullscreen" => c.fullscreen = s.flag()?,
                         "lock-before-sleep" => c.before_sleep = s.flag()?,
                         _ => return s.unknown("idle"),
+                    }
+                }
+            }
+            "power" => {
+                only(0)?;
+                let mut own = n.clone();
+                for k in &n.kids {
+                    if k.name == "custom" {
+                        let wants = || format!("line {}: write `custom \"Name\" {{ run \"command\"; }}`", k.line);
+                        let name = k.arg_str(0).ok_or_else(wants)?.to_string();
+                        match &settings(k)?[..] {
+                            [s] if s.name == "run" => drop(self.power.custom.insert(name, s.text()?)),
+                            _ => return Err(wants()),
+                        }
+                    }
+                }
+                own.kids.retain(|k| k.name != "custom");
+                for s in settings(&own)? {
+                    match s.name {
+                        "width" => self.power.width = s.number(50.0, 2000.0)?,
+                        "show" => self.power.show = s.list()?,
+                        "timeout" => self.power.timeout = s.time()?,
+                        _ => return s.unknown("power"),
                     }
                 }
             }

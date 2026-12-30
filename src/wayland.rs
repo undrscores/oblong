@@ -64,6 +64,20 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     shell.activation = activation;
     let (to_shell, said) = channel::channel();
     crate::bus::start(to_shell);
+    let (to_shell, polkit) = channel::channel();
+    crate::polkit::start(to_shell);
+    handle.insert_source(polkit, |event, (), s: &mut Shell| {
+        if let channel::Event::Msg(e) = event {
+            s.polkit(e);
+        }
+    })?;
+    let (to_shell, checks) = channel::channel::<(String, crate::pam::Said)>();
+    shell.checks = Some(to_shell);
+    handle.insert_source(checks, |event, (), s: &mut Shell| {
+        if let channel::Event::Msg((cookie, said)) = event {
+            s.checked(&cookie, said);
+        }
+    })?;
     let (failed, failures) = channel::channel();
     shell.idle.notifier = notifier;
     shell.idle.failed = Some(failed.clone());

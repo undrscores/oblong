@@ -101,7 +101,14 @@ idle {                          // when nobody uses the computer for this long; 
     dim-by 70                   // how much darker, in %
     lock "5m"
     screen-off "6m"
-    sleep "never"
     fullscreen false            // also while a fullscreen window shows: a game, a film
-    lock-before-sleep true      // whatever makes it sleep: this, a command, a laptop's lid
+    lock-before-sleep true      // when a command or a laptop's lid makes the computer sleep: oblong never does
+}
+
+power {                         // `oblong power`
+    show "lock" "log-out" "restart" "shut-down"
+    // Your own, which has to be in `show` too:
+    // custom "Restart to Windows" { run "systemctl reboot --boot-loader-entry=auto-windows"; }
+    width 200
+    timeout "10s"               // it goes away when it is not used for this long
 }

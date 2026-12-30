@@ -52,6 +52,12 @@ impl Secret {
         self.0.clear();
     }
 
+    /// And the end of a line.
+    pub fn write_line(mut self, to: &mut dyn std::io::Write) -> std::io::Result<()> {
+        self.0.push(b'\n'); // (There is room: `push` leaves one.)
+        to.write_all(&self.0).and_then(|()| to.flush())
+    }
+
     pub fn take(&mut self) -> Self {
         std::mem::replace(self, Self::new())
     }
@@ -193,16 +199,21 @@ pub fn service() -> Result<&'static str, String> {
 }
 
 /// Who runs this. (Not $USER, which can be anything.)
-pub fn user() -> Result<CString, String> {
+pub fn me() -> u32 {
+    // SAFETY: it only asks, and cannot fail.
+    unsafe { libc::getuid() }
+}
+
+pub fn name_of(user: u32) -> Result<CString, String> {
     let mut buffer = vec![0; 16384];
     let mut found = ptr::null_mut();
     // SAFETY: passwd is plain data, for which zeros are valid. getpwuid_r fills it with pointers into `buffer`, which
     // is as long as it is told and outlives them; `found` is null when there is no such user.
     unsafe {
         let mut entry: libc::passwd = std::mem::zeroed();
-        libc::getpwuid_r(libc::getuid(), &mut entry, buffer.as_mut_ptr(), buffer.len(), &mut found);
+        libc::getpwuid_r(user, &mut entry, buffer.as_mut_ptr(), buffer.len(), &mut found);
         if found.is_null() {
-            return Err("the system does not know who you are".into());
+            return Err(format!("the system does not know user {user}"));
         }
         Ok(CStr::from_ptr(entry.pw_name).to_owned())
     }

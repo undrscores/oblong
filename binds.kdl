@@ -1,11 +1,16 @@
-// oblong's keys, for uwc: `include` this file in ~/.config/uwc/config.kdl. They come on top of uwc's own, and a
-// `binds defaults=true { ... }` of yours after that line can still change any of them.
+// What oblong wants of uwc: `include` this file in ~/.config/uwc/config.kdl. What you write after that line wins.
+
+// Rectangles, windows too.
+options { corner-radius 0; }
+
+// The keys. They come on top of uwc's own; a `binds defaults=true { ... }` of yours can still change any of them.
 binds defaults=true {
     Mod+D title="Applications" { spawn "oblong" "launcher"; }
     Mod+Shift+C title="Map of the canvas" { spawn "oblong" "canvas"; }
     Mod+B title="Hide the bar, or have it always there" { spawn "oblong" "bar"; }
     Mod+I title="Notifications you missed" { spawn "oblong" "notifications"; }
     Mod+Shift+I title="Do not disturb, or do" { spawn "oblong" "quiet"; }
+    Mod+X title="Lock, log out, restart, shut down" { spawn "oblong" "power"; }
     Mod+Escape title="Lock the screen" { spawn "oblong" "lock"; }
     Mod+Shift+A title="Volume, brightness, HDR, night light" { spawn "oblong" "controls"; }
 

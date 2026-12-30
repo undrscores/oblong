@@ -1,5 +1,5 @@
-//! What happens when nobody uses the computer: the screen is dimmed as a warning, locked, and turned off, and the
-//! computer may sleep. uwc keeps the time (ext-idle-notify), and waits while a film asks for that.
+//! What happens when nobody uses the computer: the screen is dimmed as a warning, locked, and turned off. The
+//! computer stays on: it is on or off, and which is up to you. uwc keeps the time (ext-idle-notify), and waits while a film asks for that.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -15,7 +15,6 @@ pub enum What {
     Dim,
     Lock,
     ScreenOff,
-    Sleep,
 }
 
 #[derive(Default)]
@@ -37,8 +36,7 @@ impl Shell {
         idle.before_sleep.store(c.before_sleep, Ordering::Relaxed);
         let mut wanted = Vec::new();
         if c.fullscreen || !in_use(&self.state) {
-            let all =
-                [(What::Dim, c.dim), (What::Lock, c.lock), (What::ScreenOff, c.screen_off), (What::Sleep, c.sleep)];
+            let all = [(What::Dim, c.dim), (What::Lock, c.lock), (What::ScreenOff, c.screen_off)];
             wanted.extend(all.into_iter().filter_map(|(what, after)| Some((what, after?))));
         }
         if wanted == idle.set {
@@ -65,11 +63,6 @@ impl Shell {
             What::ScreenOff => {
                 self.idle.off = true;
                 self.uwc.send("dpms off");
-            }
-            What::Sleep => {
-                if let Some(to) = self.idle.failed.clone() {
-                    crate::session::sleep(to);
-                }
             }
         }
     }

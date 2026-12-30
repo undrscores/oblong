@@ -10,7 +10,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
@@ -43,15 +42,14 @@ use wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_view
 
 use crate::config::{Color, Config, Rgba};
 use crate::draw::{Fonts, Paper, Rect};
-use crate::pam::{self, Said, Secret};
+use crate::entry::{Entry, Look};
+use crate::pam::{self, Said};
 use crate::uwc::{News, Uwc};
 
 /// What the screen says on its standard output when it is there.
 const LOCKED: &str = "locked";
 /// How the screen ends when starting it again is no use: it is not locked, or uwc is gone.
 const NO_USE: u8 = 3;
-/// What was typed is forgotten after this, and what it said.
-const FORGET: Duration = Duration::from_secs(15);
 
 /// `oblong lock` with these words after it.
 fn again(file: Option<&Path>, how: &str) -> Result<Command, String> {
@@ -157,12 +155,7 @@ impl Drop for Face {
 struct Words {
     clock: String,
     date: String,
-    /// How many letters were typed.
-    typed: usize,
-    /// PAM asks this now.
-    asks: String,
-    note: String,
-    bad: bool,
+    entry: Look,
     /// Caps Lock, the keyboard layout.
     keys: String,
 }
@@ -191,16 +184,10 @@ struct Screen {
     config: Config,
     fonts: Fonts,
 
-    typed: Secret,
-    /// Of the last key.
-    used: Instant,
+    entry: Entry,
     /// The minute that the clock shows, and the one that says where it is.
     minute: i64,
     place: i64,
-    /// PAM has something to do; it takes further answers here.
-    asking: Option<mpsc::Sender<Secret>>,
-    asks: String,
-    note: Option<(String, bool)>,
     say: channel::Sender<Said>,
     /// None: still busy. True: unlocked.
     end: Option<bool>,
@@ -256,13 +243,9 @@ fn show(file: Option<PathBuf>) -> Result<bool, Box<dyn std::error::Error>> {
         layout: String::new(),
         config,
         fonts,
-        typed: Secret::new(),
-        used: Instant::now(),
+        entry: Entry::new(),
         minute: 0,
         place: 0,
-        asking: None,
-        asks: String::new(),
-        note: None,
         say,
         end: None,
     };
@@ -317,63 +300,22 @@ impl Screen {
     }
 
     fn said(&mut self, s: Said) {
-        match s {
-            Said::Right => self.end = Some(true),
-            Said::Wrong(why) => {
-                self.asking = None;
-                self.asks.clear();
-                self.note = Some((why, true));
-            }
-            Said::Text(t) => self.note = Some((t, false)),
-            Said::Ask(t) => {
-                self.asks = t;
-                self.typed.clear();
-            }
+        if matches!(s, Said::Right) {
+            self.end = Some(true);
         }
-        self.used = Instant::now();
+        self.entry.said(s);
         self.dirty();
-    }
-
-    fn enter(&mut self) {
-        // (It still thinks about the last one, or there is nothing to think about.)
-        if (self.asking.is_some() && self.asks.is_empty()) || self.typed.letters() == 0 {
-            return;
-        }
-        let typed = self.typed.take();
-        self.note = Some(("one moment".into(), false));
-        if let Some(to) = &self.asking {
-            self.asks.clear();
-            let _ = to.send(typed);
-            return;
-        }
-        let (service, user) = match pam::service().and_then(|s| Ok((s, pam::user()?))) {
-            Ok(both) => both,
-            Err(e) => return self.said(Said::Wrong(e)),
-        };
-        let (to, answers) = mpsc::channel();
-        self.asking = Some(to);
-        let say = self.say.clone();
-        std::thread::spawn(move || pam::check(service, &user, typed, &say, &answers));
     }
 
     fn key(&mut self, e: &KeyEvent) {
-        self.used = Instant::now();
-        if self.note.as_ref().is_some_and(|n| n.1) {
-            self.note = None;
-        }
-        let ctrl = self.modifiers.ctrl;
-        match e.keysym {
-            Keysym::Return | Keysym::KP_Enter => self.enter(),
-            Keysym::Escape => self.typed.clear(),
-            Keysym::u | Keysym::U | Keysym::BackSpace if ctrl => self.typed.clear(),
-            Keysym::BackSpace => self.typed.pop(),
-            _ if ctrl || self.modifiers.alt || self.modifiers.logo => (),
-            _ => {
-                let text = e.utf8.iter().flat_map(|t| t.chars());
-                text.filter(|c| !c.is_control()).for_each(|c| self.typed.push(c));
-            }
-        }
         self.dirty();
+        let Some((typed, answers)) = self.entry.key(e, self.modifiers) else { return };
+        let (service, user) = match pam::service().and_then(|s| Ok((s, pam::name_of(pam::me())?))) {
+            Ok(both) => both,
+            Err(e) => return self.said(Said::Wrong(e)),
+        };
+        let say = self.say.clone();
+        std::thread::spawn(move || pam::check(service, &user, typed, &say, &answers));
     }
 
     fn face(&mut self, s: &wl_surface::WlSurface) -> Option<&mut Face> {
@@ -390,16 +332,14 @@ impl Screen {
     /// Brings the screen up to date. Returns when it has to be looked at again.
     fn turn(&mut self, qh: &QueueHandle<Self>) -> Option<Duration> {
         let mut wake = Duration::from_secs(3600);
-        let quiet = self.typed.letters() == 0 && self.note.is_none();
-        if !quiet && self.asking.is_none() {
-            match (self.used + FORGET).checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) {
-                Some(d) => wake = d,
-                None => {
-                    self.typed.clear();
-                    self.note = None;
-                    self.dirty();
-                }
-            }
+        let quiet = self.entry.quiet();
+        let now = Instant::now();
+        let (forgot, next) = self.entry.forget(now);
+        if let Some(t) = next {
+            wake = t - now;
+        }
+        if forgot {
+            self.dirty();
         }
         let now = jiff::Timestamp::now().as_millisecond();
         if now.div_euclid(60_000) != self.minute {
@@ -435,14 +375,10 @@ impl Screen {
         let c = &self.config;
         let caps = self.modifiers.caps_lock.then_some("Caps Lock is on");
         let keys = [caps.unwrap_or(""), &self.layout];
-        let (note, bad) = self.note.clone().unwrap_or_default();
         let words = Words {
             clock: crate::bar::time(&c.lock.clock).unwrap_or_default(),
             date: crate::bar::time(&c.lock.date).unwrap_or_default(),
-            typed: self.typed.letters(),
-            asks: self.asks.clone(),
-            note,
-            bad,
+            entry: self.entry.look(),
             keys: keys.into_iter().filter(|k| !k.is_empty()).collect::<Vec<_>>().join("   "),
         };
         for f in self.faces.iter_mut().filter(|f| f.dirty && !f.waiting && f.size.0 > 0) {
@@ -510,16 +446,8 @@ fn draw(p: &mut Paper, (w, h): (f32, f32), words: &Words, minute: i64, c: &Confi
     };
     row(p, &words.clock, big, (big * 1.25).round(), color(Color::Dim));
     row(p, &words.date, font, line, color(Color::Dim));
-    // What is typed: a square for each letter.
-    let at = row(p, if words.typed == 0 { &words.asks } else { "" }, font, line, color(Color::Text));
-    let (square, step) = ((font * 0.6).round(), (font * 0.9).round());
-    for i in 0..words.typed.min((wide / step) as usize) {
-        p.fill(
-            Rect::new(x + i as f32 * step, at + ((line - square) / 2.0).round(), square, square),
-            color(Color::Text),
-        );
-    }
-    row(p, &words.note, font, line, color(if words.bad { Color::Urgent } else { Color::Text }));
+    let at = row(p, "", font, 2.0 * line, color(Color::Text));
+    words.entry.draw(p, Rect::new(x, at, wide, 2.0 * line), "", c, uwc);
     row(p, &words.keys, font, line, color(Color::Dim));
 }
 
@@ -769,8 +697,11 @@ mod tests {
     #[test]
     fn it_fits_on_any_screen() {
         let (c, mut fonts) = (Config::default(), Fonts::new());
-        let words =
-            Words { clock: "12:34".into(), typed: 500, note: "wrong password".into(), bad: true, ..Words::default() };
+        let words = Words {
+            clock: "12:34".into(),
+            entry: Look { typed: 500, note: "wrong password".into(), bad: true, ..Look::default() },
+            ..Words::default()
+        };
         for (w, h) in [(1, 1), (90, 40), (800, 600)] {
             let mut px = vec![9; (w * h * 4) as usize];
             draw(&mut Paper::new(&mut px, (w, h), 1.0, &mut fonts), (w as f32, h as f32), &words, 7, &c, [0; 4]);
