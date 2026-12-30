@@ -18,6 +18,9 @@ pub enum Click {
     Scroll(i32),
 }
 
+/// So long nobody typed, when Enter is to be the answer to what came by itself.
+const STILL: Duration = Duration::from_secs(1);
+
 /// Which list.
 #[derive(Clone, PartialEq)]
 enum What {
@@ -83,6 +86,9 @@ struct Listing {
     from: usize,
     typing: Option<(Typing, Entry)>,
     note: Option<(String, bool)>,
+    /// A device asked, and nobody had this open: the last key since. Whoever is typing something else is not to say yes
+    /// with it.
+    came: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -152,6 +158,7 @@ impl Shell {
             from: 0,
             typing: None,
             note: None,
+            came: None,
         });
     }
 
@@ -280,6 +287,7 @@ impl Shell {
                 }
                 let Some((l, a)) = self.lists.open.as_mut().zip(self.lists.asked.as_ref()) else { return };
                 l.used = Instant::now();
+                l.came = l.came.or((!ours).then_some(l.used));
                 let (text, typing) = match &a.wants {
                     Wants::Same(code) => (format!("{} shows {code}? Enter: yes, Escape: no", a.device), None),
                     Wants::Allow => (format!("Connect to {}? Enter: yes, Escape: no", a.device), None),
@@ -300,6 +308,9 @@ impl Shell {
                 self.lists.asked = None;
                 if let Some(l) = self.lists.open.as_mut().filter(|_| ours) {
                     (l.note, l.typing) = (None, None);
+                    if l.came.is_some() {
+                        self.close_list();
+                    }
                 }
             }
             bluetooth::Event::Done(why) => match self.lists.open.as_mut().filter(|_| ours) {
@@ -484,12 +495,16 @@ impl Shell {
         let held = self.modifiers;
         let Some(l) = &mut self.lists.open else { return };
         l.used = Instant::now();
+        let typed_on = l.came.as_mut().is_some_and(|t| std::mem::replace(t, l.used).elapsed() < STILL);
         l.moved |= l.chosen != Act::Nothing;
         if let Some((_, entry)) = &mut l.typing {
             if e.keysym == Keysym::Escape {
                 (l.typing, l.note) = (None, None);
                 if let Some(a) = self.lists.asked.take() {
                     a.no();
+                }
+                if l.came.is_some() {
+                    self.close_list();
                 }
                 return;
             }
@@ -503,7 +518,7 @@ impl Shell {
                     }
                 }
                 Some((Typing::Code, _)) => {
-                    l.note = Some(("one moment".into(), false));
+                    l.note = l.came.take().is_none().then(|| ("one moment".into(), false));
                     if let Some(a) = self.lists.asked.take() {
                         a.yes(typed.text());
                     }
@@ -514,10 +529,12 @@ impl Shell {
         }
         if let Some(a) = &self.lists.asked {
             match e.keysym {
-                Keysym::Return | Keysym::KP_Enter => {
+                Keysym::Return | Keysym::KP_Enter if !typed_on => {
                     a.yes("");
-                    l.note = Some(("one moment".into(), false));
+                    // (Whether it worked is only told to whoever began it.)
+                    l.note = l.came.take().is_none().then(|| ("one moment".into(), false));
                 }
+                Keysym::Escape if l.came.is_some() => return self.close_list(),
                 Keysym::Escape => {
                     a.no();
                     l.note = None;
