@@ -480,13 +480,24 @@ fn short(color: &str) -> String {
 
 // ---- monitors and input devices ---------------------------------------------------------------
 
+/// The name under which uwc's config has a monitor: the one that counts of those that are there, or else its own. That of
+/// its port may be another one after a restart, when there is more than one video card.
+fn section<'a>(m: &'a Monitor, text: &str) -> &'a str {
+    let id = m.id.as_deref();
+    // (Without the serial number.)
+    let short = id.and_then(|id| id.rsplit_once(' ')).map(|(short, _)| short);
+    let there = |name: &&str| edit::get(text, &way(&[&format!("monitor {name}")])).is_some();
+    [id, short, Some(&m.name)].into_iter().flatten().find(there).or(id).unwrap_or(&m.name)
+}
+
 /// `text` is uwc's config. (What an included file says about them is not seen here; what is set here counts over it, if
 /// it comes later.)
 pub fn monitors(all: &[Monitor], text: &str) -> Vec<Item> {
     let mut items = Vec::new();
     for m in all {
+        let section = format!("monitor {}", section(m, text));
         let mut add = |name: &str, option: &str, kind, now: Option<String>, default: &str, about: &str| {
-            let way = way(&[&format!("monitor {}", m.name), option]);
+            let way = way(&[&section, option]);
             let set = edit::get(text, &way).map(|v| if v.is_empty() { "true".into() } else { v });
             let value = set.clone().or(now).unwrap_or_else(|| default.into());
             // (What the monitor does by itself is the default, whatever that is.)
@@ -701,7 +712,7 @@ mod tests {
                 {"width": 3440, "height": 1440, "refresh": 59.94, "current": false, "preferred": false}]}"#,
         )
         .unwrap();
-        let all = monitors(&[m], "monitor \"DP-1\" { scale 2; }");
+        let all = monitors(std::slice::from_ref(&m), "monitor \"DP-1\" { scale 2; }");
         let mode = find(&all, &["monitor DP-1", "mode"]);
         assert_eq!(mode.kind, {
             Kind::Words(vec!["3440 1440 279.96".into(), "3440 1440 59.94".into(), "1920 1080 60".into()])
@@ -710,6 +721,12 @@ mod tests {
         assert_eq!(line(&mode.way, "1 2 3"), "monitor \"DP-1\" { mode 1 2 3; }");
         assert_eq!(find(&all, &["monitor DP-1", "scale"]).value, "2");
         assert_eq!(find(&all, &["monitor DP-1", "vrr"]).value, "\"on\"");
+        // By its own name, unless the config has it by another one.
+        let m = Monitor { id: Some("DEL AW2725D 5X".into()), ..m };
+        let by = |text: &str| monitors(std::slice::from_ref(&m), text)[0].way[0].of.clone().unwrap();
+        assert_eq!((by(""), by("monitor \"DP-1\" { }")), ("DEL AW2725D 5X".into(), "DP-1".into()));
+        assert_eq!(by("monitor \"DEL AW2725D\" { }\nmonitor \"DP-1\" { }"), "DEL AW2725D");
+        assert_eq!(by("monitor \"HDMI-A-1\" { }"), "DEL AW2725D 5X");
         let all = input("input { touchpad { tap; accel-speed 0.3; } }");
         assert_eq!(find(&all, &["input", "touchpad", "tap"]).value, "true");
         assert_eq!(find(&all, &["input", "touchpad", "accel-speed"]).value, "0.3");

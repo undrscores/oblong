@@ -161,6 +161,8 @@ testers.runNixOSTest {
     row("Home", ".on")
     machine.send_key("ret")
     row("Home", ".on == false")
+    # (The list may still be changing.)
+    choose("Home")
     machine.send_key("delete")
     row("Home", '(.right | test("known") | not)')
     choose("Wi-Fi")

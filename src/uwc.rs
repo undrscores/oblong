@@ -56,6 +56,8 @@ pub struct Zone {
 #[serde(default)]
 pub struct Monitor {
     pub name: String,
+    /// What the monitor itself is called, whatever port it is at (older ones of uwc do not say).
+    pub id: Option<String>,
     pub width: f32,
     pub height: f32,
     pub viewport: Viewport,
