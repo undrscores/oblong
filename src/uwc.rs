@@ -212,6 +212,9 @@ impl State {
         if self.protocol < 3 {
             all.push("the bar does not say that the screen is shared");
         }
+        if self.protocol < 4 {
+            all.push("the list of the keys is empty");
+        }
         (!all.is_empty()).then(|| all.join("; "))
     }
 
@@ -234,6 +237,20 @@ pub enum News {
     Accent(Rgba),
     /// Its options, to who asked for them with `describe`.
     Described(Box<crate::settings::Described>),
+    /// Its keys, to who asked with `binds`.
+    Binds(Vec<Bind>),
+}
+
+/// Keys that belong together, as one line.
+#[derive(Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Bind {
+    /// The mode of uwc that they are in; None: they always work.
+    pub mode: Option<String>,
+    pub keys: String,
+    pub what: String,
+    pub group: String,
+    pub action: String,
 }
 
 pub struct Uwc {
@@ -299,6 +316,10 @@ enum Line {
         value: serde_json::Value,
     },
     Described(Box<crate::settings::Described>),
+    Binds {
+        #[serde(default)]
+        lines: Vec<Bind>,
+    },
     /// (Answers to commands are lines too.)
     #[serde(other)]
     Other,
@@ -311,6 +332,7 @@ fn news(line: &[u8]) -> Option<News> {
             crate::config::rgba(value.as_str()?).map(|[r, g, b, _]| News::Accent([r, g, b, 255]))
         }
         Line::Described(d) => Some(News::Described(d)),
+        Line::Binds { lines } => Some(News::Binds(lines)),
         _ => None,
     }
 }

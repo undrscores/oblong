@@ -20,6 +20,20 @@
       wayland.enable = true;
     };
   };
+  # (The list of the keys shows by itself the first time, and takes the keyboard.)
+  systemd.tmpfiles.settings.keys-shown =
+    let
+      mine = {
+        user = "alice";
+        group = "users";
+      };
+    in
+    {
+      "/home/alice/.local".d = mine;
+      "/home/alice/.local/state".d = mine;
+      "/home/alice/.local/state/oblong".d = mine;
+      "/home/alice/.local/state/oblong/keys-shown".f = mine;
+    };
   environment.systemPackages = [ pkgs.jq ];
   virtualisation = {
     memorySize = 2048;

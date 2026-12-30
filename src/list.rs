@@ -17,7 +17,7 @@ pub struct Row {
     pub mark: Option<bool>,
     /// It matters less, or cannot be chosen now.
     pub dim: bool,
-    /// Only a line between others.
+    /// Only a line between others, or with a text what those below it are about.
     pub line: bool,
     /// Instead of the text, and larger.
     pub picture: Option<Arc<Picture>>,
@@ -44,6 +44,8 @@ pub struct View {
     pub rows: Vec<Row>,
     /// Below it, and whether that is bad.
     pub note: Option<(String, bool)>,
+    /// Half as wide again as others.
+    pub wide: bool,
     /// Something is typed below it; with what to say while that is empty.
     pub entry: Option<(Look, String)>,
 }
@@ -54,7 +56,7 @@ fn high(c: &Config) -> f32 {
 
 impl View {
     fn row_high(&self, i: usize, c: &Config) -> f32 {
-        if self.rows[i].line {
+        if self.rows[i].line && self.rows[i].text.is_empty() {
             (c.font_size * 0.7).round()
         } else if let Some(p) = &self.rows[i].picture {
             (p.h as f32 + 2.0 * c.padding).clamp(high(c), 3.0 * high(c))
@@ -77,9 +79,17 @@ impl View {
         (b + if self.title.is_empty() { 0.0 } else { high(c) }, b + below)
     }
 
+    fn width(&self, c: &Config) -> f32 {
+        if self.wide {
+            (c.lists.width * 1.5).round()
+        } else {
+            c.lists.width
+        }
+    }
+
     pub fn size(&self, c: &Config) -> (u32, u32) {
         let (above, below) = self.edges(c);
-        (c.lists.width as u32, (above + self.room(c) + below).ceil() as u32)
+        (self.width(c) as u32, (above + self.room(c) + below).ceil() as u32)
     }
 
     /// Where the rows are that show when the first of them is `from`.
@@ -92,7 +102,7 @@ impl View {
             if y + h > end {
                 break;
             }
-            all.push((i, Rect::new(b, y, c.lists.width - 2.0 * b, h)));
+            all.push((i, Rect::new(b, y, self.width(c) - 2.0 * b, h)));
             y += h;
         }
         all
@@ -146,6 +156,12 @@ impl View {
         let marks = self.rows.iter().any(|r| r.mark.is_some());
         for (i, r) in &places {
             let row = &self.rows[*i];
+            if row.line && !row.text.is_empty() {
+                let r = Rect::new(r.x + pad, r.y, r.w - 2.0 * pad, r.h);
+                p.text(&row.text, r, font, color(Color::Dim));
+                p.fill(Rect::new(r.x, r.y + r.h - 1.0, r.w, 1.0), color(Color::Line));
+                continue;
+            }
             if row.line {
                 p.fill(Rect::new(r.x, (r.y + r.h / 2.0).floor(), r.w, 1.0), color(Color::Line));
                 continue;
@@ -209,6 +225,9 @@ mod tests {
         assert_eq!((v.step(1, 1), v.step(3, -1), v.step(0, -1), v.step(9, 1)), (3, 1, 9, 0), "not on the line");
         assert_eq!((v.from(0, 1, &c), v.from(0, 9, &c), v.from(8, 9, &c), v.from(5, 3, &c)), (0, 6, 6, 3));
         assert_eq!(v.places(6, &c).last().unwrap().0, 9);
+        let head = Row { text: "About".into(), ..Row::line() };
+        let v = View { rows: vec![head, Row::new("a")], wide: true, ..View::default() };
+        assert_eq!((v.step(0, 1), v.step(1, 1), v.size(&c)), (1, 1, (540, (2.0 + 2.0 * high(&c)) as u32)));
         let empty = View::default();
         assert_eq!((empty.step(0, 1), empty.from(3, 0, &c), empty.at((5.0, 5.0), 0, &c)), (0, 0, None));
     }

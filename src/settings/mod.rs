@@ -172,6 +172,7 @@ impl Settings {
                 }
                 return read || monitors;
             }
+            News::Binds(_) => return false,
             News::Described(d) => {
                 self.options = *d;
                 self.refresh();

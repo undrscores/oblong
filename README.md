@@ -57,6 +57,7 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | | |
 |---|---|
 | Mod+B | hide the bar, or have it always there |
+| Mod+F1 | what every key does: type to search ("overview", "super+t"). It shows by itself the first time you use oblong, and has what your config says |
 | hold Mod, or the pointer at the top of the screen | the bar, while it is hidden |
 | Mod+D | the launcher: type a part of a name, or of what it does; arrows or Tab choose, Enter starts, Ctrl+W and Ctrl+U take back, Escape closes. What you use most comes first |
 | volume and brightness keys | they show a slider for a moment |

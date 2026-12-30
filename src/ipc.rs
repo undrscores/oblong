@@ -11,7 +11,7 @@ use crate::media;
 use crate::shell::Of;
 
 /// Every command, for `--help`.
-pub const COMMANDS: [(&str, &str); 32] = [
+pub const COMMANDS: [(&str, &str); 33] = [
     ("bar [show|hide]", "have the bar on the screen always, or not (without a word: the other of the two)"),
     ("launcher", "start an application, or put the launcher away"),
     ("controls", "volume, speakers, microphone, brightness, HDR and night light, or put them away"),
@@ -41,6 +41,7 @@ pub const COMMANDS: [(&str, &str); 32] = [
     ("record [screen|part]", "make a film of the screen, or of a part that you choose; once more ends it"),
     ("color", "copy the color of a point on the screen"),
     ("canvas", "the map of the canvas, or put it away"),
+    ("keys", "what every key does: type to search"),
     ("choose [TITLE]", "a list of the lines that it reads; prints the one you choose: ls | oblong choose File"),
     ("share", "the same for xdg-desktop-portal-wlr, which asks what a program may see of the screen"),
     ("set 'SETTINGS'", "change settings until the config is read again: set 'bar height=40'"),
@@ -114,6 +115,7 @@ pub enum Request {
     Network,
     Bluetooth,
     Clipboard,
+    Keys,
     Screenshot(Of, Duration),
     /// Of a part that is chosen first; None: end it, or of the monitor.
     Record(Option<Of>),
@@ -157,6 +159,7 @@ impl Request {
             ("network", "") => Self::Network,
             ("bluetooth", "") => Self::Bluetooth,
             ("clipboard", "") => Self::Clipboard,
+            ("keys", "") => Self::Keys,
             ("screenshot", words) => {
                 let mut words: Vec<_> = words.split_whitespace().collect();
                 let after = words.last().and_then(|w| time(w));

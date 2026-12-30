@@ -319,6 +319,7 @@ impl Shell {
     pub fn news(&mut self, news: News) {
         match news {
             News::Described(_) => (),
+            News::Binds(all) => self.keys_are(all),
             News::Accent(c) => {
                 if std::mem::replace(&mut self.accent, c) != c {
                     self.redraw();
@@ -338,6 +339,7 @@ impl Shell {
                     self.uwc.send("get focus-color");
                     // (It is gone when uwc has read its config again. An older uwc does not know it, and says no.)
                     self.uwc.send(FROZEN);
+                    self.ask_keys();
                 }
                 match (new.mod_held == Some(true), self.held) {
                     (true, None) => self.held = Some(Instant::now()),
@@ -375,6 +377,9 @@ impl Shell {
         }
         if let Err(e) = crate::pam::service() {
             self.say(format!("the screen cannot be locked: {e}"));
+        }
+        if uwc.protocol >= 4 {
+            self.greet_with_keys(&uwc.selmon);
         }
     }
 
@@ -417,6 +422,7 @@ impl Shell {
             Request::Lock => self.lock(),
             Request::Power => self.toggle_power(&self.state.selmon.clone()),
             Request::Clipboard => self.toggle_clipboard(&self.state.selmon.clone())?,
+            Request::Keys => self.toggle_keys(&self.state.selmon.clone()),
             Request::Screenshot(of, after) => self.shoot_in(of, after)?,
             Request::Color => self.shoot(Of::Part, shots::For::Color)?,
             Request::Record(None) if self.recording() => self.stop_recording(),

@@ -96,6 +96,8 @@ def start(config="", before=lambda: None, screens=None):
     screens or poll(lambda: px(640, 400) == (0x40, 0x60, 0x40))
     if config is not None:
         write("config/oblong/config.kdl", config)
+    # (The list of the keys shows by itself the first time, and takes the keyboard.)
+    os.mkdir(DIR + "/state/oblong"), write("state/oblong/keys-shown", "")
     before()
     # (Without Xvfb's display, which a session does not have: a program has uwc's or none.)
     spawn([OBLONG], env={k: v for k, v in env.items() if k != "DISPLAY"})
@@ -442,7 +444,7 @@ def launcher():
     check("Escape", lambda: panels("launcher"), [])
     oblong("launcher"), oblong("launcher")
     stays("the key again puts it away", lambda: panels("launcher"), [])
-    check("only its own file was written", lambda: os.listdir(DIR + "/state/oblong"), ["launched"])
+    check("only its own file was written", lambda: sorted(os.listdir(DIR + "/state/oblong")), ["keys-shown", "launched"])
 
 
 def pactl(*args):
@@ -1571,6 +1573,34 @@ def config():
     check("only one runs", lambda: (second.returncode, "runs already" in second.stderr), (1, True))
 
 
+def keys():
+    """The list of the keys: by itself the first time, with what uwc has now, and what is typed finds."""
+    start(before=lambda: os.remove(DIR + "/state/oblong/keys-shown"))
+    state = lambda: json.loads(oblong("state").stdout)["list"]
+    rows = lambda: [r for r in (state() or {"rows": []})["rows"]]
+    press = lambda c, *with_: ([key(w, True) for w in with_], key(c, True), key(c, False), [key(w, False) for w in with_])
+    about = lambda: [r["about"] for r in rows() if "about" in r]
+    check("it shows by itself", lambda: state() and state()["title"], "Keys")
+    check("by what they are about", about, ["Programs", "Canvas", "Windows", "Tiling", "Tags", "System", "In the mode resize"])
+    check("wider than other lists", lambda: panels("list")[0]["width"], 540)
+    picture("keys")
+    check("the keyboard", lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
+    press(ESC)
+    check("away", lambda: (state(), os.path.exists(DIR + "/state/oblong/keys-shown")), (None, True))
+    oblong("keys")
+    check("the command", lambda: len(rows()) > 60)
+    poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
+    [press(c) for c in (24, 47, 18, 19, 47)]  # o v e r v
+    check("what is typed finds", lambda: [(r.get("about") or r["text"], r.get("right")) for r in rows()],
+          [("Canvas", None), ("Toggle overview", "Super+O")])
+    write("uwc.kdl", 'options { view-ms 0; }\nbinds defaults=true { Mod+O title="Overview of all" { toggle-overview; }\nMod+D title="Overview by oblong" { spawn "oblong" "canvas"; } }\n')
+    check("another config of uwc", lambda: [r.get("about") or r["text"] for r in rows()], ["oblong", "Overview by oblong", "Canvas", "Overview of all"])
+    press(28)
+    check("Enter closes it", state, None)
+    oblong("keys"), oblong("keys")
+    check("the same command, too", state, None)
+
+
 def replaced():
     """It starts with a mistake in your config, and its program is replaced while it runs, as an update does."""
     global OBLONG
@@ -1700,7 +1730,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, greet, idle, power, again, config, replaced, settings, scale]
+ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, greet, idle, power, again, config, keys, replaced, settings, scale]
 
 
 def one(name):

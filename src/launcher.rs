@@ -10,13 +10,14 @@ use crate::ipc::Request;
 use crate::keys::{key, step, Key};
 
 /// Commands of oblong that can be found too: what they are called, other words for it, and the command.
-const OWN: [(&str, &str, &str); 18] = [
+const OWN: [(&str, &str, &str); 19] = [
     ("Lock the screen", "", "lock"),
     ("Power menu", "shut down restart reboot log out off", "power"),
     ("Volume, brightness and more", "controls sound speakers microphone", "controls"),
     ("Network", "wi-fi wifi wireless internet vpn", "network"),
     ("Bluetooth", "headphones devices pair", "bluetooth"),
     ("Clipboard", "copied history paste", "clipboard"),
+    ("Keys", "shortcuts binds hotkeys help keyboard", "keys"),
     ("Screenshot", "picture of a part or a window", "screenshot"),
     ("Screenshot of the screen", "picture monitor", "screenshot screen"),
     ("Record the screen", "video film stop recording", "record"),

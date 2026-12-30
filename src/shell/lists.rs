@@ -10,6 +10,7 @@ use crate::ipc::Choice;
 use crate::list::{Row, View};
 use crate::network::{self, Is, Lock, Net, Network};
 use crate::tray::{self, Item, Tray};
+use crate::uwc::Bind;
 
 /// What was done to an item in the bar.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -21,6 +22,8 @@ pub enum Click {
 
 /// So long nobody typed, when Enter is to be the answer to what came by itself.
 const STILL: Duration = Duration::from_secs(1);
+/// So long the keys stay: they are there to be read.
+const READING: Duration = Duration::from_secs(180);
 
 /// Which list.
 #[derive(Clone, PartialEq)]
@@ -38,13 +41,14 @@ enum What {
     Bluetooth,
     /// What was typed: only what matches shows.
     Clipboard(String),
+    Keys(String),
     Choice(String),
 }
 
 impl What {
     fn typed(&self) -> Option<&String> {
         match self {
-            Self::Clipboard(t) | Self::Choice(t) => Some(t),
+            Self::Clipboard(t) | Self::Keys(t) | Self::Choice(t) => Some(t),
             _ => None,
         }
     }
@@ -63,13 +67,18 @@ enum Act {
     Nothing,
     Item(Item),
     Back,
-    Entry { id: i32, more: bool },
+    Entry {
+        id: i32,
+        more: bool,
+    },
     Wifi(bool),
     Net(Box<Net>),
     Power(bool),
     Device(Box<Device>),
     Clip(Arc<Clip>),
     Line(usize),
+    /// (There is nothing to do with it.)
+    Key(String),
 }
 
 impl Act {
@@ -82,6 +91,7 @@ impl Act {
             (Self::Device(a), Self::Device(b)) => a.path() == b.path(),
             (Self::Clip(a), Self::Clip(b)) => Arc::ptr_eq(a, b),
             (Self::Line(a), Self::Line(b)) => a == b,
+            (Self::Key(a), Self::Key(b)) => a == b,
             _ => std::mem::discriminant(self) == std::mem::discriminant(other),
         }
     }
@@ -126,6 +136,7 @@ pub struct Lists {
     /// What a device that pairs wants to know.
     asked: Option<Asked>,
     choice: Option<Waits>,
+    keys: Vec<Bind>,
     /// What a program was last allowed to see.
     shared: String,
     /// Whether the two know that somebody looks.
@@ -136,6 +147,42 @@ impl Lists {
     pub fn items(&self) -> impl Iterator<Item = &Item> {
         self.items.iter().filter(|i| !i.hidden)
     }
+}
+
+/// The keys that fit what was typed, by what they are about.
+fn key_rows(all: &[Bind], typed: &str) -> Vec<Row> {
+    let about = |b: &Bind| match &b.mode {
+        Some(m) => format!("In the mode {m}"),
+        None if ["spawn oblong ", "spawn-sh oblong "].iter().any(|o| b.action.starts_with(o)) => "oblong".into(),
+        None => b.group.clone(),
+    };
+    let mut groups: Vec<String> =
+        ["Programs", "oblong", "Canvas", "Windows", "Tiling", "Tags"].map(String::from).into();
+    for b in all {
+        if !groups.contains(&about(b)) {
+            groups.push(about(b));
+        }
+    }
+    let typed = typed.to_lowercase();
+    let mut rows = Vec::new();
+    for g in groups {
+        let fits = |b: &&Bind| {
+            let text = format!("{} {} {g}", b.what, b.keys).to_lowercase();
+            about(b) == g && typed.split_whitespace().all(|w| text.contains(w))
+        };
+        let mut found = all.iter().filter(fits).peekable();
+        if found.peek().is_some() {
+            rows.push(Row { text: g.clone(), ..Row::line() });
+            rows.extend(found.map(|b| Row { right: b.keys.clone(), ..Row::new(first_large(&b.what)) }));
+        }
+    }
+    rows
+}
+
+/// "view back" is "View back".
+fn first_large(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
 fn mark(text: impl Into<String>, on: bool, right: String) -> Row {
@@ -220,6 +267,32 @@ impl Shell {
         }
         self.toggle_list(What::Clipboard(String::new()), output);
         Ok(())
+    }
+
+    pub(super) fn toggle_keys(&mut self, output: &str) {
+        self.toggle_list(What::Keys(String::new()), output);
+        self.ask_keys();
+    }
+
+    /// (Also when uwc has read its config again.)
+    pub(super) fn ask_keys(&mut self) {
+        if self.lists.open.as_ref().is_some_and(|l| matches!(l.what, What::Keys(_))) {
+            self.uwc.send("binds");
+        }
+    }
+
+    pub(super) fn keys_are(&mut self, all: Vec<Bind>) {
+        self.lists.keys = all;
+        self.dirty(Kind::List);
+    }
+
+    /// The very first time: whoever has just installed this cannot know any key.
+    pub(super) fn greet_with_keys(&mut self, output: &str) {
+        let file = apps::dir("XDG_STATE_HOME", ".local/state").map(|d| d.join("oblong/keys-shown"));
+        if let Some(f) = file.filter(|f| !f.exists()) {
+            apps::write(&f, "");
+            self.list(What::Keys(String::new()), output, None);
+        }
     }
 
     pub(super) fn choose(&mut self, of: Choice, to: &UnixStream) -> Result<(), String> {
@@ -415,6 +488,13 @@ impl Shell {
                 all.extend(self.clips.matching(typed).map(|c| (row(c), Act::Clip(c.clone()))));
                 "Clipboard".into()
             }
+            What::Keys(typed) => {
+                all.extend(key_rows(&self.lists.keys, typed).into_iter().map(|r| {
+                    let act = if r.line { Act::Nothing } else { Act::Key(format!("{} {}", r.right, r.text)) };
+                    (r, act)
+                }));
+                "Keys".into()
+            }
             What::Choice(typed) => {
                 let Some(c) = &self.lists.choice else { return (String::new(), all) };
                 let typed = typed.to_lowercase();
@@ -442,7 +522,10 @@ impl Shell {
                 What::Clipboard(ref t) if rows.is_empty() && t.is_empty() => {
                     Some(("nothing was copied yet".into(), false))
                 }
-                What::Clipboard(_) | What::Choice(_) if rows.is_empty() => Some(("nothing like that".into(), false)),
+                What::Keys(_) if self.lists.keys.is_empty() => Some(("one moment".into(), false)),
+                What::Clipboard(_) | What::Keys(_) | What::Choice(_) if rows.is_empty() => {
+                    Some(("nothing like that".into(), false))
+                }
                 What::Bluetooth if rows.len() == 1 && self.lists.blue.as_ref().is_some_and(|b| b.on) => {
                     Some(("looking for devices".into(), false))
                 }
@@ -466,10 +549,12 @@ impl Shell {
             Act::Device(ref d) if d.known => "Delete: forget it",
             Act::Item(ref i) if i.has_menu() => "Right: its menu",
             Act::Clip(_) => "Delete: forget it, with Shift: all",
+            Act::Key(_) => "Escape: away with it",
             _ => "",
         };
         let typed = l.what.typed().cloned();
-        let view = View { title, typed, hint: hint.into(), rows, note, entry };
+        let wide = matches!(l.what, What::Keys(_));
+        let view = View { title, typed, hint: hint.into(), rows, note, wide, entry };
         // (Not on the switch, so that Enter does not turn it off, and not on the way back.)
         if !l.moved {
             let first =
@@ -492,7 +577,8 @@ impl Shell {
 
     /// The panel, if there should be one.
     pub(super) fn list_panel(&mut self, now: Instant, wake: &mut Wake) -> Option<(String, Place)> {
-        let timeout = self.config.lists.timeout;
+        let reads = self.lists.open.as_ref().is_some_and(|l| matches!(l.what, What::Keys(_)));
+        let timeout = self.config.lists.timeout.max(if reads { READING } else { Duration::ZERO });
         let gone = |l: &Listing| now >= l.used + timeout || self.state.monitor(&l.output).is_none();
         if self.lists.open.as_ref().is_some_and(gone) {
             self.close_list();
@@ -597,7 +683,7 @@ impl Shell {
         }
         let typing = l.what.typed().is_some();
         let k = key(e.keysym, held, typing);
-        if let (What::Clipboard(typed) | What::Choice(typed), None) = (&mut l.what, k) {
+        if let (What::Clipboard(typed) | What::Keys(typed) | What::Choice(typed), None) = (&mut l.what, k) {
             let was = typed.clone();
             match e.keysym {
                 Keysym::BackSpace => drop(typed.pop()),
@@ -712,6 +798,7 @@ impl Shell {
                 self.copy_again(&c);
             }
             _ if more => (),
+            Act::Key(_) => self.close_list(),
             Act::Line(i) => {
                 // (It came by itself, and what was done just then was meant for something else.)
                 if self.lists.choice.as_ref().is_some_and(|c| !c.of.shares.is_empty() && c.since.elapsed() < STILL) {
@@ -796,10 +883,42 @@ impl Shell {
         let Some((view, _)) = self.listing() else { return serde_json::Value::Null };
         let l = self.lists.open.as_ref();
         let row = |r: &Row| match r.line {
-            true => serde_json::Value::Null,
+            true if r.text.is_empty() => serde_json::Value::Null,
+            true => serde_json::json!({ "about": r.text }),
             false => serde_json::json!({ "text": r.text, "right": r.right, "on": r.mark, "dim": r.dim }),
         };
         serde_json::json!({ "title": view.title, "rows": view.rows.iter().map(row).collect::<Vec<_>>(),
             "at": l.filter(|l| l.chosen != Act::Nothing).map(|l| l.at), "note": view.note.map(|n| n.0), "letters": view.entry.map(|e| e.0.typed) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_by_what_they_are_about() {
+        let bind = |mode: Option<&str>, keys: &str, what: &str, group: &str, action: &str| Bind {
+            mode: mode.map(String::from),
+            keys: keys.into(),
+            what: what.into(),
+            group: group.into(),
+            action: action.into(),
+        };
+        let all = [
+            bind(None, "Super+1-9", "view tag 1-9", "Tags", "view-tag 1"),
+            bind(None, "Super+D", "Applications", "Programs", "spawn oblong launcher"),
+            bind(None, "Super+Q", "close window", "Windows", "close-window"),
+            bind(None, "Super+Shift+Q", "quit", "System", "quit"),
+            bind(Some("resize"), "H", "resize window left", "Windows", "resize-window left"),
+        ];
+        let rows = |typed| {
+            let text = |r: Row| if r.line { format!("[{}]", r.text) } else { format!("{}: {}", r.right, r.text) };
+            key_rows(&all, typed).into_iter().map(text).collect::<Vec<_>>()
+        };
+        assert_eq!(rows("")[..4], ["[oblong]", "Super+D: Applications", "[Windows]", "Super+Q: Close window"]);
+        assert_eq!(rows("")[8..], ["[In the mode resize]", "H: Resize window left"]);
+        assert_eq!(rows("SHIFT q"), ["[System]", "Super+Shift+Q: Quit"]);
+        assert_eq!((rows("tags").len(), rows("no such").len()), (2, 0));
     }
 }
