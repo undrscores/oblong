@@ -230,6 +230,9 @@ impl Manager {
         println!("connect {name}");
         Ok(activate(s, &connection, name, kind, Goes::Well).await)
     }
+    fn get_permissions(&self) -> HashMap<String, String> {
+        [("org.freedesktop.NetworkManager.settings.modify.system".to_string(), "auth".to_string())].into()
+    }
     async fn add_and_activate_connection(
         &self,
         settings: HashMap<String, Props>,
@@ -240,6 +243,10 @@ impl Manager {
         let ssid = s.interface::<_, Point>(&point).await?.get().await.ssid;
         let password =
             settings.get("802-11-wireless-security").and_then(|p| p.get("psk")?.downcast_ref::<String>().ok());
+        // (Not allowed to save it for everybody: it has to say whose it is.)
+        if settings.get("connection").is_none_or(|c| !c.contains_key("permissions")) {
+            return Err(fdo::Error::AccessDenied("for everybody".into()));
+        }
         println!("new {ssid} {}", password.as_deref().unwrap_or("-"));
         let saved = format!("{ROOT}/Settings/{}", LAST.fetch_add(1, Relaxed));
         s.at(saved.as_str(), Saved { name: ssid.into(), kind: "802-11-wireless" }).await?;

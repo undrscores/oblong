@@ -370,11 +370,13 @@ fn draw_card(p: &mut Paper, n: &Note, card: &Card, c: &Config, uwc: Rgba, on: Op
         p.outline(r, 1.0, color(Color::Dim));
     }
     for (r, _, label) in &card.buttons {
-        if on.is_some_and(|at| r.has(at)) {
+        let on = on.is_some_and(|at| r.has(at));
+        if on {
             p.fill(*r, color(Color::Accent));
         }
         p.outline(*r, 1.0, color(Color::Dim));
-        p.text(label, Rect::new(r.x + c.padding, r.y, r.w - 2.0 * c.padding, r.h), font, color(Color::Text));
+        let look = if on { c.colors.on(Color::Accent, uwc) } else { color(Color::Text) };
+        p.text(label, Rect::new(r.x + c.padding, r.y, r.w - 2.0 * c.padding, r.h), font, look);
     }
 }
 

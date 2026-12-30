@@ -139,6 +139,8 @@ testers.runNixOSTest {
     row("Home", ".on")
     oblong(bar % "Home")
     machine.succeed("nmcli -g GENERAL.STATE device show wlan0 | grep -w 100")
+    # (She may not save it for everybody, and was not asked for her password either.)
+    machine.succeed("nmcli -g connection.permissions connection show Home | grep alice")
     choose("Without address")
     machine.send_key("ret")
     answer("battery staple")

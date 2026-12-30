@@ -137,9 +137,24 @@ fn asked(bus: &Connection, call: &Message) -> Option<Asked> {
     let own = users.contains(&me);
     let user = pam::name_of(if own { me } else { *users.first()? }).ok()?;
     let pid = ["polkit.subject-pid", "polkit.caller-pid"].iter().find_map(|k| details.get(*k)?.parse::<u32>().ok());
-    let program = pid.and_then(|p| std::fs::read_to_string(format!("/proc/{p}/comm")).ok()).unwrap_or_default();
-    let program = program.trim().into();
+    let program = pid.map_or(String::new(), |p| {
+        let read = |what| std::fs::read_to_string(format!("/proc/{p}/{what}")).unwrap_or_default();
+        called(&read("comm"), &read("cmdline"))
+    });
     Some(Asked { cookie, message, action, program, user, own, bus: bus.clone(), call: call.clone() })
+}
+
+/// The name of a program. NixOS starts many from a wrapper, and then the kernel knows `.name-wrapped`, or the first 15
+/// letters of that; how it was started has all of it.
+fn called(comm: &str, line: &str) -> String {
+    let comm = comm.trim();
+    if !comm.starts_with('.') {
+        return comm.into();
+    }
+    let first = line.split('\0').next().unwrap_or_default().rsplit('/').next().unwrap_or_default();
+    let name = if first.is_empty() { comm } else { first };
+    let name = name.trim_start_matches('.');
+    name.strip_suffix("-wrapped").unwrap_or(name).into()
 }
 
 /// Where the helper is that may ask PAM about anybody.
@@ -254,6 +269,14 @@ fn unescape(s: &str) -> String {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn names_of_programs() {
+        assert_eq!(called("nm-applet\n", "/usr/bin/nm-applet\0--indicator\0"), "nm-applet");
+        assert_eq!(called(".oblong-wrapped\n", "/nix/store/x-oblong/bin/oblong\0"), "oblong");
+        assert_eq!(called(".telegram-deskt\n", "/nix/store/x/bin/.telegram-desktop-wrapped\0-a\0"), "telegram-desktop");
+        assert_eq!(called(".x-wrapped\n", ""), "x");
+    }
 
     #[test]
     fn the_words_of_the_helper() {

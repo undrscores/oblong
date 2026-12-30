@@ -289,7 +289,11 @@ pub fn draw(
         if let Some(b) = c.background.or(hover.then_some(Color::Line)) {
             p.fill(at, color(b));
         }
-        p.text(&c.text, Rect::new(at.x + c.padding, at.y, at.w - 2.0 * c.padding, at.h), c.size, color(c.color));
+        let look = match (c.color, c.background) {
+            (Color::Text | Color::Dim, Some(b)) => config.colors.on(b, uwc),
+            (c, _) => color(c),
+        };
+        p.text(&c.text, Rect::new(at.x + c.padding, at.y, at.w - 2.0 * c.padding, at.h), c.size, look);
     }
 }
 

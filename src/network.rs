@@ -375,6 +375,18 @@ fn act(s: &Service, d: Do, to: &Sender<Event>) {
     }
 }
 
+/// A network is for everybody who uses the computer, if you may decide that without a password of your own (on NixOS: in
+/// the group `networkmanager`). If not, it is for you alone, which is what this says in NetworkManager's words.
+fn only_mine(s: &Service) -> Option<String> {
+    let answer = s.call(ROOT, NM, "GetPermissions", &()).ok()?;
+    let may = answer.body().deserialize::<HashMap<String, String>>().ok()?;
+    if may.get("org.freedesktop.NetworkManager.settings.modify.system").is_none_or(|m| m == "yes") {
+        return None;
+    }
+    let me = crate::pam::name_of(crate::pam::me()).ok()?.into_string().ok()?;
+    Some(format!("user:{me}:"))
+}
+
 /// The error, and whether it was likely the password.
 fn connect(s: &Service, net: &Net, typed: Option<&Secret>) -> Result<(), (String, bool)> {
     let failed = |e: zbus::Error| (plain(&e), false);
@@ -388,6 +400,9 @@ fn connect(s: &Service, net: &Net, typed: Option<&Secret>) -> Result<(), (String
             let _ = s.call(old, SETTINGS, "Delete", &());
         }
         let mut settings: HashMap<&str, HashMap<&str, Value>> = HashMap::new();
+        if let Some(me) = only_mine(s) {
+            settings.insert("connection", HashMap::from([("permissions", Value::from(vec![me]))]));
+        }
         if let (Some(t), Kind::Wifi { lock, .. }) = (typed, &net.kind) {
             let how = if *lock == Lock::Sae { "sae" } else { "wpa-psk" };
             let password = t.text();

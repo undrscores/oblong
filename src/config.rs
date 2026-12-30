@@ -47,6 +47,25 @@ impl Colors {
             Color::Line => self.line,
         }
     }
+
+    /// For text on something of this color: that of text, or the background's where that reads better. (The accent is
+    /// anything: it comes from uwc's config.)
+    pub fn on(&self, ground: Color, uwc: Rgba) -> Rgba {
+        let light = |c: Rgba| {
+            let part = |v: u8| (v as f32 / 255.0).powf(2.2);
+            0.2126 * part(c[0]) + 0.7152 * part(c[1]) + 0.0722 * part(c[2]) + 0.05
+        };
+        let ground = light(self.get(ground, uwc));
+        let reads = |c: Rgba| (light(c) / ground).max(ground / light(c));
+        // (It has to be clearly better: text that is dark here and light there is restless.)
+        let [r, g, b, _] = self.background;
+        let other = [r, g, b, 255];
+        if reads(other) > 1.2 * reads(self.text) {
+            other
+        } else {
+            self.text
+        }
+    }
 }
 
 /// How one part looks, where that differs from the rest.
@@ -976,6 +995,17 @@ mod tests {
         assert_eq!(gpu.look.color, Some(Color::Rgba([0x88, 0xaa, 0xff, 255])));
         // More about it later, without its command.
         assert_eq!(c.with(r#"bar { custom "gpu" size=20; }"#).unwrap().bar.items["gpu"].look.size, Some(20.0));
+    }
+
+    #[test]
+    fn text_can_be_read_on_any_accent() {
+        let on = |text: &str, uwc| Config::default().with(text).unwrap().colors.on(Color::Accent, uwc);
+        let (text, black) = ([0xb8, 0xb8, 0xb8, 255], [0, 0, 0, 255]);
+        assert_eq!(on("", [0, 0x55, 0x77, 255]), text, "uwc's own");
+        assert_eq!(on("", [0x7a, 0xa2, 0xf7, 255]), black);
+        assert_eq!(on("colors { accent \"#ff8800\"; }", text), black);
+        let light = "colors { background \"#f0f0f0c0\"; text \"#202020\"; accent \"#005577\"; }";
+        assert_eq!(on(light, text), [0xf0, 0xf0, 0xf0, 255], "and not see-through as what it is of");
     }
 
     #[test]

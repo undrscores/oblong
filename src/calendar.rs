@@ -40,17 +40,17 @@ pub fn draw(p: &mut Paper, month: Date, today: Date, c: &Config, uwc: Rgba, size
     let ((w, h), edge) = (cell(c), c.border.ceil() + (c.padding / 2.0).round());
     let numbers = usize::from(c.calendar.week_numbers);
     let place = |x: usize, y: usize| Rect::new(edge + x as f32 * w, edge + y as f32 * h, w, h);
-    let middle = |p: &mut Paper, text: &str, r: Rect, of: Color| {
+    let middle = |p: &mut Paper, text: &str, r: Rect, of: Rgba| {
         let wide = p.width(text, c.font_size);
-        p.text(text, Rect { x: (r.x + (r.w - wide) / 2.0).round(), w: wide + 1.0, ..r }, c.font_size, color(of));
+        p.text(text, Rect { x: (r.x + (r.w - wide) / 2.0).round(), w: wide + 1.0, ..r }, c.font_size, of);
     };
     let title = Rect { w: size.w - 2.0 * edge, ..place(0, 0) };
-    middle(p, &month.strftime("%B %Y").to_string(), title, Color::Text);
+    middle(p, &month.strftime("%B %Y").to_string(), title, color(Color::Text));
     let first = c.calendar.first_day;
     for (i, day) in first.cycle_forward().take(7).enumerate() {
         // (Any day of that name.)
         let name = begin(month, day).strftime("%a").to_string();
-        middle(p, &name.chars().take(2).collect::<String>(), place(i + numbers, 1), Color::Dim);
+        middle(p, &name.chars().take(2).collect::<String>(), place(i + numbers, 1), color(Color::Dim));
     }
     let start = begin(month, first);
     for i in 0..WEEKS * 7 {
@@ -60,13 +60,17 @@ pub fn draw(p: &mut Paper, month: Date, today: Date, c: &Config, uwc: Rgba, size
             // The number is that of the week's Thursday.
             let thursday = first.cycle_forward().position(|d| d == Weekday::Thursday).unwrap_or(0) as i64;
             let week = day.checked_add(thursday.days()).unwrap_or(day).iso_week_date().week();
-            middle(p, &week.to_string(), place(0, i / 7 + 2), Color::Dim);
+            middle(p, &week.to_string(), place(0, i / 7 + 2), color(Color::Dim));
         }
         if day == today {
             p.fill(r, color(Color::Accent));
         }
-        let ours = day.month() == month.month() || day == today;
-        middle(p, &day.day().to_string(), r, if ours { Color::Text } else { Color::Dim });
+        let look = match day.month() == month.month() {
+            _ if day == today => c.colors.on(Color::Accent, uwc),
+            true => color(Color::Text),
+            false => color(Color::Dim),
+        };
+        middle(p, &day.day().to_string(), r, look);
     }
 }
 

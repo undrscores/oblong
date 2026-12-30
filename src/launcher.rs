@@ -255,12 +255,13 @@ impl Launcher {
             }
             let inside = Rect::new(r.x + pad, r.y, r.w - 2.0 * pad, r.h);
             let wide = p.width(name, font).min(inside.w);
-            p.text(name, Rect { w: wide, ..inside }, font, color(Color::Text));
+            let chosen = c.colors.on(Color::Accent, uwc);
+            p.text(name, Rect { w: wide, ..inside }, font, if n == self.at { chosen } else { color(Color::Text) });
             // What it is, on the right, if there is room for all of it.
             let about = p.width(what, font);
             if wide + 2.0 * pad + about <= inside.w && what != name {
-                let quiet = if n == self.at { Color::Text } else { Color::Dim };
-                p.text(what, Rect { x: inside.x + inside.w - about, w: about, ..inside }, font, color(quiet));
+                let quiet = if n == self.at { chosen } else { color(Color::Dim) };
+                p.text(what, Rect { x: inside.x + inside.w - about, w: about, ..inside }, font, quiet);
             }
         }
         if self.len() == 0 {

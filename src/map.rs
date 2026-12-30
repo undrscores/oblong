@@ -267,7 +267,7 @@ pub fn draw(p: &mut Paper, s: &State, m: &Monitor, c: &Config, uwc: Rgba, size: 
         let w = (p.width(&label, size) + 8.0).min(r.w);
         let ground = if t.active { Color::Accent } else { Color::Background };
         p.fill(Rect::new(r.x + line, r.y + line, w, size * 1.4).cut(r), color(ground));
-        p.text(&label, Rect::new(r.x + line + 4.0, r.y + line, w - 8.0, size * 1.4), size, color(Color::Text));
+        p.text(&label, Rect::new(r.x + line + 4.0, r.y + line, w - 8.0, size * 1.4), size, c.colors.on(ground, uwc));
     }
     if let Some(name) = look.naming {
         let r = Rect::new(PAD, PAD, size.0 - 2.0 * PAD, font * 1.4 + 2.0 * c.padding);
