@@ -168,4 +168,13 @@ fn check_names(r: &mut Report, bus: &Connection) {
         Some(other) => r.say(Is::Less, "notifications", &format!("{other} shows them, so oblong does not")),
         None => r.say(Is::Less, "notifications", "nobody shows them: oblong does not run"),
     }
+    // (Through these a program in a sandbox, a browser or OBS sees the screen.)
+    let (portal, wlr) = ("org.freedesktop.portal.Desktop", "org.freedesktop.impl.portal.desktop.wlr");
+    match (there(bus, portal), there(bus, wlr)) {
+        (true, true) => r.say(Is::Good, "sharing", "xdg-desktop-portal with xdg-desktop-portal-wlr"),
+        (true, false) => {
+            r.say(Is::Less, "sharing", "no xdg-desktop-portal-wlr: browsers and OBS cannot share the screen");
+        }
+        _ => r.say(Is::Less, "sharing", "no xdg-desktop-portal: browsers and OBS cannot share the screen"),
+    }
 }

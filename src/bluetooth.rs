@@ -9,7 +9,7 @@ use zbus::message::Type;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
 use zbus::Message;
 
-use crate::network::Is;
+use crate::network::{soon, together, Is};
 use crate::objects::{get, plain, Objects, Service};
 
 const BLUEZ: &str = "org.bluez";
@@ -143,34 +143,37 @@ fn adapter(o: &Objects) -> Option<String> {
 }
 
 fn serve(s: &Service, work: &mpsc::Receiver<Job>, to: &Sender<Event>) {
-    let (mut looking, mut searching, mut agent, mut said) = (false, false, false, None);
+    let (mut looking, mut searching, mut said) = (false, false, None);
+    // The BlueZ that knows us.
+    let mut knows: Option<String> = None;
     let mut next = Some(Job::Changed);
     loop {
-        let mut changed = false;
+        let until = together();
         while let Some(job) = next {
             match job {
-                Job::Changed => changed = true,
-                Job::Do(Do::Look(on)) => (looking, changed) = (on, true),
+                Job::Changed => (),
+                Job::Do(Do::Look(on)) => looking = on,
                 Job::Do(d) => {
                     let (s, to) = (s.clone(), to.clone());
                     std::thread::spawn(move || act(&s, d, &to));
                 }
             }
-            if changed {
-                std::thread::sleep(Duration::from_millis(80));
-            }
-            next = work.try_recv().ok();
+            next = soon(work, until);
         }
         let runs = s.runs();
-        let objects = runs.then(|| s.objects().ok()).flatten();
-        if runs && !agent {
+        if knows.is_some() && knows != runs {
+            // It ended, or is another one now: nobody waits for an answer, and it does not search.
+            (knows, searching) = (None, false);
+            let _ = to.send(Event::Never);
+        }
+        let objects = runs.as_ref().and_then(|_| s.objects().ok());
+        if runs.is_some() && knows.is_none() {
             // Who is asked when a device pairs.
             let ours = ObjectPath::try_from(OURS).expect("a path");
             let manager = |method, body: &_| s.call("/org/bluez", "org.bluez.AgentManager1", method, body);
-            agent = manager("RegisterAgent", &(&ours, "KeyboardDisplay")).is_ok();
+            knows = runs.filter(|_| manager("RegisterAgent", &(&ours, "KeyboardDisplay")).is_ok());
             let _ = s.call("/org/bluez", "org.bluez.AgentManager1", "RequestDefaultAgent", &(&ours,));
         }
-        agent &= runs;
         let state = objects.as_ref().and_then(read);
         // It looks for new ones while somebody looks at them.
         let search = looking && state.as_ref().is_some_and(|s| s.on);
@@ -241,11 +244,23 @@ fn act(s: &Service, d: Do, to: &Sender<Event>) {
 
 fn connect(s: &Service, d: &Device) -> zbus::Result<()> {
     if !d.known {
-        s.call(&d.path, DEVICE, "Pair", &())?;
+        match s.call(&d.path, DEVICE, "Pair", &()) {
+            // (It did that by itself while the list was open.)
+            Err(zbus::Error::MethodError(name, ..)) if name == "org.bluez.Error.AlreadyExists" => (),
+            paired => drop(paired?),
+        }
         // Then it may connect by itself from now on: a trackpad, a headset.
         s.set(&d.path, DEVICE, "Trusted", Value::from(true))?;
     }
-    s.call(&d.path, DEVICE, "Connect", &()).map(drop)
+    let connect = || s.call(&d.path, DEVICE, "Connect", &()).map(drop);
+    match connect() {
+        // (Some need a moment after pairing.)
+        Err(zbus::Error::MethodError(..)) if !d.known => {
+            std::thread::sleep(Duration::from_secs(1));
+            connect()
+        }
+        done => done,
+    }
 }
 
 /// BlueZ asks what a device wants.

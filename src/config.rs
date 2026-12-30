@@ -52,12 +52,8 @@ impl Colors {
     /// For text on something of this color: that of text, or the background's where that reads better. (The accent is
     /// anything: it comes from uwc's config.)
     pub fn on(&self, ground: Color, uwc: Rgba) -> Rgba {
-        let light = |c: Rgba| {
-            let part = |v: u8| (v as f32 / 255.0).powf(2.2);
-            0.2126 * part(c[0]) + 0.7152 * part(c[1]) + 0.0722 * part(c[2]) + 0.05
-        };
-        let ground = light(self.get(ground, uwc));
-        let reads = |c: Rgba| (light(c) / ground).max(ground / light(c));
+        let ground = self.get(ground, uwc);
+        let reads = |c: Rgba| contrast(c, ground);
         // (It has to be clearly better: text that is dark here and light there is restless.)
         let [r, g, b, _] = self.background;
         let other = [r, g, b, 255];
@@ -67,6 +63,16 @@ impl Colors {
             self.text
         }
     }
+}
+
+/// How well one color can be told from another: 1 not at all, 21 is black on white. (As in the guidelines for the web,
+/// which want 4.5 for text and 3 for large text.)
+fn contrast(a: Rgba, b: Rgba) -> f32 {
+    let light = |c: Rgba| {
+        let part = |v: u8| (v as f32 / 255.0).powf(2.2);
+        0.2126 * part(c[0]) + 0.7152 * part(c[1]) + 0.0722 * part(c[2]) + 0.05
+    };
+    (light(a) / light(b)).max(light(b) / light(a))
 }
 
 /// How one part looks, where that differs from the rest.
@@ -324,9 +330,9 @@ impl Default for Config {
             colors: Colors {
                 background: [0, 0, 0, 255],
                 text: [0xb8, 0xb8, 0xb8, 255],
-                dim: [0x70, 0x70, 0x70, 255],
+                dim: [0x78, 0x78, 0x78, 255],
                 accent: None,
-                urgent: [0xb0, 0x3a, 0x3a, 255],
+                urgent: [0xcc, 0x48, 0x48, 255],
                 line: [0x2c, 0x2c, 0x2c, 255],
             },
             font: "system".into(),
@@ -1033,6 +1039,20 @@ mod tests {
         assert_eq!(gpu.look.color, Some(Color::Rgba([0x88, 0xaa, 0xff, 255])));
         // More about it later, without its command.
         assert_eq!(c.with(r#"bar { custom "gpu" size=20; }"#).unwrap().bar.items["gpu"].look.size, Some(20.0));
+    }
+
+    #[test]
+    fn the_colors_it_comes_with_can_be_read() {
+        let c = Config::default().colors;
+        assert!((contrast([0; 4], [255; 4]) - 21.0).abs() < 0.01);
+        for (what, color) in [("text", c.text), ("dim", c.dim), ("urgent", c.urgent)] {
+            assert!(contrast(color, c.background) >= 4.5, "{what}: {}", contrast(color, c.background));
+        }
+        // On what is chosen or urgent.
+        let uwc = [0, 0x55, 0x77, 255];
+        for ground in [Color::Accent, Color::Urgent] {
+            assert!(contrast(c.on(ground, uwc), c.get(ground, uwc)) >= 3.9, "{ground:?}");
+        }
     }
 
     #[test]

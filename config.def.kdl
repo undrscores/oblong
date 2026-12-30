@@ -7,9 +7,9 @@
 colors {                        // "#rgb", "#rrggbb" or "#rrggbbaa"
     background "#000000"        // black: an OLED monitor turns those pixels off
     text "#b8b8b8"
-    dim "#707070"               // what matters less
+    dim "#787878"               // what matters less
     accent "uwc"                // "uwc": the color of the focused window's border (focus-color in uwc's config)
-    urgent "#b03a3a"
+    urgent "#cc4848"
     line "#2c2c2c"              // borders, and what the pointer is on
 }
 

@@ -1,5 +1,6 @@
 //! Changes one setting in a config file, and nothing else in it: comments, order and spaces stay as somebody wrote them.
 
+use std::io::Write;
 use std::path::Path;
 
 use crate::kdl::{self, Node};
@@ -238,7 +239,10 @@ pub fn write(file: &Path, text: &str, check: impl FnOnce(&Path) -> Result<(), St
     }
     let real = std::fs::canonicalize(file).unwrap_or(file.into());
     let new = real.with_extension("kdl-new");
-    let done = std::fs::write(&new, text).map_err(wrong).and_then(|()| Ok(check(&new)?)).and_then(|()| {
+    // (On the disk before it takes the place of the old one: after a power cut there is one or the other, whole.)
+    let save =
+        || std::fs::File::create(&new).and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all()));
+    let done = save().map_err(wrong).and_then(|()| Ok(check(&new)?)).and_then(|()| {
         if let Ok(old) = std::fs::metadata(&real) {
             std::fs::set_permissions(&new, old.permissions()).map_err(wrong)?;
         }

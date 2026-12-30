@@ -178,7 +178,12 @@ enum Goes {
     /// It is not let in.
     Badly,
     NoAddress,
+    /// Its device is pulled out.
+    Pulled,
 }
+
+/// The tunnel wants a password that nobody saved.
+static BROKEN: AtomicBool = AtomicBool::new(false);
 
 async fn activate(s: &ObjectServer, saved: &str, name: String, kind: &'static str, goes: Goes) -> OwnedObjectPath {
     let at = format!("{ROOT}/ActiveConnection/{}", LAST.fetch_add(1, Relaxed));
@@ -198,7 +203,10 @@ async fn activate(s: &ObjectServer, saved: &str, name: String, kind: &'static st
             let Ok(a) = server.interface::<_, Active>(there.as_str()).await else { return };
             a.get_mut().await.state = if goes == Goes::Well { 2 } else { 4 };
             let _ = a.get().await.state_changed(a.signal_emitter()).await;
-            if goes != Goes::Well {
+            if goes == Goes::Pulled {
+                let _ = server.remove::<Wireless, _>(format!("{ROOT}/Devices/2")).await;
+                let _ = server.remove::<Device, _>(format!("{ROOT}/Devices/2")).await;
+            } else if goes != Goes::Well {
                 set_wifi(&server, "/", "/").await;
             }
         });
@@ -228,7 +236,8 @@ impl Manager {
         let Ok(c) = s.interface::<_, Saved>(&connection).await else { return Err(fdo::Error::Failed("no".into())) };
         let (name, kind) = (c.get().await.name.clone(), c.get().await.kind);
         println!("connect {name}");
-        Ok(activate(s, &connection, name, kind, Goes::Well).await)
+        let goes = if kind == "vpn" && BROKEN.load(Relaxed) { Goes::Badly } else { Goes::Well };
+        Ok(activate(s, &connection, name, kind, goes).await)
     }
     fn get_permissions(&self) -> HashMap<String, String> {
         [("org.freedesktop.NetworkManager.settings.modify.system".to_string(), "auth".to_string())].into()
@@ -253,6 +262,7 @@ impl Manager {
         let goes = match password.as_deref() {
             None | Some("correct horse") => Goes::Well,
             Some("lost") => Goes::NoAddress,
+            Some("gone") => Goes::Pulled,
             _ => Goes::Badly,
         };
         let a = activate(s, &saved, ssid.into(), "802-11-wireless", goes).await;
@@ -615,8 +625,20 @@ fn others() -> zbus::Result<(Connection, Connection)> {
 }
 
 fn main() -> zbus::Result<()> {
-    let _all = (tray("Radio")?, tray("Mail")?, network()?, bluetooth()?, others()?);
+    let _all = (tray("Radio")?, tray("Mail")?, network()?, others()?);
+    let mut blue = Some(bluetooth()?);
     println!("ready");
+    // What is to go wrong.
+    for line in std::io::stdin().lines().map_while(Result::ok) {
+        match line.as_str() {
+            "restart bluetooth" => {
+                drop(blue.take());
+                blue = Some(bluetooth()?);
+            }
+            "break vpn" => BROKEN.store(true, Relaxed),
+            _ => println!("what is {line}?"),
+        }
+    }
     loop {
         std::thread::park();
     }

@@ -75,11 +75,11 @@ impl Service {
         Ok(Self { bus, name, root })
     }
 
-    /// Whether it runs. (Asking it something could start it.)
-    pub fn runs(&self) -> bool {
+    /// Who it is on the bus while it runs: another one after it was started again. (Asking it something could start it.)
+    pub fn runs(&self) -> Option<String> {
         let answer =
-            self.bus.call_method(Some(DBUS), "/org/freedesktop/DBus", Some(DBUS), "NameHasOwner", &(self.name,));
-        answer.is_ok_and(|a| a.body().deserialize::<bool>().unwrap_or(false))
+            self.bus.call_method(Some(DBUS), "/org/freedesktop/DBus", Some(DBUS), "GetNameOwner", &(self.name,));
+        answer.ok()?.body().deserialize().ok()
     }
 
     pub fn objects(&self) -> zbus::Result<Objects> {

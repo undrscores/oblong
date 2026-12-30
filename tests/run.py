@@ -19,7 +19,7 @@ TIMEOUT = 15
 W, H = 1280, 800   # what uwc makes its window
 SUPER, ESC, K2 = 125, 1, 3   # evdev codes
 K3, TAB, I_, ENTER, H_, SHIFT, Z, X, ALT = 4, 15, 23, 28, 35, 42, 44, 45, 56
-BLACK, ACCENT, LINE, URGENT = (0, 0, 0), (0x00, 0x55, 0x77), (0x2c, 0x2c, 0x2c), (0xb0, 0x3a, 0x3a)
+BLACK, ACCENT, LINE, URGENT = (0, 0, 0), (0x00, 0x55, 0x77), (0x2c, 0x2c, 0x2c), (0xcc, 0x48, 0x48)
 
 DIR = env = ipc = lines = None
 started, failed = [], 0
@@ -568,20 +568,19 @@ def notes():
     inbox = lambda: panels("inbox")
     check("a click: the list", lambda: len(inbox()), 1)
     picture("inbox")
-    focus = lambda: subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
-    press = lambda *k: [subprocess.run(["xdotool", "key", n], env=env, check=True) for n in k]
-    focus()
+    press = lambda *codes: [(key(c, True), key(c, False)) for c in codes]
+    down, delete, d, c = 108, 111, 32, 46
     poll(lambda: "oblong-inbox" in str(uwc("state")["keyboard_focus"]))
-    press("Down", "Down")
+    press(down, down)
     # (The chosen one moves down.)
     send("Just now")
     check("one more meanwhile", lambda: summaries(False), ["Just now", "Copying more", "Battery", "Hello you"])
-    press("Delete")
+    press(delete)
     check("a key removes the last, as it was chosen", lambda: summaries(False), ["Just now", "Copying more", "Battery"])
     check("its program is told", lambda: f"NotificationClosed (uint32 {one}, uint32 2)" in signals())
-    press("d")
+    press(d)
     check("do not disturb", lambda: json.loads(oblong("state").stdout)["quiet"])
-    press("c")
+    press(c)
     check("all gone, and the list too", lambda: (all_(), inbox()), ([], []))
     send("Not now")
     check("quiet: straight to the list", lambda: (summaries(False), "quiet, 1 missed" in bar(), panels("notes")), (["Not now"], True, []))
@@ -640,7 +639,8 @@ def fakes():
         spawn(["dbus-daemon", "--session", "--nofork", f"--address={at}"])
         env[f"DBUS_{kind.upper()}_BUS_ADDRESS"] = at
         poll(lambda: os.path.exists(f"{DIR}/run/{kind}"))
-    spawn([os.path.dirname(OBLONG) + "/examples/fakes"], stdout=open(DIR + "/said", "w"))
+    global pretend
+    pretend = spawn([os.path.dirname(OBLONG) + "/examples/fakes"], stdout=open(DIR + "/said", "w"), stdin=subprocess.PIPE)
 
 
 def pulse(*sinks):
@@ -854,6 +854,10 @@ def lists():
         return p["x"] + p["width"] / 2, 28 + 1 + h + above + h / 2
 
     check("both programs are in the bar, by name", lambda: {"Radio", "Mail"} <= set(bar()))
+    r = subprocess.run([OBLONG, "doctor"], env=env, capture_output=True, text=True, timeout=TIMEOUT).stdout.splitlines()
+    check("the doctor knows them", lambda: {l.split()[1]: l.split()[0] for l in r if l.split()[1:2] in (["network"], ["Bluetooth"], ["notifications"])},
+          {"network": "ok", "Bluetooth": "ok", "notifications": "ok"})
+    check("and says whether the screen can be shared", lambda: sum(l.split()[1:2] == ["sharing"] for l in r), 1)
     click(cell("Radio"), 14)
     check("a click", lambda: "activate Radio" in said())
     click(cell("Radio"), 14, 5)
@@ -971,8 +975,30 @@ def lists():
     check("paired first", lambda: said().index("paired") < said().index("connect Headphones"))
     press(delete)
     check("Delete removes it", lambda: row("Headphones") is None and "remove" in said())
+    # BlueZ is started again, and everything it was told is gone.
+    searched = said().count("search")
+    pretend.stdin.write(b"restart bluetooth\n"), pretend.stdin.flush()
+    check("another BlueZ: it is told to search again", lambda: said().count("search") > searched)
+    if state() is None:
+        oblong("bluetooth")
+    choose("Headphones"), press(enter)
+    check("and it asks us", lambda: "001234" in (note() or ""))
+    pretend.stdin.write(b"restart bluetooth\n"), pretend.stdin.flush()
+    check("which nobody waits for when it is started again", lambda: "001234" in (note() or ""), False)
+    if state() is None:
+        oblong("bluetooth")
+    check("the list is still right", lambda: row("Headphones") is not None)
     press(ESC)
     check("closed: it searches no more", lambda: "search no more" in said())
+    pretend.stdin.write(b"break vpn\n"), pretend.stdin.flush()
+    oblong("network"), choose("Work"), press(enter)
+    check("a tunnel without its password", lambda: "nmcli --ask" in (note() or ""))
+    choose("Home"), press(enter)
+    check("a password again", lambda: (state() or {}).get("letters"), 0)
+    for c in (34, 24, 49, 18, 28):   # gone
+        press(c)
+    check("the stick is pulled out meanwhile", lambda: "device is gone" in (note() or ""))
+    press(ESC)
     oblong("controls")
     labels = lambda: [r["label"] for r in panels("controls")[0]["rows"]]
     check("the controls have both", lambda: {"Network", "Bluetooth"} <= set(labels()))
@@ -1226,7 +1252,7 @@ def lock():
     ends = [(p.wait(TIMEOUT), p.stderr.read()) for p in many]
     check("locked, for all of them", lambda: ends, [(0, "")] * 4)
     check("the window is gone", lambda: paint(), 0)
-    check("a dim clock", lambda: seen((0x70, 0x70, 0x70)) > 100)
+    check("a dim clock", lambda: seen((0x78, 0x78, 0x78)) > 100)
     picture("lock")
     check("and little else: this is what OLED likes", lambda: seen(BLACK) > W * H * 0.97)
     one = lockers()
@@ -1249,7 +1275,7 @@ def lock():
     check("still locked", lambda: (lockers(), paint()), (one, 0))
     os.kill(one[0], 9)
     check("it crashes: another one comes", lambda: len(new := lockers()) == 1 and new != one)
-    check("with its clock", lambda: seen((0x70, 0x70, 0x70)) > 100)
+    check("with its clock", lambda: seen((0x78, 0x78, 0x78)) > 100)
     check("and shows nothing else", lambda: paint(), 0)
     tap(30)
     check("it takes the keyboard", lambda: light() > 20)
@@ -1391,7 +1417,7 @@ def greet():
                         say(type="success")
     threading.Thread(target=greetd, daemon=True).start()
     p = spawn([OBLONG, "-c", DIR + "/greeter.kdl", "greet"])
-    check("the login screen", lambda: seen((0x70, 0x70, 0x70)) > 300 and px(5, 5) == BLACK)
+    check("the login screen", lambda: seen((0x78, 0x78, 0x78)) > 300 and px(5, 5) == BLACK)
     picture("greet")
     def tap(*codes):
         for c in codes:

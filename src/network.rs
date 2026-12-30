@@ -143,28 +143,36 @@ pub fn start(to: Sender<Event>) -> Network {
     Network(jobs)
 }
 
+/// Signals come in dozens: what comes this soon after the first one is looked at together.
+const TOGETHER: Duration = Duration::from_millis(80);
+
+/// The next job of those that come together. (Not "until it is quiet": among many devices it never is.)
+pub fn soon<J>(work: &mpsc::Receiver<J>, until: Instant) -> Option<J> {
+    work.recv_timeout(until.saturating_duration_since(Instant::now())).ok()
+}
+
+pub fn together() -> Instant {
+    Instant::now() + TOGETHER
+}
+
 fn serve(s: &Service, work: &mpsc::Receiver<Job>, to: &Sender<Event>) {
     let (mut looking, mut scanned, mut said) = (false, None::<Instant>, None);
     let mut next = Some(Job::Changed);
     loop {
-        let mut changed = false;
+        let until = together();
         while let Some(job) = next {
             match job {
-                Job::Changed => changed = true,
-                Job::Do(Do::Look(on)) => (looking, changed) = (on, true),
+                Job::Changed => (),
+                Job::Do(Do::Look(on)) => looking = on,
                 Job::Do(d) => {
                     let (s, to) = (s.clone(), to.clone());
                     // (polkit may ask for a password first, and connecting takes its time.)
                     std::thread::spawn(move || act(&s, d, &to));
                 }
             }
-            // Signals come in dozens.
-            if changed {
-                std::thread::sleep(Duration::from_millis(80));
-            }
-            next = work.try_recv().ok();
+            next = soon(work, until);
         }
-        let state = s.runs().then(|| s.objects().ok()).flatten().map(|o| read(s, &o, looking));
+        let state = s.runs().and_then(|_| s.objects().ok()).map(|o| read(s, &o, looking));
         if looking && scanned.is_none_or(|t| t.elapsed() >= SCAN) {
             scanned = Some(Instant::now());
             if let Ok(o) = s.objects() {
@@ -462,12 +470,22 @@ fn connect(s: &Service, net: &Net, typed: Option<&Secret>) -> Result<(), (String
             _ => break,
         }
     }
-    if inside {
+    // (A stick that was pulled out.)
+    let pulled = device.as_str() != "/" && state(device.as_str(), DEVICE).is_none();
+    if inside && !pulled {
         return Err(("it lets you in, but gives no address".into(), false));
     }
     // One that never worked is not kept.
     if let Some((new, _)) = fresh {
         let _ = s.call(new.as_str(), SETTINGS, "Delete", &());
+    }
+    if pulled {
+        return Err(("its device is gone".into(), false));
+    }
+    if net.kind == Kind::Vpn {
+        // (Which passwords a tunnel wants, only its own program knows.)
+        let ask = format!("if its password is not saved: nmcli --ask connection up \"{}\"", net.name);
+        return Err((format!("it did not connect; {ask}"), false));
     }
     let locked = matches!(net.kind, Kind::Wifi { lock: Lock::Password | Lock::Sae, .. });
     let why = if locked { "it did not connect: is the password right?" } else { "it did not connect" };
@@ -510,6 +528,24 @@ mod tests {
         with_password(&mut all, "wpa-psk", "secret");
         assert_eq!(all["ipv4"], ip);
         assert_eq!(all[SECURITY], HashMap::from([("key-mgmt".into(), v("wpa-psk")), ("psk".into(), v("secret"))]));
+    }
+
+    #[test]
+    fn a_stream_of_news_is_not_waited_out() {
+        let (to, work) = mpsc::channel();
+        let sends = std::thread::spawn(move || {
+            while to.send(()).is_ok() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let (began, until) = (Instant::now(), together());
+        let mut n = 0;
+        while soon(&work, until).is_some() {
+            n += 1;
+        }
+        assert!(n > 1 && began.elapsed() < Duration::from_secs(1), "{n} in {:?}", began.elapsed());
+        drop(work);
+        sends.join().unwrap();
     }
 
     #[test]
