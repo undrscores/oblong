@@ -101,6 +101,8 @@ pub struct Item {
     pub every: Option<Duration>,
     /// The battery's: from how many % on it warns.
     pub low: u32,
+    /// The tray's: not the names of programs, if they have a picture.
+    pub pictures: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -325,6 +327,7 @@ impl Default for Config {
         items.get_mut("clock").unwrap().format = "%a %-d %b  %H:%M".into();
         items.get_mut("title").unwrap().look.color = Some(Color::Dim);
         items.get_mut("battery").unwrap().low = 15;
+        items.get_mut("tray").unwrap().pictures = true;
         let list = |names: &[&str]| names.iter().map(ToString::to_string).collect();
         Self {
             colors: Colors {
@@ -589,6 +592,7 @@ impl Item {
                 }
             }
             "low" if name == "battery" => self.low = s.number(0.0, 100.0)? as u32,
+            "pictures" if name == "tray" => self.pictures = s.flag()?,
             "show" if name == "tags" => {
                 self.all = match s.text()?.as_str() {
                     "used" => false,

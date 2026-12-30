@@ -44,6 +44,8 @@ testers.runNixOSTest {
         };
         radios.wlan2.networks.wlan2 = {
           ssid = "Without address";
+          # (It is there, and does not say its name.)
+          ignoreBroadcastSsid = "empty";
           authentication = {
             mode = "wpa3-sae";
             saePasswords = [ { password = "battery staple"; } ];
@@ -145,8 +147,11 @@ testers.runNixOSTest {
     answer("correct horse")
     row("Home", ".on")
     machine.succeed("nmcli -g ipv4.dns-search connection show Home | grep her.example")
-    choose("Without address")
+    choose("Hidden network")
     machine.send_key("ret")
+    answer("Without address")
+    # (It has answered: that it wants the newer way with passwords is known from there.)
+    oblong('.list.rows | any(.text == "Without address")')
     answer("battery staple")
     oblong('.list.note == "Without address: it lets you in, but gives no address"', 90)
     machine.screenshot("network")
@@ -175,6 +180,7 @@ testers.runNixOSTest {
     oblong(".list.rows | length > 3")
     machine.sleep(1)
     machine.screenshot("tray")
+    print(machine.succeed(alice("oblong state") + " | jq -c '.panels[] | select(.panel == \"bar\") | .contents'"))
     print(machine.succeed(alice("oblong state") + " | jq -c .list"))
     machine.send_key("esc")
     machine.succeed("pkill -f nm-applet")

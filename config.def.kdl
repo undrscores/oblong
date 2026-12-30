@@ -43,6 +43,7 @@ bar {
     title { color "dim"; }
     tags { show "used"; }       // or "all"
     clock { format "%a %-d %b  %H:%M"; } // as in `date`; with %S it counts the seconds
+    tray { pictures true; }     // false: always the names of the programs
     battery { low 15; }         // from here on it is red, and there is a notification
     // clock { click "foot -e cal -y"; } // instead of `oblong calendar`
 

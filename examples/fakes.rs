@@ -59,6 +59,24 @@ impl Item {
     fn tool_tip(&self) -> (String, Vec<(i32, i32, Vec<u8>)>, String, String) {
         (String::new(), Vec::new(), self.0.into(), "more about it".into())
     }
+    /// (Red, and see-through at its edge.)
+    #[zbus(property)]
+    fn icon_pixmap(&self) -> Vec<(i32, i32, Vec<u8>)> {
+        if self.0 != "Radio" {
+            return Vec::new();
+        }
+        let edge = |i: i32| (2..30).contains(&i);
+        let px = (0..32 * 32).flat_map(|i| if edge(i % 32) && edge(i / 32) { [255, 255, 0, 0] } else { [0; 4] });
+        vec![(32, 32, px.collect())]
+    }
+    #[zbus(property)]
+    fn icon_name(&self) -> &str {
+        "mail"
+    }
+    #[zbus(property)]
+    fn icon_theme_path(&self) -> String {
+        std::env::var("HOME").unwrap() + "/icons"
+    }
     #[zbus(property)]
     fn menu(&self) -> OwnedObjectPath {
         path("/Menu")
@@ -184,12 +202,19 @@ enum Goes {
 
 /// The tunnel wants a password that nobody saved.
 static BROKEN: AtomicBool = AtomicBool::new(false);
+/// The hidden network was called by its name.
+static CALLED: AtomicBool = AtomicBool::new(false);
 
 async fn activate(s: &ObjectServer, saved: &str, name: String, kind: &'static str, goes: Goes) -> OwnedObjectPath {
     let at = format!("{ROOT}/ActiveConnection/{}", LAST.fetch_add(1, Relaxed));
     let _ = s.at(at.as_str(), Active { name: name.clone(), kind, saved: saved.into(), state: 1 }).await;
     if kind == "802-11-wireless" {
-        set_wifi(s, &at, if name == "Café" { "3" } else { "1" }).await;
+        let point = match name.as_str() {
+            "Café" => "3",
+            "Cellar" => "5",
+            _ => "1",
+        };
+        set_wifi(s, &at, point).await;
     }
     let (server, there) = (s.clone(), at.clone());
     std::thread::spawn(move || {
@@ -256,6 +281,9 @@ impl Manager {
         if settings.get("connection").is_none_or(|c| !c.contains_key("permissions")) {
             return Err(fdo::Error::AccessDenied("for everybody".into()));
         }
+        if settings.get("802-11-wireless").is_some_and(|w| w.contains_key("hidden") && w.contains_key("ssid")) {
+            println!("as hidden");
+        }
         println!("new {ssid} {}", password.as_deref().unwrap_or("-"));
         let saved = format!("{ROOT}/Settings/{}", LAST.fetch_add(1, Relaxed));
         s.at(saved.as_str(), Saved { name: ssid.into(), kind: "802-11-wireless" }).await?;
@@ -314,12 +342,16 @@ impl Device {
 
 #[interface(name = "org.freedesktop.NetworkManager.Device.Wireless")]
 impl Wireless {
-    fn request_scan(&self, _options: Props) {
+    fn request_scan(&self, options: Props) {
         println!("scan");
+        if let Some(names) = options.get("ssids").and_then(|n| Vec::<Vec<u8>>::try_from(n.try_clone().ok()?).ok()) {
+            println!("call {}", String::from_utf8_lossy(&names[0]));
+            CALLED.fetch_or(names[0] == b"Cellar", Relaxed);
+        }
     }
     #[zbus(property)]
     fn access_points(&self) -> Vec<OwnedObjectPath> {
-        (1..=4).map(|i| path(format!("{ROOT}/AccessPoint/{i}"))).collect()
+        (1..=if CALLED.load(Relaxed) { 5 } else { 4 }).map(|i| path(format!("{ROOT}/AccessPoint/{i}"))).collect()
     }
     #[zbus(property)]
     fn active_access_point(&self) -> OwnedObjectPath {
@@ -410,6 +442,7 @@ fn network() -> zbus::Result<Connection> {
         .serve_at(ap(2), point("Home", 30, true))?
         .serve_at(ap(3), point("Café", 60, false))?
         .serve_at(ap(4), point("Neighbour", 40, true))?
+        .serve_at(ap(5), point("Cellar", 70, true))?
         .serve_at(format!("{ROOT}/Settings/1"), saved("Neighbour", "802-11-wireless"))?
         .serve_at(format!("{ROOT}/Settings/2"), saved("Work", "vpn"))?
         .name("org.freedesktop.NetworkManager")?

@@ -110,9 +110,14 @@ impl Entry {
         (true, None)
     }
 
+    /// As `look`, for what everybody may read.
+    pub fn open_look(&self) -> Look {
+        Look { open: Some(self.typed.text().into()), ..self.look() }
+    }
+
     pub fn look(&self) -> Look {
         let (note, bad) = self.note.clone().unwrap_or_default();
-        Look { typed: self.typed.letters(), asks: self.asks.clone(), note, bad }
+        Look { typed: self.typed.letters(), open: None, asks: self.asks.clone(), note, bad }
     }
 }
 
@@ -121,6 +126,8 @@ impl Entry {
 pub struct Look {
     /// How many letters.
     pub typed: usize,
+    /// It is no secret: this is what was typed.
+    pub open: Option<String>,
     pub asks: String,
     pub note: String,
     pub bad: bool,
@@ -136,9 +143,13 @@ impl Look {
             let (text, n) = if self.asks.is_empty() { (hint, Color::Dim) } else { (&self.asks[..], Color::Text) };
             p.text(text, line, font, color(n));
         }
+        if let Some(text) = &self.open {
+            p.text(text, line, font, color(Color::Text));
+        }
         let (square, step) = ((font * 0.6).round(), (font * 0.9).round());
         let y = line.y + ((line.h - square) / 2.0).round();
-        for i in 0..self.typed.min((r.w / step) as usize) {
+        let squares = if self.open.is_some() { 0 } else { self.typed };
+        for i in 0..squares.min((r.w / step) as usize) {
             p.fill(Rect::new(line.x + i as f32 * step, y, square, square), color(Color::Text));
         }
         let below = Rect { y: line.y + line.h, ..line };

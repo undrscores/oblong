@@ -30,15 +30,19 @@ pub fn all() -> Vec<App> {
     in_dirs("applications")
 }
 
-/// All of them in the directories of this name, by name. A file hides those of the same name in the directories after it.
-pub fn in_dirs(kind: &str) -> Vec<App> {
+/// Where programs put what comes with them, yours first.
+pub fn data_dirs() -> Vec<PathBuf> {
     let data = std::env::var("XDG_DATA_DIRS").ok().filter(|d| !d.is_empty());
     let data = data.unwrap_or("/usr/local/share:/usr/share".into());
-    let dirs = dir("XDG_DATA_HOME", ".local/share").into_iter().chain(data.split(':').map(PathBuf::from));
+    dir("XDG_DATA_HOME", ".local/share").into_iter().chain(data.split(':').map(PathBuf::from)).collect()
+}
+
+/// All of them in the directories of this name, by name. A file hides those of the same name in the directories after it.
+pub fn in_dirs(kind: &str) -> Vec<App> {
     let language =
         ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|v| !v.is_empty()));
     let (mut seen, mut apps) = (HashSet::new(), Vec::new());
-    for d in dirs {
+    for d in data_dirs() {
         let root = d.join(kind);
         let mut files = Vec::new();
         find(&root, 0, &mut files);

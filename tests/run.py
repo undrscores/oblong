@@ -596,6 +596,10 @@ def notes():
     check("one with buttons", lambda: summaries(), ["Meeting"])
     picture("buttons")
     h = pop()["height"]
+    # (oblong tells of it before uwc shows it.)
+    on_it = lambda: uwc("state")["cursor"].get("under") == "layer:oblong-notifications"
+    move(W - 10 - 400 + 30, 28 + 10 + h - 20)
+    check("the pointer is on its buttons", lambda: (on_it(), pop().get("height")), (True, h))
     click(W - 10 - 400 + 30, 28 + 10 + h - 20)
     check("a click on a button", lambda: p.poll() is not None and p.stdout.read(), "later\n")
     check("with a token for the focus", lambda: "ActivationToken" in signals())
@@ -619,7 +623,6 @@ def notes():
     check("on another tag", lambda: (tags(), focused()), ([2], None))
     send("-h", "string:desktop-entry:" + app, "Mail for you")
     check("it shows", lambda: summaries(), ["Mail for you"])
-    on_it = lambda: uwc("state")["cursor"].get("under") == "layer:oblong-notifications"
     move(x, 28 + 10 + 10)
     check("the pointer is on it", on_it)
     click(x, 28 + 10 + 10)
@@ -650,6 +653,7 @@ def fakes():
         spawn(["dbus-daemon", "--session", "--nofork", f"--address={at}"])
         env[f"DBUS_{kind.upper()}_BUS_ADDRESS"] = at
         poll(lambda: os.path.exists(f"{DIR}/run/{kind}"))
+    os.mkdir(DIR + "/icons"), Image.new("RGBA", (48, 48), (0, 0, 0, 255)).save(DIR + "/icons/mail.png")
     global pretend
     pretend = spawn([os.path.dirname(OBLONG) + "/examples/fakes"], stdout=open(DIR + "/said", "w"), stdin=subprocess.PIPE)
 
@@ -865,7 +869,14 @@ def lists():
         above = sum(9 if r is None else h for r in all_[:rows().index(text)])
         return p["x"] + p["width"] / 2, 28 + 1 + h + above + h / 2
 
-    check("both programs are in the bar, by name", lambda: {"Radio", "Mail"} <= set(bar()))
+    check("both programs are in the bar", lambda: {"Radio", "Mail"} <= set(bar()))
+    check("with their pictures", lambda: [c["picture"] for c in panels("bar")[0]["contents"] if c["text"] in ("Radio", "Mail")], [True, True])
+    check("one that it sent", lambda: px(cell("Radio"), 14), (255, 0, 0))
+    check("and a black file: in the color of text", lambda: px(cell("Mail"), 14), (0x78, 0x78, 0x78))
+    picture("tray")
+    oblong("set", "bar { tray { pictures false; }; }")
+    check("or names", lambda: any(c["picture"] for c in panels("bar")[0]["contents"]), False)
+    oblong("reload")
     r = subprocess.run([OBLONG, "doctor"], env=env, capture_output=True, text=True, timeout=TIMEOUT).stdout.splitlines()
     check("the doctor knows them", lambda: {l.split()[1]: l.split()[0] for l in r if l.split()[1:2] in (["network"], ["Bluetooth"], ["notifications"])},
           {"network": "ok", "Bluetooth": "ok", "notifications": "ok"})
@@ -904,12 +915,13 @@ def lists():
     check("Right: the menu, and the way back", lambda: rows()[:2], ["< Tray", "Play"])
     press(left)
     check("Left", chosen, "Radio")
+    picture("tray-list")
     press(ESC)
     check("Escape", state, None)
 
     check("not connected to Wi-Fi: nothing in the bar", lambda: "Home" in bar(), False)
     oblong("network")
-    check("networks", rows, ["Wi-Fi", None, "Cable enp5s0", None, "Neighbour", "Home", "Café", None, "Work"])
+    check("networks", rows, ["Wi-Fi", None, "Cable enp5s0", None, "Neighbour", "Home", "Café", "Hidden network", None, "Work"])
     check("each once, the best", lambda: (row("Home")["right"], row("Café")["right"]), ("80%", "open, 60%"))
     check("Enter would not turn all of it off", chosen, "Neighbour")
     check("it looks for them", lambda: "scan" in said())
@@ -944,6 +956,26 @@ def lists():
     check("again: disconnect", lambda: row("Home"), dict(text="Home", right="known, 80%", on=False, dim=False))
     press(delete)
     check("Delete forgets it", lambda: row("Home")["right"], "80%")
+    choose("Hidden network"), press(enter)
+    check("a hidden one: its name", lambda: state()["letters"], 0)
+    for c in (46, 28):   # c
+        press(c)
+    check("nobody is called that", lambda: "does not answer" in (note() or "") and state()["letters"] == 0)
+    press(ESC), choose("Hidden network"), press(enter)
+    check("again", lambda: state()["letters"], 0)
+    key(42, True), press(46), key(42, False)
+    for c in (18, 38, 38, 30, 19):   # Cellar
+        press(c)
+    check("it is typed", lambda: state()["letters"], 6)
+    picture("hidden")
+    press(enter)
+    check("called", lambda: "call Cellar" in said())
+    check("it answers: its password", lambda: "Cellar" in rows() and state()["letters"] == 0)
+    for c in (46, 24, 19, 19, 18, 46, 20, 57, 35, 24, 19, 31, 18, 28):   # correct horse
+        press(c)
+    check("and it is on", lambda: ((row("Cellar") or {}).get("on"), "as hidden" in said(), "new Cellar correct horse" in said()), (True, True, True))
+    choose("Cellar"), press(enter), press(delete)
+    check("away with it", lambda: "forget Cellar" in said())
     # (The list is in the middle of the screen, and there the pointer is. It gets higher and lower under it.)
     move(W / 2 + 1, H / 2 + 20), move(W / 2, H / 2 + 20)
     choose("Wi-Fi"), key(enter, True)

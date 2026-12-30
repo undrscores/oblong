@@ -118,19 +118,29 @@ impl Picture {
         Ok(out)
     }
 
+    /// On black, where it is see-through.
     pub fn from_png(data: &[u8]) -> Option<Self> {
+        let mut p = Self::decode(data, usize::MAX)?;
+        p.px.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
+        Some(p)
+    }
+
+    /// Not more than `most` px wide and high. With alpha in the place of the 255, and premultiplied.
+    pub fn decode(data: &[u8], most: usize) -> Option<Self> {
         let mut d = png::Decoder::new(std::io::Cursor::new(data));
         d.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
         let mut r = d.read_info().ok()?;
+        if r.info().width as usize > most || r.info().height as usize > most {
+            return None;
+        }
         let mut from = vec![0; r.output_buffer_size()?];
         let info = r.next_frame(&mut from).ok()?;
         let each = info.color_type.samples();
         let px = from[..info.buffer_size()].chunks(each).flat_map(|p| {
-            // (On black, where it is see-through.)
             let a = u16::from(p[each - 1]);
             let of = |v: u8| (u16::from(v) * a / 255) as u8;
             let (r, g, b) = if each == 4 { (p[0], p[1], p[2]) } else { (p[0], p[0], p[0]) };
-            [of(b), of(g), of(r), 255]
+            [of(b), of(g), of(r), p[each - 1]]
         });
         Some(Self { w: info.width as usize, h: info.height as usize, px: px.collect() })
     }

@@ -16,6 +16,7 @@ mod draw;
 mod edit;
 mod entry;
 mod greet;
+mod icon;
 mod ipc;
 mod kdl;
 mod keys;

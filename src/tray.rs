@@ -1,8 +1,8 @@
 //! The tray: programs that go on without a window say here that they are there (StatusNotifierItem), and what is in their
-//! menu (com.canonical.dbusmenu). They are words here, not pictures. A thread of its own: a program may be slow to answer.
+//! menu (com.canonical.dbusmenu). A thread of its own: a program may be slow to answer.
 
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
@@ -13,6 +13,7 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue, Structure, Value};
 
 use crate::list::Row;
 use crate::objects::{get, Props};
+use crate::shot::Picture;
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const ITEM: &str = "org.kde.StatusNotifierItem";
@@ -27,6 +28,7 @@ pub struct Item {
     pub bus: String,
     path: String,
     pub name: String,
+    pub picture: Option<Arc<Picture>>,
     /// It has something to say.
     pub urgent: bool,
     /// It wants not to be seen now.
@@ -70,7 +72,7 @@ impl Entry {
             mark: self.mark,
             dim: !self.enabled,
             line: self.line,
-            picture: None,
+            ..Row::default()
         }
     }
 
@@ -276,7 +278,7 @@ fn show(bus: &Connection, i: &Item, id: i32, to: &Sender<Event>) {
 fn read(bus: &Connection, from: &str, path: &str) -> Option<Item> {
     let answer = bus.call_method(Some(from), path, Some("org.freedesktop.DBus.Properties"), "GetAll", &(ITEM,)).ok()?;
     let p = answer.body().deserialize::<Props>().ok()?;
-    let text = |name| get::<String>(&p, name).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let text = |name: &str| get::<String>(&p, name).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let tip = || {
         let tip = get::<Structure>(&p, "ToolTip")?;
         let title = tip.fields().get(2).and_then(|t| String::try_from(t.try_clone().ok()?).ok())?;
@@ -293,11 +295,19 @@ fn read(bus: &Connection, from: &str, path: &str) -> Option<Item> {
     let name = text("Title").or_else(tip).or_else(id).or_else(program).unwrap_or("?".into());
     let status = text("Status").unwrap_or_default();
     let menu = get::<OwnedObjectPath>(&p, "Menu").map(|m| m.to_string());
+    let urgent = status == "NeedsAttention";
+    // (What it wants to be seen for has a picture of its own, maybe.)
+    let picture = |of: &str| {
+        let sent = get::<Vec<(i32, i32, Vec<u8>)>>(&p, &format!("{of}Pixmap")).and_then(crate::icon::sent);
+        sent.or_else(|| crate::icon::named(&text(&format!("{of}Name"))?, text("IconThemePath").as_deref()))
+    };
+    let picture = urgent.then(|| picture("AttentionIcon")).flatten().or_else(|| picture("Icon"));
     Some(Item {
         bus: from.into(),
         path: path.into(),
         name,
-        urgent: status == "NeedsAttention",
+        picture: picture.map(Arc::new),
+        urgent,
         hidden: status == "Passive",
         menu: menu.filter(|m| !matches!(m.as_str(), "/" | "/NO_DBUSMENU")),
         only_menu: get::<bool>(&p, "ItemIsMenu") == Some(true),

@@ -19,6 +19,8 @@ pub struct Row {
     pub dim: bool,
     /// Only a line between others, or with a text what those below it are about.
     pub line: bool,
+    /// Before the text.
+    pub icon: Option<Arc<Picture>>,
     /// Instead of the text, and larger.
     pub picture: Option<Arc<Picture>>,
 }
@@ -153,6 +155,7 @@ impl View {
             p.text(&self.hint, Rect { x: wide.x + wide.w - w, w, ..wide }, font, color(Color::Dim));
         }
         let places = self.places(from, c);
+        let icons = self.rows.iter().any(|r| r.icon.is_some());
         let marks = self.rows.iter().any(|r| r.mark.is_some());
         for (i, r) in &places {
             let row = &self.rows[*i];
@@ -166,7 +169,8 @@ impl View {
                 p.fill(Rect::new(r.x, (r.y + r.h / 2.0).floor(), r.w, 1.0), color(Color::Line));
                 continue;
             }
-            if *i == at {
+            let chosen = *i == at;
+            if chosen {
                 p.fill(*r, color(Color::Line));
             }
             let mut inside = Rect::new(r.x + pad, r.y, r.w - 2.0 * pad, r.h);
@@ -176,6 +180,14 @@ impl View {
                 }
                 let over = (font * 0.6).round() + pad;
                 (inside.x, inside.w) = (inside.x + over, inside.w - over);
+            }
+            if icons {
+                let side = (font * 1.5).round();
+                if let Some(i) = &row.icon {
+                    let at = Rect::new(inside.x, inside.y + ((inside.h - side) / 2.0).round(), side, side);
+                    p.icon(i, at, color(if chosen { Color::Line } else { Color::Background }), color(Color::Text));
+                }
+                (inside.x, inside.w) = (inside.x + side + pad, inside.w - side - pad);
             }
             let w = if row.right.is_empty() { 0.0 } else { p.width(&row.right, font) + 1.0 };
             p.text(&row.right, Rect { x: inside.x + inside.w - w, w, ..inside }, font, color(Color::Dim));

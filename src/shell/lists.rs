@@ -73,6 +73,8 @@ enum Act {
     },
     Wifi(bool),
     Net(Box<Net>),
+    /// One that does not say its name.
+    Hidden,
     Power(bool),
     Device(Box<Device>),
     Clip(Arc<Clip>),
@@ -99,6 +101,8 @@ impl Act {
 
 /// What the typed text is for.
 enum Typing {
+    /// The name of a network.
+    Name,
     Net(Box<Net>),
     Code,
 }
@@ -367,6 +371,24 @@ impl Shell {
                     l.note.take_if(|n| !n.1);
                 }
             }
+            network::Event::Found(net, heard) => {
+                let ours = |l: &&mut Listing| l.what == What::Network && l.typing.is_none();
+                if let Some(l) = self.lists.open.as_mut().filter(ours) {
+                    l.used = Instant::now();
+                    if net.known() || matches!(net.kind, network::Kind::Wifi { lock: Lock::Open, .. }) {
+                        l.note = Some((format!("connecting to {}", net.name), false));
+                        self.lists.network.iter().for_each(|n| n.ask(network::Do::Connect(net.clone(), None)));
+                    } else {
+                        l.note = (!heard).then(|| {
+                            (
+                                format!("{} does not answer. Is the name right? Its password tries anyway.", net.name),
+                                true,
+                            )
+                        });
+                        l.typing = Some((Typing::Net(net), Entry::new()));
+                    }
+                }
+            }
             network::Event::Failed(net, why, password) => match &mut self.lists.open {
                 Some(l) if l.what == What::Network && l.typing.is_none() => {
                     l.used = Instant::now();
@@ -443,7 +465,8 @@ impl Shell {
         let mut all = Vec::new();
         let title = match &l.what {
             What::Tray => {
-                all.extend(self.lists.items().map(|i| (Row::new(i.name.clone()), Act::Item(i.clone()))));
+                let row = |i: &Item| Row { icon: i.picture.clone(), ..Row::new(&i.name) };
+                all.extend(self.lists.items().map(|i| (row(i), Act::Item(i.clone()))));
                 "Tray".into()
             }
             What::Menu { item, menu, path, back } => {
@@ -461,14 +484,21 @@ impl Shell {
                 if let Some(on) = s.wifi {
                     all.push((mark("Wi-Fi", on, String::new()), Act::Wifi(on)));
                 }
-                let group = |n: &Net| std::mem::discriminant(&n.kind);
-                let mut last = None;
-                for n in &s.nets {
-                    if last.is_some_and(|l| l != group(n)) || (last.is_none() && !all.is_empty()) {
+                let group = |n: &Net| match n.kind {
+                    network::Kind::Wired => 0,
+                    network::Kind::Wifi { .. } => 1,
+                    network::Kind::Vpn => 2,
+                };
+                for g in 0..3 {
+                    let row = |n: &Net| (net_row(n), Act::Net(Box::new(n.clone())));
+                    let mut part: Vec<_> = s.nets.iter().filter(|n| group(n) == g).map(row).collect();
+                    if g == 1 && s.wifi == Some(true) {
+                        part.push((mark("Hidden network", false, "by its name".into()), Act::Hidden));
+                    }
+                    if !part.is_empty() && !all.is_empty() {
                         all.push(line());
                     }
-                    last = Some(group(n));
-                    all.push((net_row(n), Act::Net(Box::new(n.clone()))));
+                    all.extend(part);
                 }
                 "Network".into()
             }
@@ -534,11 +564,12 @@ impl Shell {
         }
         let entry = l.typing.as_ref().map(|(t, e)| {
             let hint = match t {
+                Typing::Name => "the name of the network".into(),
                 Typing::Net(n) => format!("the password of {}", n.name),
                 Typing::Code => "the code".into(),
             };
             // (Whose it is stays there to read when something is typed.)
-            let mut look = e.look();
+            let mut look = if matches!(t, Typing::Name) { e.open_look() } else { e.look() };
             if look.typed > 0 && look.note.is_empty() {
                 look.note.clone_from(&hint);
             }
@@ -557,8 +588,9 @@ impl Shell {
         let view = View { title, typed, hint: hint.into(), rows, note, wide, entry };
         // (Not on the switch, so that Enter does not turn it off, and not on the way back.)
         if !l.moved {
-            let first =
-                |(r, a): (&Row, &Act)| !r.dim && !matches!(a, Act::Nothing | Act::Back | Act::Wifi(_) | Act::Power(_));
+            let first = |(r, a): (&Row, &Act)| {
+                !r.dim && !matches!(a, Act::Nothing | Act::Back | Act::Hidden | Act::Wifi(_) | Act::Power(_))
+            };
             l.at = view.rows.iter().zip(&acts).position(first).unwrap_or(0);
             l.chosen = Act::Nothing;
         }
@@ -648,6 +680,12 @@ impl Shell {
             l.note.take_if(|n| n.1);
             let Some((typed, _)) = entry.key(e, held) else { return };
             match l.typing.take() {
+                Some((Typing::Name, _)) => {
+                    l.note = Some((format!("looking for {}", typed.text()), false));
+                    if let Some(n) = &self.lists.network {
+                        n.ask(network::Do::Find(typed.text().into()));
+                    }
+                }
                 Some((Typing::Net(net), _)) => {
                     l.note = Some((format!("connecting to {}", net.name), false));
                     if let Some(n) = &self.lists.network {
@@ -814,6 +852,7 @@ impl Shell {
             }
             Act::Wifi(on) => self.lists.network.iter().for_each(|t| t.ask(network::Do::Wifi(!on))),
             Act::Power(on) => self.lists.bluetooth.iter().for_each(|t| t.ask(bluetooth::Do::Power(!on))),
+            Act::Hidden => l.typing = Some((Typing::Name, Entry::new())),
             Act::Net(n) => {
                 let Some(t) = &self.lists.network else { return };
                 let locked = matches!(n.kind, network::Kind::Wifi { lock: Lock::Password | Lock::Sae, .. });

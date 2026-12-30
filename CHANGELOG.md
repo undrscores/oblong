@@ -34,8 +34,8 @@ It is one program with a font of your system and few dependencies: no dot files 
   all processes of the lock screen are killed at once the screen stays blank: log in on Ctrl+Alt+F3, where `loginctl
   terminate-session` ends the session, with everything in it.
 - **It never makes the computer sleep**, on purpose.
-- **Networks** that want more than a password, or that are hidden, have to be set up with `nmtui` once.
-- **Programs in the tray** are there by name, without their pictures.
+- **Networks** that want more than a password have to be set up with `nmtui` once.
+- **Programs in the tray** whose picture is an SVG are there by name.
 - **Brightness of a monitor** needs DDC/CI, which some monitors have off; in HDR mode it is how bright white is.
 - **Films** need wf-recorder or gpu-screen-recorder.
 - **English only**, the names of days and months included.

@@ -1,6 +1,7 @@
 //! What is in the bar and where: everything in it is a piece of text with, maybe, a color behind it.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::battery::Battery;
 use crate::config::{Color, Config, Item, Rgba};
@@ -9,6 +10,7 @@ use crate::draw::{Fonts, Paper, Rect};
 use crate::ipc::{Awake, Change, Request};
 use crate::media::{Do, Player};
 use crate::shell::Click;
+use crate::shot::Picture;
 use crate::tray::Item as Program;
 use crate::uwc::{Monitor, State};
 
@@ -27,6 +29,8 @@ pub enum Action {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Cell {
     pub text: String,
+    /// In its place.
+    pub picture: Option<Arc<Picture>>,
     color: Color,
     background: Option<Color>,
     size: f32,
@@ -39,6 +43,11 @@ pub struct Cell {
 }
 
 impl Cell {
+    /// How wide and high its picture is.
+    fn side(&self) -> f32 {
+        (self.size * 1.4).round()
+    }
+
     /// Where the pointer is on it, when all is moved by `shift`: what is at an end of the bar is there to the very end,
     /// for a pointer that is thrown into the corner.
     pub fn reach(&self, shift: f32, width: f32) -> Rect {
@@ -93,6 +102,7 @@ impl Facts<'_> {
         let mut own = own.into_iter().map(|c| c.clone().map(Action::Run));
         Cell {
             text,
+            picture: None,
             color: item.look.color.unwrap_or(Color::Text),
             background: item.look.background,
             size: item.look.size.unwrap_or(self.config.font_size),
@@ -123,6 +133,7 @@ impl Facts<'_> {
             let does = |c| Some(Action::Tray((*p).clone(), c));
             let does = [does(Click::Main), does(Click::Menu), does(Click::Scroll(-1)), does(Click::Scroll(1))];
             let mut c = self.cell(item, p.name.clone(), does);
+            c.picture = p.picture.clone().filter(|_| item.pictures);
             if p.urgent {
                 c.background = Some(Color::Accent);
             } else if item.look.color.is_none() {
@@ -243,7 +254,8 @@ impl Facts<'_> {
             parts[0].insert(0, c);
         }
         for c in parts.iter_mut().flatten() {
-            c.at = Rect::new(0.0, 0.0, (fonts.width(&c.text, c.size, scale) + 2.0 * c.padding).ceil(), bar.height);
+            let w = if c.picture.is_some() { c.side() } else { fonts.width(&c.text, c.size, scale) };
+            c.at = Rect::new(0.0, 0.0, (w + 2.0 * c.padding).ceil(), bar.height);
         }
         place(&mut parts, width);
         Contents(parts.into_iter().flatten().filter(|c| c.at.w > 0.0).collect())
@@ -303,13 +315,19 @@ pub fn draw(
     for c in &contents.0 {
         let at = Rect { x: c.at.x + shift, ..c.at };
         let hover = on.is_some_and(|p| c.reach(shift, size.w).has(p)) && c.does.iter().any(Option::is_some);
-        if let Some(b) = c.background.or(hover.then_some(Color::Line)) {
+        let back = c.background.or(hover.then_some(Color::Line));
+        if let Some(b) = back {
             p.fill(at, color(b));
         }
         let look = match (c.color, c.background) {
             (Color::Text | Color::Dim, Some(b)) => config.colors.on(b, uwc),
             (c, _) => color(c),
         };
+        if let Some(i) = &c.picture {
+            let (s, behind) = (c.side(), color(back.unwrap_or(Color::Background)));
+            p.icon(i, Rect::new(at.x + c.padding, at.y + ((at.h - s) / 2.0).round(), s, s), behind, look);
+            continue;
+        }
         p.text(&c.text, Rect::new(at.x + c.padding, at.y, at.w - 2.0 * c.padding, at.h), c.size, look);
     }
 }

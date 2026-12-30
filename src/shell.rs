@@ -451,7 +451,7 @@ impl Shell {
                         "height": p.size.1, "scale": p.scale });
                     if p.kind == Kind::Bar {
                         let cells = self.contents.get(&p.output).map(|c| &c.0 .0[..]).unwrap_or_default();
-                        let cell = |c: &bar::Cell| serde_json::json!({ "text": c.text, "x": c.at.x, "width": c.at.w });
+                        let cell = |c: &bar::Cell| serde_json::json!({ "text": c.text, "x": c.at.x, "width": c.at.w, "picture": c.picture.is_some() });
                         v["contents"] = cells.iter().map(cell).collect();
                     }
                     if let (Kind::Launcher, Some(s)) = (p.kind, &self.search) {

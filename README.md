@@ -207,10 +207,13 @@ polkit takes only one. Without polkit there is nothing to ask, and restarting ma
 
 - **Networks** are NetworkManager's (`networking.networkmanager.enable = true;` on NixOS). The bar has the name of the
   wireless network and of tunnels that are on, "offline" when there is nothing, and nothing when a cable simply works. A
-  network that wants more than a password (at a school, an office) or is hidden: set it up with `nmtui` once.
+  network that does not say its name: "Hidden network" in the list asks for it. One that wants more than a password (at a
+  school, an office): set it up with `nmtui` once.
 - **Bluetooth** is BlueZ's (`hardware.bluetooth.enable = true;`). It looks for new devices while the list is open. The bar
   only has it when a battery is nearly empty.
-- **The tray** has programs by name, not with their pictures. A program that wants attention is in the accent color.
+- **The tray** has the pictures of programs, on the accent color when one wants attention. One that is black on black is
+  drawn in the color of text. A program that only has a picture made of lines (SVG) is there by name, and with
+  `bar { tray { pictures false; }; }` all are.
 - **What plays** comes from the players themselves (MPRIS): browsers, Spotify, mpv with mpv-mpris. Add `media` to the bar to
   have it there.
 - **Power profiles** are those of power-profiles-daemon (`services.power-profiles-daemon.enable = true;`), and a laptop has

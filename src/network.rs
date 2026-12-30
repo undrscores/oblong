@@ -2,7 +2,7 @@
 //! A thread of its own, because the bus can be slow.
 
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
@@ -23,6 +23,11 @@ const SECURITY: &str = "802-11-wireless-security";
 
 /// While the list is open: how often to look for networks.
 const SCAN: Duration = Duration::from_secs(12);
+/// How long to call a network that hides, and how often.
+const CALL: Duration = Duration::from_secs(12);
+const AGAIN: Duration = Duration::from_secs(3);
+/// Those that were called: they look like any other after that, but have to be set up as hidden.
+static HIDDEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// How long a new connection may take.
 const PATIENCE: Duration = Duration::from_secs(45);
 
@@ -61,6 +66,8 @@ pub struct Net {
     device: Option<String>,
     point: Option<String>,
     active: Option<String>,
+    /// It does not say its name: that has to be asked for.
+    hidden: bool,
 }
 
 impl Net {
@@ -105,6 +112,8 @@ pub enum Do {
     Look(bool),
     Wifi(bool),
     Connect(Box<Net>, Option<Secret>),
+    /// Look for the wireless network that has this name and does not say so.
+    Find(String),
     Disconnect(Box<Net>),
     Forget(Box<Net>),
 }
@@ -114,6 +123,8 @@ pub enum Event {
     State(Option<State>),
     /// This did not work, and why. The password was wrong, or likely so: true.
     Failed(Box<Net>, String, bool),
+    /// The hidden one, and whether it has answered.
+    Found(Box<Net>, bool),
 }
 
 enum Job {
@@ -273,6 +284,7 @@ fn read(s: &Service, o: &Objects, all: bool) -> State {
             device: (state > 20).then(|| device.into()),
             point: None,
             active: a.map(|a| a.0),
+            hidden: false,
         });
     }
 
@@ -293,6 +305,7 @@ fn read(s: &Service, o: &Objects, all: bool) -> State {
             let known = saved.iter().find(|s| s.kind == "802-11-wireless" && s.ssid == ssid).map(|s| s.path.clone());
             let net = Net {
                 kind: Kind::Wifi { strength: get(a, "Strength").unwrap_or(0), lock: lock(a) },
+                hidden: HIDDEN.lock().unwrap().contains(&ssid),
                 name: ssid,
                 is: on.map_or(Is::Off, |a| is(a.1)),
                 saved: on.and_then(|a| path(a.1, "Connection")).or(known),
@@ -321,12 +334,22 @@ fn read(s: &Service, o: &Objects, all: bool) -> State {
             device: None,
             point: None,
             active: Some((*p).into()),
+            hidden: false,
         })
         .collect();
     for v in saved.iter().filter(|s| vpn(&s.kind)) {
         if !vpns.iter().any(|n| n.saved.as_ref() == Some(&v.path)) {
             let (name, saved) = (v.name.clone(), Some(v.path.clone()));
-            vpns.push(Net { kind: Kind::Vpn, name, is: Is::Off, saved, device: None, point: None, active: None });
+            vpns.push(Net {
+                kind: Kind::Vpn,
+                name,
+                is: Is::Off,
+                saved,
+                device: None,
+                point: None,
+                active: None,
+                hidden: false,
+            });
         }
     }
     nets.extend(vpns);
@@ -362,6 +385,11 @@ fn object(p: Option<&String>) -> ObjectPath<'_> {
 fn act(s: &Service, d: Do, to: &Sender<Event>) {
     let (net, result) = match d {
         Do::Look(_) => return,
+        Do::Find(name) => {
+            let (net, heard) = find(s, name);
+            let _ = to.send(Event::Found(Box::new(net), heard));
+            return;
+        }
         Do::Wifi(on) => {
             let _ = s.set(ROOT, NM, "WirelessEnabled", Value::from(on));
             return;
@@ -383,6 +411,29 @@ fn act(s: &Service, d: Do, to: &Sender<Event>) {
     if let Err((why, password)) = result {
         let _ = to.send(Event::Failed(net, why, password));
     }
+}
+
+/// Calls a hidden network by its name. One that does not answer is likely locked as most are.
+fn find(s: &Service, name: String) -> (Net, bool) {
+    HIDDEN.lock().unwrap().push(name.clone());
+    let (began, mut called, mut device) = (Instant::now(), None::<Instant>, None);
+    while began.elapsed() < CALL {
+        let Ok(o) = s.objects() else { break };
+        if let Some(n) = read(s, &o, true).nets.into_iter().find(|n| strong(n) > 0 && n.name == name) {
+            return (n, true);
+        }
+        device = o.with(WIRELESS).next().map(|(d, _)| d.to_string());
+        if called.is_none_or(|t| t.elapsed() >= AGAIN) {
+            called = Some(Instant::now());
+            for (d, _) in o.with(WIRELESS) {
+                let names = Value::from(vec![name.as_bytes().to_vec()]);
+                let _ = s.call(d, WIRELESS, "RequestScan", &(HashMap::from([("ssids", names)]),));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    let kind = Kind::Wifi { strength: 0, lock: Lock::Password };
+    (Net { kind, name, is: Is::Off, saved: None, device, point: None, active: None, hidden: true }, false)
 }
 
 /// A network is for everybody who uses the computer, if you may decide that without a password of your own (on NixOS: in
@@ -437,6 +488,10 @@ fn connect(s: &Service, net: &Net, typed: Option<&Secret>) -> Result<(), (String
         let mut settings: HashMap<&str, HashMap<&str, Value>> = HashMap::new();
         if let Some(me) = only_mine(s) {
             settings.insert("connection", HashMap::from([("permissions", Value::from(vec![me]))]));
+        }
+        if net.hidden {
+            let name = Value::from(net.name.as_bytes().to_vec());
+            settings.insert("802-11-wireless", HashMap::from([("ssid", name), ("hidden", Value::from(true))]));
         }
         if let Some(t) = typed {
             let security = HashMap::from([("key-mgmt", Value::from(how(net))), ("psk", Value::from(t.text()))]);
@@ -497,7 +552,7 @@ mod tests {
     use super::*;
 
     fn net(kind: Kind, name: &str, is: Is) -> Net {
-        Net { kind, name: name.into(), is, saved: None, device: None, point: None, active: None }
+        Net { kind, name: name.into(), is, saved: None, device: None, point: None, active: None, hidden: false }
     }
 
     #[test]

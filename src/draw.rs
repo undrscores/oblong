@@ -221,6 +221,37 @@ impl<'a> Paper<'a> {
         }
     }
 
+    /// A picture that one can see through, in the middle of `r`, which has the color `behind`. In the color `ink` if
+    /// nobody would see it there.
+    pub fn icon(&mut self, p: &Picture, r: Rect, behind: Rgba, ink: Rgba) {
+        let at = |v: f32| (v * self.scale).round() as i32;
+        let (w, h) = (at(r.w).max(1) as usize, at(r.h).max(1) as usize);
+        let p = p.small(w, h);
+        // (Only as often as large as is sharp.)
+        let by = (w / p.w).min(h / p.h).max(1);
+        let hides = crate::icon::hides(&p, behind);
+        let left = at(r.x) + (w - (p.w * by).min(w)) as i32 / 2;
+        let top = at(r.y) + (h - (p.h * by).min(h)) as i32 / 2;
+        for (i, c) in p.px.as_chunks::<4>().0.iter().enumerate().filter(|(_, c)| c[3] > 0) {
+            for n in 0..by * by {
+                let x = left + (i % p.w * by + n % by) as i32;
+                let y = top + (i / p.w * by + n / by) as i32;
+                if !(0..self.size.0).contains(&x) || !(0..self.size.1).contains(&y) {
+                    continue;
+                }
+                let d = &mut self.px[(y * self.size.0 + x) as usize * 4..][..4];
+                if hides {
+                    over(d, ink, u32::from(c[3]));
+                } else {
+                    let left = 255 - u32::from(c[3]);
+                    d.iter_mut()
+                        .zip(c)
+                        .for_each(|(d, c)| *d = (u32::from(*c) + u32::from(*d) * left / 255).min(255) as u8);
+                }
+            }
+        }
+    }
+
     pub fn width(&mut self, text: &str, size: f32) -> f32 {
         self.fonts.width(text, size, self.scale)
     }
@@ -298,6 +329,26 @@ mod tests {
         assert_eq!(f.wrap(words, 13.0, 1.0, w, 2), [lines[0].clone(), lines[1..].join(" ")]);
         assert_eq!(f.wrap("a\n\nb", 13.0, 1.0, w, 9), ["a", "", "b"]);
         assert!(f.wrap(&"m".repeat(99), 13.0, 1.0, w, 9).len() > 1);
+    }
+
+    #[test]
+    fn a_picture_that_one_can_see_through() {
+        let (mut px, mut fonts) = (vec![0; 6 * 6 * 4], Fonts::new());
+        let mut p = Paper::new(&mut px, (6, 6), 1.0, &mut fonts);
+        let all = Rect::new(0.0, 0.0, 6.0, 6.0);
+        p.fill(all, [0, 0, 0, 255]);
+        let red = Picture { w: 2, h: 1, px: vec![0, 0, 128, 128, 0, 0, 0, 0] };
+        p.icon(&red, Rect::new(1.0, 1.0, 5.0, 4.0), [0, 0, 0, 255], [9, 9, 9, 255]);
+        let black = Picture { w: 1, h: 1, px: vec![0, 0, 0, 255] };
+        p.icon(&black, Rect::new(5.0, 5.0, 4.0, 1.0), [0, 0, 0, 255], [9, 9, 9, 255]);
+        p.icon(&black, Rect::new(0.0, 0.0, 1.0, 1.0), [0, 0, 0, 255], [9, 9, 9, 255]);
+        let at = |x: usize, y: usize| <[u8; 4]>::try_from(&px[(y * 6 + x) * 4..][..4]).unwrap();
+        // (Twice as large, and in the middle.)
+        assert_eq!(
+            (at(1, 2), at(2, 3), at(3, 2), at(1, 1)),
+            ([0, 0, 128, 255], [0, 0, 128, 255], [0, 0, 0, 255], [0, 0, 0, 255])
+        );
+        assert_eq!(at(0, 0), [9, 9, 9, 255], "black on black");
     }
 
     #[test]
