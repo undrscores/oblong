@@ -1744,7 +1744,7 @@ def language():
     del os.environ["LC_ALL"]
     days = lambda all: any(f"{d} {time.gmtime().tm_mday} " in " ".join(bar()) for d in all.split())
     oblong("bar", "show")
-    check("without a config too", lambda: any(d in bar()[-1].split() for d in "ma di wo do vr za zo".split()))
+    check("without a config too", lambda: any(d in " ".join(bar()).split() for d in "ma di wo do vr za zo".split()))
     write("config/oblong/config.kdl", 'bar { clock { format "%A %-d %B"; } }\n')
     check("the day", lambda: days("maandag dinsdag woensdag donderdag vrijdag zaterdag zondag"))
     oblong("keys")
@@ -1782,14 +1782,15 @@ def wallpaper():
         Image.new("RGB", (64, 64), color).save(f"{DIR}/pics/{name}.png")
     rows = lambda: [(r["text"], r["on"]) for r in (json.loads(oblong("state").stdout)["list"] or {}).get("rows", []) if r and "text" in r]
     check("it answers", lambda: oblong("wallpaper").returncode, 0)
-    check("the pictures, and none", rows, [("No wallpaper", True), ("blue", False), ("green", False)])
+    check("the pictures, and none", rows, [("Only for tag 1", False), ("No wallpaper", True), ("blue", False), ("green", False)])
+    check("small ones of them in the list", lambda: seen((0, 0, 200)) > 1000 and seen((0, 200, 0)) > 1000)
     picture("wallpapers")
     poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
     press = lambda c: (key(c, True), key(c, False))
     press(108), press(28)  # down, enter
     check("chosen: it is behind everything", lambda: px(1000, 600), (0, 0, 200))
     check("and in uwc's config", lambda: f'background-image "{DIR}/pics/blue.png"' in open(DIR + "/uwc.kdl").read())
-    check("the list shows which", rows, [("No wallpaper", False), ("blue", True), ("green", False)])
+    check("the list shows which", rows, [("Only for tag 1", False), ("No wallpaper", False), ("blue", True), ("green", False)])
     check("what else was there stays", lambda: 'root-color "#406040"' in open(DIR + "/uwc.kdl").read())
     press(1)
     oblong("wallpaper", "next")
@@ -1800,9 +1801,63 @@ def wallpaper():
     check("and back", lambda: px(1000, 600), (0, 200, 0))
     oblong("wallpaper")
     poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
-    press(102), press(28)  # home, enter
+    press(102), press(108), press(28)  # home, down, enter
     check("none", lambda: px(1000, 600), (0x40, 0x60, 0x40))
     check("written down too", lambda: 'background-image ""' in open(DIR + "/uwc.kdl").read())
+    press(1)
+
+    uwc("view 2")
+    oblong("wallpaper")
+    poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
+    press(102), press(28)  # home, enter: only for this tag
+    check("for this tag only", lambda: rows()[0], ("Only for tag 2", True))
+    press(108), press(108), press(28)  # past "no wallpaper" to blue
+    check("behind this tag", lambda: px(1000, 600), (0, 0, 200))
+    check("in a block of its own", lambda: f'tag 2 {{\n    background-image "{DIR}/pics/blue.png"' in open(DIR + "/uwc.kdl").read())
+    check("it can be given up", lambda: [r[0] for r in rows()][:2], ["Only for tag 2", "The same as the other tags"])
+    press(1)
+    uwc("view 1")
+    check("not behind the others", lambda: px(1000, 600), (0x40, 0x60, 0x40))
+    uwc("view 2")
+    check("and behind it again", lambda: px(1000, 600), (0, 0, 200))
+    oblong("wallpaper", "next")
+    check("the next one is for this tag", lambda: px(1000, 600), (0, 200, 0))
+    uwc("view 1")
+    check("still not for the others", lambda: px(1000, 600), (0x40, 0x60, 0x40))
+    uwc("view 2")
+    oblong("wallpaper")
+    poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
+    press(102), press(108), press(28)  # "the same as the other tags"
+    check("given up", lambda: (px(1000, 600), "tag 2" in open(DIR + "/uwc.kdl").read()), ((0x40, 0x60, 0x40), False))
+
+
+def extras():
+    """About the computer in the bar, and windows and places in the launcher."""
+    start()
+    check("the processor and the memory", lambda: [bool(re.fullmatch(p, next((t for t in bar() if t.startswith(p[:3])), ""))) for p in (r"cpu \d+%", r"mem \d+\.\dG")], [True, True])
+    window("Far away", 3000, 100, 300, 200)
+    uwc("view 2"), window("Elsewhere", 0, 0, 300, 200), uwc("view 1")
+    uwc("panto 0 0"), uwc("zone save the desk")
+    uwc("panto 5000 0")
+    press = lambda c: (key(c, True), key(c, False))
+    focus = "xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus"
+    def search(text):
+        subprocess.run(focus, shell=True, env=env)
+        oblong("launcher")
+        poll(lambda: uwc("state")["keyboard_focus"] == {"layer": "oblong-launcher"})
+        subprocess.run(["xdotool", "type", text], env=env, check=True)
+    chosen = lambda: panels("launcher")[0]["chosen"]
+    focused = lambda: next((w["title"] for w in uwc("state")["windows"] if w["focused"]), None)
+    search("elsewh")
+    check("a window by its title", chosen, "Elsewhere")
+    picture("launcher-window")
+    press(28)
+    check("on another tag", focused, "Elsewhere")
+    uwc("view 1"), uwc("panto 5000 0")
+    search("desk")
+    check("a zone by its name", chosen, "the desk")
+    press(28)
+    check("the view goes there", lambda: abs(uwc("state")["monitors"][0]["viewport"]["x"]) < 100)
 
 
 def keys():
@@ -2064,7 +2119,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, plugging, greet, greetfont, idle, power, again, config, language, wallpaper, keys, replaced, settings, binds, scale]
+ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, plugging, greet, greetfont, idle, power, again, config, language, wallpaper, extras, keys, replaced, settings, binds, scale]
 
 
 def one(name):

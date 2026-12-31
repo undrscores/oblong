@@ -306,10 +306,13 @@ pub struct Config {
 }
 
 /// What a bar can have without `custom`.
-pub const ITEMS: [&str; 19] = [
+pub const ITEMS: [&str; 22] = [
     "tags",
     "title",
     "clock",
+    "cpu",
+    "memory",
+    "gpu",
     "canvas",
     "zoom",
     "layout",
@@ -337,6 +340,10 @@ impl Default for Config {
         items.get_mut("title").unwrap().look.color = Some(Color::Dim);
         items.get_mut("battery").unwrap().low = 15;
         items.get_mut("tray").unwrap().pictures = true;
+        for name in crate::stats::ITEMS {
+            let item = items.get_mut(name).unwrap();
+            (item.every, item.look.color) = (Some(Duration::from_secs(5)), Some(Color::Dim));
+        }
         let list = |names: &[&str]| names.iter().map(ToString::to_string).collect();
         Self {
             colors: Colors {
@@ -368,6 +375,9 @@ impl Default for Config {
                     "timer",
                     "awake",
                     "caps-lock",
+                    "cpu",
+                    "memory",
+                    "gpu",
                     "canvas",
                     "zoom",
                     "layout",
@@ -613,7 +623,7 @@ impl Item {
                 }
             }
             "run" if custom => self.run = Some(s.text()?),
-            "every" if custom => {
+            "every" if custom || crate::stats::ITEMS.contains(&name) => {
                 self.every = Some(s.time()?.max(Duration::from_millis(100)));
             }
             _ => return s.unknown(name),
@@ -933,7 +943,8 @@ impl Bar {
             } else {
                 &k.name
             };
-            if custom && ITEMS.contains(&name) {
+            // (One of your own with the name of what is read about the computer takes its place: it was there first.)
+            if custom && ITEMS.contains(&name) && !crate::stats::ITEMS.contains(&name) {
                 return Err(format!("line {}: `{name}` is there already: write `{name} {{ ... }}`", k.line));
             }
             if !custom && !ITEMS.contains(&name) {
@@ -944,6 +955,10 @@ impl Bar {
                 return Err(format!("line {}: `{name}` has a value too many", k.line));
             }
             let item = self.items.entry(name.into()).or_default();
+            // (What it was before is not for one of your own: that runs once unless it says `every`.)
+            if custom && item.run.is_none() && crate::stats::ITEMS.contains(&name) {
+                *item = Item::default();
+            }
             for s in settings(k)? {
                 item.set(name, custom, &s)?;
             }

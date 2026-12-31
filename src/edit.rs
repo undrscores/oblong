@@ -29,7 +29,11 @@ pub fn quoted(s: &str) -> String {
 }
 
 fn fits(n: &Node, s: &Step) -> bool {
-    n.name == s.name && s.of.as_ref().is_none_or(|of| n.arg_str(0) == Some(of))
+    n.name == s.name
+        && s.of.as_ref().is_none_or(|of| {
+            let number = n.args.first().and_then(kdl::Val::as_num);
+            n.arg_str(0) == Some(of) || number.is_some_and(|x| of.parse() == Ok(x))
+        })
 }
 
 /// A setting: on a line of its own in a block, or `name=value` behind the name of that.
@@ -83,6 +87,8 @@ pub fn put(text: &str, at: std::ops::Range<usize>, new: &str) -> String {
 fn blocks(way: &[Step], value: &str, before: Option<&str>) -> String {
     let (first, rest) = way.split_first().expect("a way has steps");
     let name = match &first.of {
+        // (A tag is told apart by its number, which is written as one.)
+        Some(of) if of.parse::<u32>().is_ok() => format!("{} {of}", first.name),
         Some(of) => format!("{} {}", first.name, quoted(of)),
         None => first.name.clone(),
     };
@@ -282,6 +288,17 @@ options {
 }
 options { gap 2; }
 ";
+
+    #[test]
+    fn a_tag_by_its_number() {
+        let at = way(&["tag 2", "background-image"]);
+        let new = set("tag 1 { name \"a\"; }\n", &at, "\"/p.png\"").unwrap();
+        assert!(new.contains("tag 2 {\n    background-image \"/p.png\"\n}"), "{new}");
+        let other = set(&new, &at, "\"/q.png\"").unwrap();
+        assert_eq!(get(&other, &at), Some("\"/q.png\"".into()));
+        assert_eq!(get(&other, &way(&["tag 1", "background-image"])), None);
+        assert_eq!(unset(&other, &at).unwrap().trim_end(), "tag 1 { name \"a\"; }");
+    }
 
     #[test]
     fn a_value_is_replaced_where_it_is() {

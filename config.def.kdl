@@ -35,13 +35,17 @@ bar {
     // wireless one, tunnels, or that there is none), bluetooth (a battery that is nearly empty), media (what plays:
     // click to pause, not there unless you add it), battery (of a laptop), your own, and what is only there while it
     // goes on: recording, sharing (another program looks at the screen), timer, awake, caps-lock.
+    // About the computer: cpu (how busy the processor is), memory (in use) and gpu (how warm the video card is).
     left "tags" "title"
     center "clock"
-    right "recording" "sharing" "tray" "timer" "awake" "caps-lock" "canvas" "zoom" "layout" "keyboard" "notifications" "bluetooth" "network" "volume" "battery"
+    right "recording" "sharing" "tray" "timer" "awake" "caps-lock" "cpu" "memory" "gpu" "canvas" "zoom" "layout" "keyboard" "notifications" "bluetooth" "network" "volume" "battery"
 
     // Anything in the bar can have these: color, background ("#rrggbb", or the name of one of the colors above), size
     // (of its text), padding, and commands for click, right-click, scroll-up and scroll-down.
     title { color "dim"; }
+    cpu { every "5s"; color "dim"; }    // read only while the bar is there to see; click="foot -e htop" for more
+    memory { every "5s"; color "dim"; }
+    gpu { every "5s"; color "dim"; }    // of NVIDIA it asks nvidia-smi
     tags { show "used"; }       // or "all"
     clock { format "%a %-d %b  %H:%M"; } // as in `date`; with %S it counts the seconds
     tray { pictures true; }     // false: always the names of the programs
@@ -50,7 +54,7 @@ bar {
 
     // Your own: it shows the first line that a command prints, and nothing while that is empty. Without `every` it runs
     // once. It only runs while the bar is there to see.
-    // custom "gpu" { run "nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader"; every "5s"; color "accent"; }
+    // custom "disk" { run "df -h --output=avail / | tail -n 1"; every "1m"; color "accent"; }
 }
 
 canvas {                        // the map: `oblong canvas`, or a click on the small one in the bar

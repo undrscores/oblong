@@ -83,6 +83,10 @@ enum Act {
     Line(usize),
     /// A picture, or none.
     Wallpaper(Option<PathBuf>),
+    /// Whether the choice is for the tag that shows only.
+    WallpaperOnly,
+    /// That tag has none of its own any more.
+    WallpaperShared,
     /// (There is nothing to do with it.)
     Key(String),
 }
@@ -284,6 +288,9 @@ impl Shell {
     pub(super) fn toggle_wallpapers(&mut self, output: &str) -> Result<(), String> {
         self.ask_wallpaper(None)?;
         self.toggle_list(What::Wallpaper, output);
+        if self.lists.open.as_ref().is_some_and(|l| l.what == What::Wallpaper) {
+            self.make_small();
+        }
         Ok(())
     }
 
@@ -340,6 +347,7 @@ impl Shell {
 
     /// (Whoever waits for a choice hears that there is none.)
     pub(super) fn close_list(&mut self) {
+        self.wallpapers.forget();
         (self.lists.open, self.lists.choice) = (None, None);
         if let Some(a) = self.lists.asked.take() {
             a.no();
@@ -537,15 +545,24 @@ impl Shell {
                 t!("Clipboard").into()
             }
             What::Wallpaper => {
-                let current = &self.wallpapers.current;
-                all.push((mark(t!("No wallpaper"), current.is_empty(), String::new()), Act::Wallpaper(None)));
-                if !self.wallpapers.files.is_empty() {
+                let w = &self.wallpapers;
+                let (only, shown) = (w.only_here(), w.shown());
+                all.push((mark(t!("Only for tag {}", w.tag), only, String::new()), Act::WallpaperOnly));
+                if only && w.own.is_some() {
+                    let row = Row::new(t!("The same as the other tags"));
+                    all.push((mark(row.text, false, String::new()), Act::WallpaperShared));
+                }
+                all.push((mark(t!("No wallpaper"), shown.is_empty(), String::new()), Act::Wallpaper(None)));
+                if !w.files.is_empty() {
                     all.push(line());
                 }
-                all.extend(self.wallpapers.files.iter().map(|f| {
+                all.extend(w.files.iter().map(|f| {
                     let name = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-                    let on = f.to_str() == Some(current);
-                    (mark(name, on, String::new()), Act::Wallpaper(Some(f.clone())))
+                    let on = f.to_str() == Some(shown);
+                    // The small picture, with its name beside it; the name alone until that is made.
+                    let picture = w.small.get(f).cloned();
+                    let right = picture.as_ref().map(|_| name.clone()).unwrap_or_default();
+                    (Row { picture, ..mark(name, on, right) }, Act::Wallpaper(Some(f.clone())))
                 }));
                 t!("Wallpaper").into()
             }
@@ -623,7 +640,11 @@ impl Shell {
         // (Not on the switch, so that Enter does not turn it off, and not on the way back.)
         if !l.moved {
             let first = |(r, a): (&Row, &Act)| {
-                !r.dim && !matches!(a, Act::Nothing | Act::Back | Act::Hidden | Act::Wifi(_) | Act::Power(_))
+                !r.dim
+                    && !matches!(
+                        a,
+                        Act::Nothing | Act::Back | Act::Hidden | Act::Wifi(_) | Act::Power(_) | Act::WallpaperOnly
+                    )
             };
             l.at = view.rows.iter().zip(&acts).position(first).unwrap_or(0);
             l.chosen = Act::Nothing;
@@ -877,6 +898,8 @@ impl Shell {
             _ if more => (),
             Act::Key(_) => self.close_list(),
             Act::Wallpaper(to) => self.set_wallpaper(to.as_deref()),
+            Act::WallpaperOnly => self.wallpaper_only(),
+            Act::WallpaperShared => self.set_own(None),
             Act::Line(i) => {
                 // (It came by itself, and what was done just then was meant for something else.)
                 if self.lists.choice.as_ref().is_some_and(|c| !c.of.shares.is_empty() && c.since.elapsed() < STILL) {

@@ -78,6 +78,7 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     shell.activation = activation;
     shell.clips.manager = globals.bind(&qh, 1..=1, ()).ok();
     shell.clips.arrived = Some(hear(&handle, Shell::copied)?);
+    shell.wallpapers.arrived = Some(hear(&handle, Shell::small_wallpaper)?);
     shell.shots.manager = globals.bind(&qh, 1..=2, ()).ok();
     shell.shots.done = Some(hear(&handle, Shell::shot_done)?);
     crate::bus::start(hear(&handle, Shell::said)?);
