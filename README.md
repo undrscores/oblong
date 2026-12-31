@@ -10,6 +10,19 @@ with. It is black and moves its bar's contents about by a few px, because OLED m
 It is young. [docs/PLAN.md](docs/PLAN.md) says what there is and what comes next, and [CHANGELOG.md](CHANGELOG.md) what its
 limits are.
 
+## Highlights
+
+- **A bar** with your tags, the window's title, the clock, a small map of the canvas, the processor, the memory, how warm
+  the video card is, and anything a command of yours can print.
+- **A launcher** for programs, the windows of every tag, the zones and bookmarks of uwc, sums and commands.
+- **The canvas:** a map of it, to go to windows and places, or to move windows about.
+- **Wallpapers** from a list with small pictures of them, for every tag or for one.
+- **Notifications**, do not disturb, and a history of what you copied.
+- **Controls** for sound, brightness, HDR, the night light, networks, Bluetooth and the tray.
+- **Screenshots, films and sharing the screen.**
+- **A lock screen and a login screen**, in the same font as the rest.
+- **A settings window** for oblong and uwc. It speaks English, Dutch, German, French and Spanish.
+
 ## NixOS
 
 In your `flake.nix`:
@@ -132,9 +145,9 @@ away when you say so. "New: run a command" is for a key of your own. Mouse butto
 ## Wallpaper
 
 Put PNG or JPEG pictures in `Wallpapers` in your folder for pictures (`wallpaper { folder "..."; }` is another one).
-`oblong wallpaper` lists them, with small pictures of them, and Enter puts the chosen one behind everything. With "Only for tag 2" on, it is for that tag only: a
-`tag 2 { background-image ... }` block in uwc's config. `oblong wallpaper next` and `previous`
-go through them without a list, for a key of your own. uwc draws it: oblong writes `background-image` in
+`oblong wallpaper` lists them, with small pictures of them, and Enter puts the chosen one behind everything. With "Only
+for tag 2" on, it is for that tag only: a `tag 2 { background-image ... }` block in uwc's config.
+`oblong wallpaper next` and `previous` go through them without a list, for a key of your own. uwc draws it: oblong writes `background-image` in
 `~/.config/uwc/config.kdl`, as the settings window does, and `background-image-mode "fill"`. How else it can lie on the
 canvas is on the settings page about the background.
 
