@@ -179,7 +179,7 @@ const UWC: [(usize, &str, &[&str]); 18] = [
     ),
     (4, "Marks and names on it", &["offscreen-*", "title-*", "zone-*", "hint-*"]),
     (6, "How long things take", &["*-ms", "open-scale", "bounce", "layer-ms"]),
-    (5, "Focus", &["mod-key", "sloppy-focus", "focus-on-activation", "per-window-layout"]),
+    (5, "Focus", &["mod-key", "sloppy-focus", "focus-in-view", "focus-on-activation", "per-window-layout"]),
     (5, "New windows", &["new-window-*", "session-restore"]),
     (5, "Moving and snapping", &["snap-*", "move-step", "group-gap", "maximize-gap"]),
     (5, "Tiling", &["tile-*"]),
@@ -226,7 +226,7 @@ const OBLONG: [(usize, &str, &str); 23] = [
 ];
 
 /// What says too little by itself.
-const NAMES: [(&str, &str); 20] = [
+const NAMES: [(&str, &str); 21] = [
     ("view-ms", "The view moves"),
     ("switcher-delay-ms", "Alt+Tab shows its list after"),
     ("open-ms", "A window opens"),
@@ -240,6 +240,7 @@ const NAMES: [(&str, &str); 20] = [
     ("fullscreen-bg", "Behind a fullscreen window"),
     ("warp-cursor", "The pointer goes along with the focus"),
     ("sloppy-focus", "The pointer gives the keyboard"),
+    ("focus-in-view", "A window that shows has the keyboard"),
     ("per-window-layout", "A keyboard layout for each window"),
     ("capture-dmabuf", "Screen sharing without copies"),
     ("offscreen-marks", "Marks for windows out of view"),
