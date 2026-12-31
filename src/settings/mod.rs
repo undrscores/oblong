@@ -88,21 +88,12 @@ struct Settings {
     quit: bool,
 }
 
-/// The program that is at the other end of uwc's socket.
-fn program_of(uwc: &Uwc) -> PathBuf {
-    let pid = rustix::net::sockopt::socket_peercred(&uwc.socket).map(|c| c.pid.as_raw_nonzero());
-    pid.ok()
-        .and_then(|p| std::fs::read_link(format!("/proc/{p}/exe")).ok())
-        .filter(|p| p.exists())
-        .unwrap_or("uwc".into())
-}
-
 impl Settings {
     fn new(uwc: Uwc, oblong_file: Option<PathBuf>, open: &str) -> Self {
         let mut s = Self {
             config: Config::default(),
             accent: [0, 0x55, 0x77, 255],
-            checker: program_of(&uwc),
+            checker: crate::uwc::program_of(&uwc),
             uwc,
             state: State::default(),
             options: Described::default(),
@@ -743,7 +734,7 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 /// What the uwc that runs says about a config. (If it cannot be asked: it will say so itself.)
-fn check(uwc: &PathBuf, file: &std::path::Path) -> Result<(), String> {
+pub fn check(uwc: &PathBuf, file: &std::path::Path) -> Result<(), String> {
     let Ok(out) = std::process::Command::new(uwc).arg("-t").arg("-c").arg(file).output() else { return Ok(()) };
     if out.status.success() {
         return Ok(());

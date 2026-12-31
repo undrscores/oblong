@@ -4,6 +4,7 @@
 binds defaults=true {
     Mod+D title="Applications" { spawn "oblong" "launcher"; }
     Mod+Shift+C title="Map of the canvas" { spawn "oblong" "canvas"; }
+    Mod+Shift+W title="Wallpaper" { spawn "oblong" "wallpaper"; }
     Mod+B title="Hide the bar, or have it always there" { spawn "oblong" "bar"; }
     Mod+I title="Notifications you missed" { spawn "oblong" "notifications"; }
     Mod+Shift+I title="Do not disturb, or do" { spawn "oblong" "quiet"; }

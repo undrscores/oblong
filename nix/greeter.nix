@@ -40,6 +40,9 @@ testers.runNixOSTest {
         machine.wait_until_succeeds("journalctl -b -t oblong-greeter | grep -q .", timeout=60)
         machine.sleep(8) # (It is drawn, which nothing tells.)
 
+    # The font that alice chose for herself, before she ever logged in.
+    machine.succeed("""su - alice -c 'mkdir -p ~/.config/oblong && echo "font \\"DejaVu Serif\\" size=19" > ~/.config/oblong/config.kdl'""")
+
     shown()
     machine.screenshot("greeter")
     machine.send_chars("wrong\n", delay=0.1)
@@ -61,11 +64,15 @@ testers.runNixOSTest {
     machine.succeed("tr '\\0' '\\n' < /proc/$(pgrep -u alice -f -- '--backend udev' | head -1)/environ | grep -x XDG_CURRENT_DESKTOP=uwc")
     machine.succeed("grep -x alice /var/lib/oblong-greeter/last && grep -x uwc.desktop /var/lib/oblong-greeter/last")
     machine.screenshot("session")
+    # It is written down for the login screen.
+    machine.wait_until_succeeds("grep -x 19 /var/lib/oblong-looks/alice", timeout=60)
+    machine.succeed("grep -x 'DejaVu Serif' /var/lib/oblong-looks/alice")
 
     # Logging out is the login screen again, and bob can be next.
     machine.succeed(alice("uwc msg quit"))
     machine.wait_until_fails("pgrep -u alice -f -- '--backend udev'", timeout=60)
     shown()
+    machine.screenshot("with-her-font")
     machine.send_key("down")
     machine.send_chars("hidden\n", delay=0.1)
     machine.wait_until_succeeds("pgrep -u bob -f -- '--backend udev'", timeout=60)

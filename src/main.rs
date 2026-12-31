@@ -27,6 +27,7 @@ mod launcher;
 mod light;
 mod list;
 mod lock;
+mod looks;
 mod map;
 mod media;
 mod network;

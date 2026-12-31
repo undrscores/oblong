@@ -354,6 +354,15 @@ fn news(line: &[u8]) -> Option<News> {
     }
 }
 
+/// The program that is at the other end of uwc's socket.
+pub fn program_of(uwc: &Uwc) -> std::path::PathBuf {
+    let pid = rustix::net::sockopt::socket_peercred(&uwc.socket).map(|c| c.pid.as_raw_nonzero());
+    pid.ok()
+        .and_then(|p| std::fs::read_link(format!("/proc/{p}/exe")).ok())
+        .filter(|p| p.exists())
+        .unwrap_or("uwc".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

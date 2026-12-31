@@ -387,6 +387,13 @@ pub struct Opt {
     more: String,
 }
 
+impl Described {
+    /// What this option is, if it is a text.
+    pub fn text(&self, name: &str) -> Option<String> {
+        self.options.iter().find(|o| o.name == name)?.value.as_str().map(String::from)
+    }
+}
+
 fn fits(pattern: &str, name: &str) -> bool {
     match (pattern.strip_prefix('*'), pattern.strip_suffix('*')) {
         (Some(p), Some(_)) => name.contains(p.trim_end_matches('*')),

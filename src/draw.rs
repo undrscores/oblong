@@ -75,6 +75,11 @@ impl Fonts {
         Self { system: FontSystem::new(), glyphs, lines, asked: String::new(), family: None }
     }
 
+    /// The family that is drawn with, if the system could say.
+    pub fn family(&self) -> Option<&str> {
+        self.family.as_deref()
+    }
+
     pub fn set(&mut self, name: &str) {
         if self.asked != name {
             self.asked = name.into();

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- oblong: a screen that is wider than high, with its bar. -->
+  <rect width="128" height="128" fill="#000000"/>
+  <rect x="16" y="34" width="96" height="60" fill="none" stroke="#b8b8b8" stroke-width="8"/>
+  <rect x="20" y="38" width="88" height="14" fill="#005577"/>
+  <rect x="20" y="38" width="20" height="14" fill="#0099cc"/>
+</svg>

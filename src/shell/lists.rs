@@ -42,6 +42,7 @@ enum What {
     Bluetooth,
     /// What was typed: only what matches shows.
     Clipboard(String),
+    Wallpaper,
     Keys(String),
     Choice(String),
 }
@@ -80,6 +81,8 @@ enum Act {
     Device(Box<Device>),
     Clip(Arc<Clip>),
     Line(usize),
+    /// A picture, or none.
+    Wallpaper(Option<PathBuf>),
     /// (There is nothing to do with it.)
     Key(String),
 }
@@ -94,6 +97,7 @@ impl Act {
             (Self::Device(a), Self::Device(b)) => a.path() == b.path(),
             (Self::Clip(a), Self::Clip(b)) => Arc::ptr_eq(a, b),
             (Self::Line(a), Self::Line(b)) => a == b,
+            (Self::Wallpaper(a), Self::Wallpaper(b)) => a == b,
             (Self::Key(a), Self::Key(b)) => a == b,
             _ => std::mem::discriminant(self) == std::mem::discriminant(other),
         }
@@ -275,6 +279,20 @@ impl Shell {
         }
         self.toggle_list(What::Clipboard(String::new()), output);
         Ok(())
+    }
+
+    pub(super) fn toggle_wallpapers(&mut self, output: &str) -> Result<(), String> {
+        self.ask_wallpaper(None)?;
+        self.toggle_list(What::Wallpaper, output);
+        Ok(())
+    }
+
+    /// Said where it is looked at: below the list of the wallpapers, or else by itself.
+    pub(super) fn wallpaper_note(&mut self, text: String) {
+        match self.lists.open.as_mut().filter(|l| l.what == What::Wallpaper) {
+            Some(l) => (l.note, l.used) = (Some((text, true)), Instant::now()),
+            None => self.say(text),
+        }
     }
 
     pub(super) fn toggle_keys(&mut self, output: &str) {
@@ -518,6 +536,19 @@ impl Shell {
                 all.extend(self.clips.matching(typed).map(|c| (row(c), Act::Clip(c.clone()))));
                 t!("Clipboard").into()
             }
+            What::Wallpaper => {
+                let current = &self.wallpapers.current;
+                all.push((mark(t!("No wallpaper"), current.is_empty(), String::new()), Act::Wallpaper(None)));
+                if !self.wallpapers.files.is_empty() {
+                    all.push(line());
+                }
+                all.extend(self.wallpapers.files.iter().map(|f| {
+                    let name = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                    let on = f.to_str() == Some(current);
+                    (mark(name, on, String::new()), Act::Wallpaper(Some(f.clone())))
+                }));
+                t!("Wallpaper").into()
+            }
             What::Keys(typed) => {
                 all.extend(key_rows(&self.lists.keys, typed).into_iter().map(|r| {
                     let act = if r.line { Act::Nothing } else { Act::Key(format!("{} {}", r.right, r.text)) };
@@ -551,6 +582,9 @@ impl Shell {
                 What::Tray if rows.is_empty() => Some((t!("nothing is there").into(), false)),
                 What::Clipboard(ref t) if rows.is_empty() && t.is_empty() => {
                     Some((t!("nothing was copied yet").into(), false))
+                }
+                What::Wallpaper if self.wallpapers.files.is_empty() => {
+                    Some((t!("put pictures in {}", self.config.wallpaper.folder), false))
                 }
                 What::Keys(_) if self.lists.keys.is_empty() => Some((t!("one moment").into(), false)),
                 What::Clipboard(_) | What::Keys(_) | What::Choice(_) if rows.is_empty() => {
@@ -842,6 +876,7 @@ impl Shell {
             }
             _ if more => (),
             Act::Key(_) => self.close_list(),
+            Act::Wallpaper(to) => self.set_wallpaper(to.as_deref()),
             Act::Line(i) => {
                 // (It came by itself, and what was done just then was meant for something else.)
                 if self.lists.choice.as_ref().is_some_and(|c| !c.of.shares.is_empty() && c.since.elapsed() < STILL) {

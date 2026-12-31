@@ -237,6 +237,11 @@ pub struct Calendar {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+pub struct Wallpaper {
+    pub folder: String,
+}
+
+#[derive(Clone, PartialEq, Debug)]
 pub struct Clipboard {
     /// How many things that were copied it remembers.
     pub keep: usize,
@@ -297,13 +302,15 @@ pub struct Config {
     pub clipboard: Clipboard,
     pub timer: Timer,
     pub calendar: Calendar,
+    pub wallpaper: Wallpaper,
 }
 
 /// What a bar can have without `custom`.
-pub const ITEMS: [&str; 18] = [
+pub const ITEMS: [&str; 19] = [
     "tags",
     "title",
     "clock",
+    "canvas",
     "zoom",
     "layout",
     "keyboard",
@@ -361,6 +368,7 @@ impl Default for Config {
                     "timer",
                     "awake",
                     "caps-lock",
+                    "canvas",
                     "zoom",
                     "layout",
                     "keyboard",
@@ -418,6 +426,7 @@ impl Default for Config {
                 keep: 100,
                 skip: list(&["keepassxc", "bitwarden", "1password", "proton-pass", "enpass"]),
             },
+            wallpaper: Wallpaper { folder: "$PICTURES/Wallpapers".into() },
             greeter: Greeter { users: Vec::new(), session: "uwc".into() },
             power: Power {
                 width: 200.0,
@@ -840,6 +849,15 @@ impl Config {
                     }
                 }
             }
+            "wallpaper" => {
+                only(0)?;
+                for s in settings(n)? {
+                    match s.name {
+                        "folder" => self.wallpaper.folder = s.text()?,
+                        _ => return s.unknown("wallpaper"),
+                    }
+                }
+            }
             "clipboard" => {
                 only(0)?;
                 for s in settings(n)? {
@@ -996,7 +1014,12 @@ pub fn under(file: Option<&Path>) -> R<Config> {
 
 /// Everything together. A file that is not there is as good as an empty one.
 pub fn read(file: Option<&Path>) -> R<Config> {
-    let (under, Some(file)) = (under(file)?, file) else { return Ok(Config::default()) };
+    let Some(file) = file else { return under(None) };
+    over(&under(Some(file))?, file)
+}
+
+/// What a file says, on top of this.
+pub fn over(under: &Config, file: &Path) -> R<Config> {
     let named = |e| format!("{}, {e}", file.file_name().unwrap_or_default().to_string_lossy());
     read_text(file)?.map_or(Ok(under.clone()), |t| under.with(&t).map_err(named))
 }

@@ -22,7 +22,7 @@ program. It is made to be tinkered with, and looks good untouched.
 
 | | | |
 |---|---|---|
-| 1 | **Bar**: tags, title, clock, zoom, layout, keyboard, and your own commands; always there, or only while Mod is held, at the edge of the screen and after a tag switch | done |
+| 1 | **Bar**: tags, title, clock, a small map, zoom, layout, keyboard, and your own commands; always there, or only while Mod is held, at the edge of the screen and after a tag switch | done |
 | | **Canvas**: a map of the windows on every tag, with uwc's zones and bookmarks; click, drag windows and the view, zoom, keys | done |
 | 2 | **Launcher** for applications: by name or what they do, those used most first | done |
 | 3 | **Volume** (and which speakers and microphone), **brightness** (the monitor's own; in HDR uwc's `hdr-white`), **HDR** on and off, **night light**: a panel with sliders, and one that shows after a key | done |
@@ -35,7 +35,7 @@ program. It is made to be tinkered with, and looks good untouched.
 | 10 | **Settings**: a window for everything that can be set, in oblong and in uwc. It changes one line in your config and leaves the rest as you wrote it | done |
 | 11 | What ushell had, the shell before this one: **what plays** with its keys, a **volume for every program**, **calendar**, **timer**, staying **awake**, the **battery** and power profiles, **films** of the screen, a **color** from the screen, sums and commands in the launcher | done |
 
-Not planned, because uwc has them: a window switcher and a wallpaper. And because this is a shell and
+Not planned, because uwc has them: a window switcher and drawing the wallpaper (oblong only chooses it). And because this is a shell and
 not a desktop: a dock, widgets, themes for other programs. The weather and the like can be a `custom` item in the bar.
 
 Needed in uwc: `mod_held` in its state (done), changing `hdr-white` while it runs (done), and `describe`, which tells what all its

@@ -15,6 +15,7 @@ mod services;
 mod shots;
 mod stays;
 mod timers;
+mod wallpaper;
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -137,6 +138,7 @@ pub struct Shell {
     custom: HashMap<String, Custom>,
     printed: HashMap<String, String>,
     map: Option<canvas::Map>,
+    wallpapers: wallpaper::Wallpapers,
     search: Option<Search>,
     message: Option<Message>,
     controls: Option<levels::Controls>,
@@ -233,6 +235,7 @@ impl Shell {
             custom: HashMap::new(),
             printed: HashMap::new(),
             map: None,
+            wallpapers: Default::default(),
             search: None,
             message: None,
             controls: None,
@@ -308,6 +311,16 @@ impl Shell {
             self.contents.clear();
         }
         self.fonts.set(&self.config.font);
+        self.tell_looks();
+    }
+
+    /// Writes down the font for the login screen.
+    fn tell_looks(&self) {
+        let dir = crate::looks::dir();
+        let Some(family) = self.fonts.family().filter(|_| dir.is_dir()) else { return };
+        if let Ok(user) = crate::pam::name_of(crate::pam::me()) {
+            crate::looks::tell(&dir, &user.to_string_lossy(), family, self.config.font_size);
+        }
     }
 
     fn redraw(&mut self) {
@@ -319,7 +332,7 @@ impl Shell {
 
     pub fn news(&mut self, news: News) {
         match news {
-            News::Described(_) => (),
+            News::Described(d) => self.wallpaper_is(&d),
             News::Binds(all) => self.keys_are(all.lines),
             News::Accent(c) => {
                 if std::mem::replace(&mut self.accent, c) != c {
@@ -424,6 +437,8 @@ impl Shell {
             Request::Power => self.toggle_power(&self.state.selmon.clone()),
             Request::Clipboard => self.toggle_clipboard(&self.state.selmon.clone())?,
             Request::Keys => self.toggle_keys(&self.state.selmon.clone()),
+            Request::Wallpaper(None) => self.toggle_wallpapers(&self.state.selmon.clone())?,
+            Request::Wallpaper(step) => self.ask_wallpaper(step)?,
             Request::Screenshot(of, after) => self.shoot_in(of, after)?,
             Request::Color => self.shoot(Of::Part, shots::For::Color)?,
             Request::Record(None) if self.recording() => self.stop_recording(),
@@ -452,7 +467,7 @@ impl Shell {
                         "height": p.size.1, "scale": p.scale });
                     if p.kind == Kind::Bar {
                         let cells = self.contents.get(&p.output).map(|c| &c.0 .0[..]).unwrap_or_default();
-                        let cell = |c: &bar::Cell| serde_json::json!({ "text": c.text, "x": c.at.x, "width": c.at.w, "picture": c.picture.is_some() });
+                        let cell = |c: &bar::Cell| serde_json::json!({ "text": c.text, "x": c.at.x, "width": c.at.w, "picture": c.picture.is_some(), "map": c.map.is_some() });
                         v["contents"] = cells.iter().map(cell).collect();
                     }
                     if let (Kind::Launcher, Some(s)) = (p.kind, &self.search) {

@@ -148,6 +148,12 @@ in
         group = "greeter";
         mode = "0700";
       };
+      # The font of each user, for the login screen: theirs to write, in a file of their own.
+      systemd.tmpfiles.settings.oblong-looks."/var/lib/oblong-looks".d = {
+        user = "root";
+        group = "root";
+        mode = "1777";
+      };
       assertions = [
         {
           assertion = config.programs.uwc.enable or false;
