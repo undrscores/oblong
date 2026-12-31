@@ -85,6 +85,8 @@ enum Act {
     Wallpaper(Option<PathBuf>),
     /// Whether the choice is for the tag that shows only.
     WallpaperOnly,
+    /// Whether another one comes by chance every so often.
+    WallpaperByChance,
     /// That tag has none of its own any more.
     WallpaperShared,
     /// (There is nothing to do with it.)
@@ -539,8 +541,12 @@ impl Shell {
                 t!("Bluetooth").into()
             }
             What::Clipboard(typed) => {
-                let row =
-                    |c: &Arc<Clip>| Row { right: c.about.clone(), picture: c.picture.clone(), ..Row::new(&c.title) };
+                let row = |c: &Arc<Clip>| Row {
+                    right: c.about.clone(),
+                    picture: c.picture.clone(),
+                    mark: self.clips.is_pinned(c).then_some(true),
+                    ..Row::new(&c.title)
+                };
                 all.extend(self.clips.matching(typed).map(|c| (row(c), Act::Clip(c.clone()))));
                 t!("Clipboard").into()
             }
@@ -552,6 +558,10 @@ impl Shell {
                     let row = Row::new(t!("The same as the other tags"));
                     all.push((mark(row.text, false, String::new()), Act::WallpaperShared));
                 }
+                let every = self.config.wallpaper.every;
+                let often = every.map_or(10 * 60, |e| e.as_secs());
+                let often = if often.is_multiple_of(60) { format!("{}m", often / 60) } else { format!("{often}s") };
+                all.push((mark(t!("Random, every {}", often), every.is_some(), String::new()), Act::WallpaperByChance));
                 all.push((mark(t!("No wallpaper"), shown.is_empty(), String::new()), Act::Wallpaper(None)));
                 if !w.files.is_empty() {
                     all.push(line());
@@ -630,7 +640,8 @@ impl Shell {
             Act::Net(ref n) if n.known() && matches!(n.kind, network::Kind::Wifi { .. }) => t!("Delete: forget it"),
             Act::Device(ref d) if d.known => t!("Delete: forget it"),
             Act::Item(ref i) if i.has_menu() => t!("Right: its menu"),
-            Act::Clip(_) => t!("Delete: forget it, with Shift: all"),
+            Act::Clip(ref c) if self.clips.is_pinned(c) => t!("Right: unpin it, Delete: forget it"),
+            Act::Clip(_) => t!("Right: pin it, Delete: forget it, with Shift: all"),
             Act::Key(_) => t!("Escape: away with it"),
             _ => "",
         };
@@ -643,7 +654,13 @@ impl Shell {
                 !r.dim
                     && !matches!(
                         a,
-                        Act::Nothing | Act::Back | Act::Hidden | Act::Wifi(_) | Act::Power(_) | Act::WallpaperOnly
+                        Act::Nothing
+                            | Act::Back
+                            | Act::Hidden
+                            | Act::Wifi(_)
+                            | Act::Power(_)
+                            | Act::WallpaperOnly
+                            | Act::WallpaperByChance
                     )
             };
             l.at = view.rows.iter().zip(&acts).position(first).unwrap_or(0);
@@ -814,6 +831,8 @@ impl Shell {
             Some(Key::Left) => self.list_back(),
             Some(Key::Remove) if held.shift && matches!(l.what, What::Clipboard(_)) => self.clips.clear(),
             Some(Key::Remove) => self.list_forget(),
+            // (Where text is typed Left and Right are nothing else.)
+            None if e.keysym == Keysym::Right && matches!(l.what, What::Clipboard(_)) => self.list_choose(true),
             None if e.keysym == Keysym::Menu => self.list_choose(true),
             None if e.keysym == Keysym::BackSpace => self.list_back(),
             None => (),
@@ -891,6 +910,12 @@ impl Shell {
                     self.close_list();
                 }
             }
+            Act::Clip(c) if more => {
+                if !self.clips.pin(&c) {
+                    l.note = Some((t!("that is too large to keep").into(), true));
+                }
+                self.dirty(Kind::List);
+            }
             Act::Clip(c) => {
                 self.close_list();
                 self.copy_again(&c);
@@ -899,6 +924,7 @@ impl Shell {
             Act::Key(_) => self.close_list(),
             Act::Wallpaper(to) => self.set_wallpaper(to.as_deref()),
             Act::WallpaperOnly => self.wallpaper_only(),
+            Act::WallpaperByChance => self.wallpaper_by_chance(),
             Act::WallpaperShared => self.set_own(None),
             Act::Line(i) => {
                 // (It came by itself, and what was done just then was meant for something else.)

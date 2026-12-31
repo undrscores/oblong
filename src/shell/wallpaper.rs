@@ -42,6 +42,10 @@ pub struct Wallpapers {
     file: Option<PathBuf>,
     /// Which way the next or previous one was asked for, until uwc has said which one shows.
     step: Option<isize>,
+    /// When the next one by chance comes, and how long that was for.
+    due: Option<(Instant, Duration)>,
+    /// Those that have had their turn, the last one at the end.
+    had: Vec<PathBuf>,
     /// What was written: does uwc say so too?
     expect: Option<String>,
 }
@@ -96,6 +100,26 @@ fn small(file: &Path) -> Option<Picture> {
     Some(p.small(SMALL.0, SMALL.1))
 }
 
+/// One that has not had its turn yet, chosen by `chance`; when all have, they start again, not with the last one.
+fn any<'a>(all: &'a [PathBuf], had: &mut Vec<PathBuf>, chance: u64) -> Option<&'a PathBuf> {
+    had.retain(|p| all.contains(p));
+    let mut left: Vec<_> = all.iter().filter(|p| !had.contains(p)).collect();
+    if left.is_empty() {
+        let last = had.pop();
+        had.clear();
+        left = all.iter().filter(|p| all.len() < 2 || Some(*p) != last.as_ref()).collect();
+    }
+    let next = *left.get((chance % left.len().max(1) as u64) as usize)?;
+    had.push(next.clone());
+    Some(next)
+}
+
+/// Different every time, which is all that a wallpaper needs.
+fn chance() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new().build_hasher().finish()
+}
+
 /// The one `by` further than this one, round and round; from none, the first or the last.
 fn stepped<'a>(all: &'a [PathBuf], current: &str, by: isize) -> Option<&'a PathBuf> {
     let n = all.len() as isize;
@@ -134,6 +158,61 @@ impl Shell {
         (self.wallpapers.step, self.wallpapers.only) = (step, None);
         self.uwc.send("describe");
         Ok(())
+    }
+
+    /// Another one by chance, for every tag that has none of its own. Only for now: uwc's config stays as it is.
+    pub(super) fn random_wallpaper(&mut self) -> Result<(), String> {
+        let folder = shots::folder(&self.config.wallpaper.folder);
+        let all = pictures(&folder);
+        // (What shows now has had its turn.)
+        let current = PathBuf::from(&self.wallpapers.current);
+        if self.wallpapers.had.is_empty() && all.contains(&current) {
+            self.wallpapers.had.push(current);
+        }
+        let next = any(&all, &mut self.wallpapers.had, chance()).and_then(|p| p.to_str());
+        let next = next.ok_or_else(|| t!("there are no pictures in {}", folder.display()))?.to_string();
+        self.uwc.send(&format!("set background-image {}", edit::quoted(&next)));
+        self.uwc.send("set background-image-mode \"fill\"");
+        self.wallpapers.current = next;
+        self.dirty(Kind::List);
+        Ok(())
+    }
+
+    pub(super) fn turn_wallpaper(&mut self, now: Instant, wake: &mut Wake) {
+        let Some(every) = self.config.wallpaper.every else {
+            self.wallpapers.due = None;
+            return;
+        };
+        if self.wallpapers.due.is_none_or(|(at, was)| at <= now || was != every) {
+            // (A folder without pictures: looked in again the next time.)
+            let _ = self.random_wallpaper();
+            self.wallpapers.due = Some((now + every, every));
+        }
+        if let Some((at, _)) = self.wallpapers.due {
+            wake.at(at);
+        }
+    }
+
+    /// Turns that on or off, in oblong's config.
+    pub(super) fn wallpaper_by_chance(&mut self) {
+        let on = self.config.wallpaper.every.is_none();
+        let every = on.then(|| Duration::from_secs(10 * 60));
+        if let Err(e) = self.write_every(if on { "\"10m\"" } else { "\"never\"" }) {
+            self.wallpaper_note(t!("{}. It is like this only for now", e));
+        }
+        self.config.wallpaper.every = every;
+        self.dirty(Kind::List);
+    }
+
+    fn write_every(&self, value: &str) -> Result<(), String> {
+        let file = self.file.as_ref().ok_or(t!("oblong has no config file"))?;
+        let was = crate::config::read_text(file)?.unwrap_or_default();
+        let new = edit::set(&was, &way(&["wallpaper", "every"]), value)?;
+        let check = |f: &Path| {
+            let text = crate::config::read_text(f)?.unwrap_or_default();
+            Config::default().with(&text).map(drop)
+        };
+        edit::write(file, &new, check).map_err(|w| w.what)
     }
 
     fn tag_shown(&self) -> u32 {
@@ -200,6 +279,11 @@ impl Shell {
         if self.wallpapers.only_here() {
             return self.set_own(Some(value));
         }
+        // What was chosen by hand stays as long as one by chance would; "no wallpaper" stays for good.
+        if value.is_empty() && self.config.wallpaper.every.is_some() {
+            self.wallpaper_by_chance();
+        }
+        self.wallpapers.due = self.config.wallpaper.every.map(|e| (Instant::now() + e, e));
         match self.write_wallpaper(&value, None) {
             Ok(()) => {
                 self.wallpapers.expect = Some(value.clone());
@@ -290,6 +374,19 @@ mod tests {
     fn what_a_tag_has() {
         let config = "options { background-image \"/all.png\"; }\ntag 2 {\n    background-image \"/two.png\"\n}\n";
         assert_eq!((own_of(config, 2), own_of(config, 1)), (Some("/two.png".into()), None));
+    }
+
+    #[test]
+    fn each_has_its_turn() {
+        let all: Vec<PathBuf> = ["a", "b", "c"].iter().map(PathBuf::from).collect();
+        let mut had = Vec::new();
+        let mut seen: Vec<_> = (0..300).map(|i| any(&all, &mut had, i * 7 + i / 3).unwrap().clone()).collect();
+        assert!(seen.windows(2).all(|w| w[0] != w[1]), "never the same twice in a row");
+        for round in seen.chunks_mut(3) {
+            round.sort();
+            assert_eq!(round, all);
+        }
+        assert_eq!((any(&all[..1], &mut had, 5), any(&[], &mut had, 5)), (Some(&all[0]), None));
     }
 
     #[test]

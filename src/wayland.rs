@@ -77,6 +77,7 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     shell.night.manager = gamma;
     shell.activation = activation;
     shell.clips.manager = globals.bind(&qh, 1..=1, ()).ok();
+    shell.clips.load(crate::apps::dir("XDG_STATE_HOME", ".local/state").map(|d| d.join("oblong/pinned")));
     shell.clips.arrived = Some(hear(&handle, Shell::copied)?);
     shell.wallpapers.arrived = Some(hear(&handle, Shell::small_wallpaper)?);
     shell.shots.manager = globals.bind(&qh, 1..=2, ()).ok();

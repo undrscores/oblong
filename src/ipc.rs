@@ -42,7 +42,7 @@ pub const COMMANDS: [(&str, &str); 34] = [
     ("color", "copy the color of a point on the screen"),
     ("canvas", "the map of the canvas, or put it away"),
     ("keys", "what every key does: type to search"),
-    ("wallpaper [next|previous]", "the pictures of your wallpaper folder; or the next one at once"),
+    ("wallpaper [next|previous|random]", "the pictures of your wallpaper folder; or another one at once"),
     ("choose [TITLE]", "a list of the lines that it reads; prints the one you choose: ls | oblong choose File"),
     ("share", "the same for xdg-desktop-portal-wlr, which asks what a program may see of the screen"),
     ("set 'SETTINGS'", "change settings until the config is read again: set 'bar height=40'"),
@@ -166,7 +166,8 @@ impl Request {
             ("wallpaper", "") => Self::Wallpaper(None),
             ("wallpaper", "next") => Self::Wallpaper(Some(1)),
             ("wallpaper", "previous") => Self::Wallpaper(Some(-1)),
-            ("wallpaper", _) => return Err("`wallpaper` takes next, previous or nothing".into()),
+            ("wallpaper", "random") => Self::Wallpaper(Some(0)),
+            ("wallpaper", _) => return Err("`wallpaper` takes next, previous, random or nothing".into()),
             ("screenshot", words) => {
                 let mut words: Vec<_> = words.split_whitespace().collect();
                 let after = words.last().and_then(|w| time(w));

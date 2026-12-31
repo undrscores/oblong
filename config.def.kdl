@@ -153,9 +153,10 @@ calendar {                      // `oblong calendar`, or a click on the clock
 
 wallpaper {                     // `oblong wallpaper` lists its pictures; the one you choose becomes uwc's background-image
     folder "$PICTURES/Wallpapers" // PNG and JPEG
+    every "never"               // "10m": another one of them every so often, by chance; each once before one comes again
 }
 
-clipboard {                     // `oblong clipboard`: what you copied. It is only in memory: gone when you log out
+clipboard {                     // `oblong clipboard`: what you copied. In memory, gone when you log out; only what you pin is saved
     keep 100                    // 0 remembers nothing
     // Not what is copied in these programs (a part of the name of their windows). What a password manager marks as a
     // secret is never kept.

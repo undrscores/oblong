@@ -2,6 +2,7 @@
 
 use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::sync::{Arc, Mutex};
 
 use smithay_client_toolkit::reexports::client::{delegate_noop, event_created_child, Connection, Dispatch, Proxy};
@@ -16,6 +17,10 @@ use crate::clipboard::{wanted, Clip, OURS};
 /// Nothing larger is kept, and nobody may take longer to give it.
 const MOST: u64 = 64 << 20;
 const PATIENCE: Duration = Duration::from_secs(5);
+/// Nothing larger is pinned: all of it is written down.
+const PINNED_MOST: usize = 4 << 20;
+
+type Kinds = Vec<(String, Vec<u8>)>;
 
 #[derive(Default)]
 pub struct Clips {
@@ -27,6 +32,10 @@ pub struct Clips {
     last: u64,
     /// The newest first.
     all: Vec<Arc<Clip>>,
+    /// Those that stay, also when oblong is started again: the one pinned last first.
+    pinned: Vec<Arc<Clip>>,
+    /// Where those are written down.
+    file: Option<PathBuf>,
     /// What is in the clipboard now, if it is known.
     now: Option<Arc<Clip>>,
 }
@@ -34,11 +43,63 @@ pub struct Clips {
 impl Clips {
     pub fn matching(&self, words: &str) -> impl Iterator<Item = &Arc<Clip>> {
         let words = words.to_string();
-        self.all.iter().filter(move |c| c.matches(&words))
+        self.pinned.iter().chain(&self.all).filter(move |c| c.matches(&words))
+    }
+
+    pub fn is_pinned(&self, c: &Arc<Clip>) -> bool {
+        self.pinned.iter().any(|a| Arc::ptr_eq(a, c))
+    }
+
+    /// Reads what was pinned, and remembers where.
+    pub fn load(&mut self, file: Option<PathBuf>) {
+        let kept = file.as_ref().and_then(|f| std::fs::read(f).ok());
+        let kept: Vec<Kinds> = kept.and_then(|k| serde_json::from_slice(&k).ok()).unwrap_or_default();
+        self.pinned = kept.into_iter().filter_map(Clip::new).map(Arc::new).collect();
+        self.file = file;
+    }
+
+    /// Written down for the next time. (What was copied can be anybody's business: nobody else may read it.)
+    fn save(&self) {
+        let Some(file) = &self.file else { return };
+        let kinds: Vec<_> = self.pinned.iter().map(|c| &c.kinds).collect();
+        let new = file.with_extension("new");
+        let write = || -> std::io::Result<()> {
+            if let Some(dir) = file.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let _ = std::fs::remove_file(&new);
+            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new)?;
+            f.write_all(&serde_json::to_vec(&kinds)?)?;
+            f.sync_all()?;
+            std::fs::rename(&new, file)
+        };
+        if let Err(e) = write() {
+            eprintln!("oblong: {}: {e}", file.display());
+        }
+    }
+
+    /// Pins it, or unpins what is pinned. False: it is too large to keep.
+    pub fn pin(&mut self, c: &Arc<Clip>) -> bool {
+        if self.is_pinned(c) {
+            self.pinned.retain(|a| !Arc::ptr_eq(a, c));
+            self.all.insert(0, c.clone());
+        } else {
+            if c.kinds.iter().map(|k| k.1.len()).sum::<usize>() > PINNED_MOST {
+                return false;
+            }
+            self.all.retain(|a| !Arc::ptr_eq(a, c));
+            self.pinned.insert(0, c.clone());
+        }
+        self.save();
+        true
     }
 
     pub fn remove(&mut self, c: &Arc<Clip>) {
         self.all.retain(|a| !Arc::ptr_eq(a, c));
+        if self.is_pinned(c) {
+            self.pinned.retain(|a| !Arc::ptr_eq(a, c));
+            self.save();
+        }
     }
 
     pub fn clear(&mut self) {
@@ -59,7 +120,10 @@ impl Shell {
         let keep = self.config.clipboard.keep;
         self.clips.all.retain(|a| a.kinds != c.kinds);
         let late = number != self.clips.last && !self.clips.all.is_empty();
-        self.clips.all.insert(usize::from(late), c.clone());
+        // (What is pinned is in the list already.)
+        if !self.clips.pinned.iter().any(|a| a.kinds == c.kinds) {
+            self.clips.all.insert(usize::from(late).min(self.clips.all.len()), c.clone());
+        }
         if !late {
             self.clips.now = Some(c);
         }
@@ -216,3 +280,37 @@ impl Dispatch<ExtDataControlSourceV1, Arc<Clip>> for Shell {
 }
 
 delegate_noop!(Shell: ExtDataControlManagerV1);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_pinned_stays() {
+        let dir = std::env::temp_dir().join(format!("oblong-pinned-{}", std::process::id()));
+        let file = dir.join("pinned");
+        let text = |t: &str| Arc::new(Clip::new(vec![("text/plain".into(), t.into())]).unwrap());
+        let (a, b) = (text("a"), text("b"));
+        let mut c = Clips { all: vec![b, a.clone()], ..Default::default() };
+        c.load(Some(file.clone()));
+        let titles = |c: &Clips| c.matching("").map(|c| c.title.clone()).collect::<Vec<_>>();
+        assert!(c.pin(&a));
+        assert_eq!(titles(&c), ["a", "b"], "pinned first");
+        c.clear();
+        assert_eq!(titles(&c), ["a"], "not forgotten with the rest");
+        let mut again = Clips::default();
+        again.load(Some(file.clone()));
+        assert_eq!(titles(&again), ["a"]);
+        assert_eq!(
+            std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions()) & 0o777,
+            0o600
+        );
+        let large = Arc::new(Clip::new(vec![("text/plain".into(), vec![b'x'; PINNED_MOST + 1])]).unwrap());
+        assert!(!again.pin(&large));
+        let first = again.matching("").next().unwrap().clone();
+        again.remove(&first);
+        again.load(Some(file));
+        assert_eq!(titles(&again), Vec::<String>::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
