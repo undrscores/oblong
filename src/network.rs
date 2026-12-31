@@ -28,6 +28,8 @@ const CALL: Duration = Duration::from_secs(75);
 const SCANS: u32 = 3;
 /// Those that were called: they look like any other after that, but have to be set up as hidden.
 static HIDDEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Active connections that we ended, and whether they were on: what waits for one of them is not to say that it failed.
+static ENDED: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
 /// How long a new connection may take.
 const PATIENCE: Duration = Duration::from_secs(45);
 
@@ -399,6 +401,9 @@ fn act(s: &Service, d: Do, to: &Sender<Event>) {
             (net, r)
         }
         Do::Disconnect(net) => {
+            if let Some(a) = &net.active {
+                ENDED.lock().unwrap().push((a.clone(), net.is == Is::On));
+            }
             let path = net.active.as_deref().and_then(|a| ObjectPath::try_from(a).ok());
             let r = path.map(|p| s.call(ROOT, NM, "DeactivateConnection", &(p,)).map(drop));
             (net, r.unwrap_or(Ok(())).map_err(|e| (plain(&e), false)))
@@ -489,6 +494,19 @@ fn with_password(all: &mut HashMap<String, Props>, how: &str, password: &str) {
 fn connect(s: &Service, net: &Net, typed: Option<&Secret>) -> Result<(), (String, bool)> {
     let failed = |e: zbus::Error| (plain(&e), false);
     let (device, point) = (object(net.device.as_ref()), object(net.point.as_ref()));
+    // What the device does now ends with this.
+    let get = |path: &str, of: &str, name: &str| {
+        let answer = s.call(path, "org.freedesktop.DBus.Properties", "Get", &(of, name));
+        answer.ok().and_then(|a| a.body().deserialize::<OwnedValue>().ok())
+    };
+    let state = |path: &str, of| get(path, of, "State").and_then(|v| u32::try_from(v).ok());
+    if device.as_str() != "/" {
+        let now = get(device.as_str(), DEVICE, "ActiveConnection").and_then(|v| OwnedObjectPath::try_from(v).ok());
+        if let Some(a) = now.filter(|a| a.as_str() != "/") {
+            let on = state(a.as_str(), ACTIVE) == Some(2);
+            ENDED.lock().unwrap().push((a.to_string(), on));
+        }
+    }
     let mut fresh = None;
     let answer = if net.known() || net.kind == Kind::Wired {
         if let (Some(t), Some(saved)) = (typed, &net.saved) {
@@ -518,10 +536,6 @@ fn connect(s: &Service, net: &Net, typed: Option<&Secret>) -> Result<(), (String
     };
     // Whether it works shows later.
     let until = Instant::now() + PATIENCE;
-    let state = |path: &str, of| {
-        let get = s.call(path, "org.freedesktop.DBus.Properties", "Get", &(of, "State"));
-        get.ok().and_then(|a| u32::try_from(a.body().deserialize::<OwnedValue>().ok()?).ok())
-    };
     // (From 70 on it is let in, and waits for an address. Not when that is still the network before this one.)
     let (mut begun, mut inside) = (false, false);
     loop {
@@ -535,6 +549,14 @@ fn connect(s: &Service, net: &Net, typed: Option<&Secret>) -> Result<(), (String
             // (Gone, or going: it did not work.)
             _ => break,
         }
+    }
+    let ended = ENDED.lock().unwrap().iter().find(|e| e.0 == active.as_str()).map(|e| e.1);
+    if let Some(on) = ended {
+        // (One that never was on may have a wrong password.)
+        if let Some((new, _)) = fresh.filter(|_| !on) {
+            let _ = s.call(new.as_str(), SETTINGS, "Delete", &());
+        }
+        return Ok(());
     }
     // (A stick that was pulled out.)
     let pulled = device.as_str() != "/" && state(device.as_str(), DEVICE).is_none();

@@ -221,6 +221,10 @@ async fn activate(s: &ObjectServer, saved: &str, name: String, kind: &'static st
     let at = format!("{ROOT}/ActiveConnection/{}", LAST.fetch_add(1, Relaxed));
     let _ = s.at(at.as_str(), Active { name: name.clone(), kind, saved: saved.into(), state: 1 }).await;
     if kind == "802-11-wireless" {
+        // (What it was connected to, or about to be, is over.)
+        let device = s.interface::<_, Device>(format!("{ROOT}/Devices/2")).await.unwrap();
+        let before = device.get().await.active.clone();
+        let _ = s.remove::<Active, _>(before.as_str()).await;
         let point = match name.as_str() {
             "Café" => "3",
             "Cellar" => "5",
