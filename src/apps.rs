@@ -189,6 +189,16 @@ impl App {
     }
 }
 
+/// What starts the windows with this app-id: the file of that name, or else the program.
+pub fn of_window<'a>(all: &'a [App], app_id: &str) -> Option<&'a App> {
+    let small = |s: &str| s.to_lowercase();
+    let id = small(app_id);
+    let file = |a: &&App| small(a.id.trim_end_matches(".desktop")) == id;
+    let last = |a: &&App| small(a.id.trim_end_matches(".desktop")).rsplit('.').next() == Some(&id);
+    let runs = |a: &&App| a.command().first().and_then(|p| p.rsplit('/').next().map(small)).as_ref() == Some(&id);
+    all.iter().find(file).or_else(|| all.iter().find(last)).or_else(|| all.iter().find(runs))
+}
+
 fn initials(name: &str) -> String {
     name.split(|c: char| !c.is_alphanumeric()).filter_map(|w| w.chars().next()).collect()
 }
@@ -223,7 +233,7 @@ impl Used {
     }
 
     /// It is worth half as much after a month.
-    fn worth(&self, id: &str) -> f64 {
+    pub fn worth(&self, id: &str) -> f64 {
         let Some((times, last)) = self.apps.get(id) else { return 0.0 };
         times * 0.5f64.powf(now().saturating_sub(*last) as f64 / (30.0 * 86400.0))
     }

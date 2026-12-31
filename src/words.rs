@@ -71,6 +71,11 @@ fn language(which: &AtomicUsize) -> Option<&'static Language> {
     Some(&**ALL.get(which.load(Relaxed).checked_sub(1)?)?)
 }
 
+/// Which one it speaks: its place in [`LANGUAGES`] without "system", so 0 is English.
+pub fn number_now() -> usize {
+    TEXTS.load(Relaxed)
+}
+
 pub fn get(text: &'static str) -> &'static str {
     language(&TEXTS).and_then(|l| l.texts.get(text)).map_or(text, |t| t)
 }
@@ -168,6 +173,7 @@ mod tests {
         }
         all.extend(crate::power::ITEMS.iter().map(|n| n.1.into()));
         all.extend(crate::launcher::OWN.iter().map(|n| n.0.into()));
+        all.extend(crate::rules::SWITCHES.iter().map(|s| s.2.into()));
         all.extend(crate::settings::headings().map(String::from));
         // From other programs: power-profiles-daemon, the groups of keys of uwc.
         all.extend(

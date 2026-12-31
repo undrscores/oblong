@@ -88,6 +88,10 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | in the launcher | a part of the title or program of a window goes to it, on any tag; the name of a zone, or "bookmark", goes there on the canvas |
 | in the launcher | a calculation (`12.5 * 3`, `20% of 80`, `5 km in mi`): Enter copies the answer. `> command` runs it, `timer 10m tea` starts one, and oblong's own things are found too: "screenshot", "night light", "stay awake" |
 | in the launcher | `note buy milk` writes that down, one on a line in `notes.txt` in your folder for documents (`launcher { notes "..."; }`). Type a part of it, or `note` for all, to find it again: Enter copies it, Delete takes it away |
+| in the launcher | `:heart` finds an emoji or another sign by its name (`:arrow`, `:euro`, `:alpha`), in your language and in English: Enter copies it |
+| in the launcher | `remind 15:00 call mom` says so then; `remind tomorrow 9:00 ...`, `friday` and `2027-02-28` work too. Reminders stay when the computer is off: what you missed is said when you log in. `remind` alone shows them all, Delete takes one away. `oblong remind` does the same |
+| in the launcher | `save work` remembers which windows are open and where; type `work` later and Enter brings them back. See [below](#presets) |
+| "Rules for a program" in the launcher | choose a program that is open, and then on which tag it opens from now on, whether it floats, stays on top, and so on. oblong writes that as a `rule` into uwc's config |
 | Mod+Shift+A, or a click on the volume | the controls: volume (of every program that plays, too), speakers, microphone, what plays, brightness, HDR, night light, staying awake, do not disturb, game mode, the power profile, network, Bluetooth. Pull, scroll or use the arrows; Enter, or a right click on a slider, switches |
 | play, next and previous on the keyboard | they are for what plays, or played last |
 | a click on the clock | the month. Left and Right, or the wheel, go to another; Enter goes back |
@@ -102,6 +106,7 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | Print | a screenshot: click a window, draw a part, or Enter for the whole monitor. It is saved and copied; a click on the line that says so opens it |
 | Shift+Print, Mod+Print | of this monitor or of the window, at once |
 | Ctrl+Print, with Shift | a film of this monitor, or of a part that you draw: "rec" is in the bar, and the same key or a click on it ends it |
+| Alt+Print | copies the text in a part that you draw, or in a window that you click |
 | Mod+Shift+Print | copies the color of the point that you click |
 | Mod+Shift+C, or a click on the small map or the zoom in the bar | the map of the canvas: windows, the zones and bookmarks of uwc, and what the screen shows |
 | on the map, with the pointer | click a window, a place or the name of a zone to go there; drag a window to move it, onto a tag to send it there; drag beside the windows, or anywhere with the right button, to move the view; scroll to zoom |
@@ -155,9 +160,19 @@ for tag 2" on, it is for that tag only: a `tag 2 { background-image ... }` block
 `oblong wallpaper next` and `previous` go through them without a list, and `random` takes one by chance, for a key of your own.
 Folders in that folder are sets: the list has them, and with one chosen (`wallpaper { set "Nature"; }`) there are only its
 pictures, by chance too. "Random, every 10m" in the list (`wallpaper { every "10m"; }`) changes it by itself: each picture has its turn before one
-comes again. That is only for now, so uwc's config is left as it is, and a tag with a wallpaper of its own keeps it. uwc draws it: oblong writes `background-image` in
+comes again. A tag can have a set of its own: choose one with "Only for tag 2" on, or write `wallpaper { tag 1 { set "Nature"; }; tag 2 { set "Space"; }; }`.
+It gets another picture out of it with the others, or at every login when `every` is "never". That is only for now, so uwc's config is left as it is, and a tag with a wallpaper of its own keeps it. uwc draws it: oblong writes `background-image` in
 `~/.config/uwc/config.kdl`, as the settings window does, and `background-image-mode "fill"`. How else it can lie on the
 canvas is on the settings page about the background.
+
+## Presets
+
+`save work` in the launcher (or `oblong preset save work`) remembers every window: its program, tag, place, size, and
+whether it is pinned, on top, maximized or fullscreen. `work` (or `oblong preset work`, for a key of your own) brings
+them back: windows that are open go to their places, the other programs are started, and their windows go where they were
+when they open. What is in the windows is up to the programs. Other windows are left alone, and with several monitors a
+window goes to its place on the monitor that it opens on. Delete in the launcher, or `oblong preset forget work`, takes
+one away.
 
 ## Game mode
 
@@ -210,7 +225,9 @@ directory that greetd's user may write to. For the font, make `/var/lib/oblong-l
 
 ## Screenshots and the clipboard
 
-Screenshots go to `Screenshots` in your folder for pictures, and to the clipboard; `screenshot { }` changes that. What
+Screenshots go to `Screenshots` in your folder for pictures, and to the clipboard; `screenshot { }` changes that. For the
+text in one (Alt+Print) tesseract is needed: the NixOS module brings it (`programs.oblong.textReader`), elsewhere install
+`tesseract` and the data for your language. It runs on your own computer; nothing is sent anywhere. What
 you copy is kept in memory only, and is gone when oblong ends, except what you pin: that is written to
 `~/.local/state/oblong/pinned`, which only you can read. What a password manager marks as secret is not kept at all.
 A program that ends leaves what you copied from it behind.

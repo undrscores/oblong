@@ -8,10 +8,12 @@ use crate::config::{Color, Config, Rgba};
 use crate::draw::{Paper, Rect};
 use crate::ipc::Request;
 use crate::keys::{key, step, Key};
+use crate::reminders::Reminder;
 use crate::uwc::State;
+use crate::{presets, symbols, words};
 
 /// Commands of oblong that can be found too: what they are called, other words for it, and the command.
-pub const OWN: [(&str, &str, &str); 21] = [
+pub const OWN: [(&str, &str, &str); 23] = [
     ("Lock the screen", "", "lock"),
     ("Power menu", "shut down restart reboot log out off", "power"),
     ("Volume, brightness and more", "controls sound speakers microphone", "controls"),
@@ -21,6 +23,7 @@ pub const OWN: [(&str, &str, &str); 21] = [
     ("Keys", "shortcuts binds hotkeys help keyboard", "keys"),
     ("Screenshot", "picture of a part or a window", "screenshot"),
     ("Screenshot of the screen", "picture monitor", "screenshot screen"),
+    ("Copy text from the screen", "read ocr picture", "screenshot text"),
     ("Record the screen", "video film stop recording", "record"),
     ("Record a part of the screen", "video film", "record part"),
     ("Pick a color", "colour picker pipette", "color"),
@@ -32,6 +35,7 @@ pub const OWN: [(&str, &str, &str); 21] = [
     ("Notifications", "missed", "notifications"),
     ("Calendar", "month week date", "calendar"),
     ("Map of the canvas", "overview windows", "canvas"),
+    ("Rules for a program", "window always tag float open", "rules"),
     ("Wallpaper", "background picture image", "wallpaper"),
 ];
 /// Before the command in the `id` of those.
@@ -40,6 +44,10 @@ const OURS: &str = "oblong:";
 const UWC: &str = "uwc:";
 /// Before the text in the `id` of one that was written down.
 const JOT: &str = "note:";
+/// Before the time and the text in the `id` of a reminder.
+const REMINDER: &str = "reminder:";
+/// Before its name in the `id` of a preset.
+const PRESET: &str = "preset:";
 
 /// What is typed is something by itself.
 #[derive(Clone, PartialEq, Debug)]
@@ -64,12 +72,27 @@ fn special(typed: &str) -> Option<Special> {
         let what = what.trim().to_string();
         return Some(Special { text: what.clone(), about: t!("write it down"), then: Then::Jot(what) });
     }
+    let (word, rest) = typed.split_once(' ').unwrap_or((typed, ""));
+    let is = |en: &str, own: &str| [en, own].contains(&word.to_lowercase().as_str());
+    if is("remind", t!("remind")) {
+        let now = jiff::Zoned::now();
+        let r = crate::reminders::parse(rest, &now)?;
+        let text = format!("{}  {}", r.when(&now), r.text).trim_end().to_string();
+        return Some(Special { text, about: t!("say it then"), then: Then::Ask(Request::Remind(Some(r))) });
+    }
+    if is("save", t!("save")) && !rest.trim().is_empty() {
+        let name = rest.trim().to_string();
+        let then = Then::Ask(Request::Preset(presets::Do::Save(name.clone())));
+        return Some(Special { text: name, about: t!("save the open windows as this"), then });
+    }
     let text = crate::calc::answer(typed)?;
     Some(Special { then: Then::Copy(text.clone()), text, about: t!("copy it") })
 }
 
 pub struct Launcher {
     apps: Vec<App>,
+    /// Emoji and signs, when they are looked for.
+    signs: Option<Vec<App>>,
     used: Used,
     pub typed: String,
     /// It is above what was found.
@@ -92,6 +115,9 @@ pub enum Then {
     /// Write this down, or take it away again.
     Jot(String),
     Unjot(String),
+    /// Forget this reminder, or the preset with this name.
+    Unremind(Reminder),
+    Unsave(String),
     /// Of oblong itself.
     Ask(Request),
     /// A command for uwc.
@@ -125,6 +151,32 @@ pub fn places(s: &State, monitor: &str) -> Vec<App> {
     windows.chain(zones).chain(bookmarks).collect()
 }
 
+/// What was written down, the last first.
+pub fn jots(all: Vec<String>) -> impl Iterator<Item = App> {
+    all.into_iter().rev().map(jot)
+}
+
+pub fn reminders(all: &[Reminder]) -> impl Iterator<Item = App> + '_ {
+    let now = jiff::Zoned::now();
+    all.iter().map(move |r| App {
+        id: format!("{REMINDER}{} {}", r.at, r.text),
+        name: if r.text.is_empty() { t!("Reminder").into() } else { r.text.clone() },
+        about: r.when(&now),
+        keywords: format!("remind reminder {}", t!("remind")),
+        ..Default::default()
+    })
+}
+
+pub fn presets(all: &presets::Presets) -> impl Iterator<Item = App> + '_ {
+    all.iter().map(|(name, windows)| App {
+        id: format!("{PRESET}{name}"),
+        name: name.clone(),
+        about: t!("preset, {} windows", windows.len()),
+        keywords: format!("preset {}", t!("save")),
+        ..Default::default()
+    })
+}
+
 fn jot(text: String) -> App {
     let keywords = format!("note {}", t!("note"));
     App { id: format!("{JOT}{text}"), about: t!("note").into(), name: text, keywords, ..Default::default() }
@@ -140,26 +192,33 @@ pub fn size(c: &Config) -> (u32, u32) {
 }
 
 impl Launcher {
-    /// `canvas`: the windows and the places that can be gone to, from [`places`]. `jots`: what was written down.
-    pub fn new(canvas: Vec<App>, jots: Vec<String>) -> Self {
+    /// `more`: what else can be found, from [`places`], [`jots`], [`reminders`] and [`presets`].
+    pub fn new(more: Vec<App>) -> Self {
         let own = OWN.iter().map(|(name, words, command)| App {
             id: format!("{OURS}{command}"),
-            name: crate::words::get(name).to_string(),
+            name: words::get(name).to_string(),
             // (In English too: that is how it is in the README.)
             keywords: format!("{words} {name}"),
             ..Default::default()
         });
-        let jots = jots.into_iter().rev().map(jot);
-        Self::with(apps::all().into_iter().chain(own).chain(canvas).chain(jots).collect(), Used::read())
+        Self::with(apps::all().into_iter().chain(own).chain(more).collect(), Used::read())
     }
 
     fn with(apps: Vec<App>, used: Used) -> Self {
-        let mut l = Self { apps, used, typed: String::new(), special: None, found: Vec::new(), at: 0, top: 0 };
+        let mut l =
+            Self { apps, signs: None, used, typed: String::new(), special: None, found: Vec::new(), at: 0, top: 0 };
         l.search();
         l
     }
 
     fn search(&mut self) {
+        (self.at, self.top) = (0, 0);
+        self.signs =
+            self.typed.trim_start().strip_prefix(':').map(|t| symbols::search(t, &self.used, words::number_now()));
+        if let Some(signs) = &self.signs {
+            (self.special, self.found) = (None, (0..signs.len()).collect());
+            return;
+        }
         self.special = special(&self.typed);
         self.found = match &self.special {
             Some(Special { then: Then::Run(_), .. }) => Vec::new(),
@@ -167,9 +226,8 @@ impl Launcher {
         };
         // (They are found, but not in the way of the applications.)
         if self.typed.trim().is_empty() {
-            self.found.retain(|i| ![OURS, UWC, JOT].iter().any(|p| self.apps[*i].id.starts_with(p)));
+            self.found.retain(|i| ![OURS, UWC, JOT, REMINDER, PRESET].iter().any(|p| self.apps[*i].id.starts_with(p)));
         }
-        (self.at, self.top) = (0, 0);
     }
 
     /// The names that show, for `oblong state`.
@@ -187,7 +245,7 @@ impl Launcher {
 
     fn app(&self, i: usize) -> Option<&App> {
         let i = i.checked_sub(usize::from(self.special.is_some()))?;
-        self.found.get(i).map(|i| &self.apps[*i])
+        self.found.get(i).map(|i| &self.signs.as_ref().unwrap_or(&self.apps)[*i])
     }
 
     /// What it is called, and what it is.
@@ -216,24 +274,41 @@ impl Launcher {
         if let Some(text) = app.id.strip_prefix(JOT) {
             return Then::Copy(text.into());
         }
+        if let Some((_, text)) = app.id.strip_prefix(REMINDER).and_then(|r| r.split_once(' ')) {
+            return if text.is_empty() { Then::Stay } else { Then::Copy(text.into()) };
+        }
+        if let Some(name) = app.id.strip_prefix(PRESET) {
+            return Then::Ask(Request::Preset(presets::Do::Bring(name.into())));
+        }
         self.used.started(&app.id);
+        if let Some(sign) = app.id.strip_prefix(symbols::SIGN) {
+            return Then::Copy(sign.into());
+        }
         match app.id.strip_prefix(OURS).map(Request::parse) {
             Some(Ok(r)) => Then::Ask(r),
             _ => Then::Start(app),
         }
     }
 
-    /// What is chosen was written down: away with it.
-    fn unjot(&mut self) -> Then {
+    /// What is chosen was written down, or saved: away with it.
+    fn forget(&mut self) -> Then {
         let id = self.app(self.at).map(|a| a.id.clone()).unwrap_or_default();
-        let Some(text) = id.strip_prefix(JOT) else { return Then::Stay };
+        let then = if let Some(text) = id.strip_prefix(JOT) {
+            Then::Unjot(text.into())
+        } else if let Some(name) = id.strip_prefix(PRESET) {
+            Then::Unsave(name.into())
+        } else if let Some((at, text)) = id.strip_prefix(REMINDER).and_then(|r| r.split_once(' ')) {
+            Then::Unremind(Reminder { at: at.parse().unwrap_or_default(), text: text.into() })
+        } else {
+            return Then::Stay;
+        };
         if let Some(i) = self.apps.iter().position(|a| a.id == id) {
             self.apps.remove(i);
         }
         let at = self.at;
         self.search();
         self.at = at.min(self.len().saturating_sub(1));
-        Then::Unjot(text.into())
+        then
     }
 
     pub fn key(&mut self, e: &KeyEvent, held: Modifiers, lines: usize) -> Then {
@@ -241,7 +316,7 @@ impl Launcher {
             match k {
                 Key::Close => return Then::Close,
                 Key::Choose => return self.start(),
-                Key::Remove => return self.unjot(),
+                Key::Remove => return self.forget(),
                 Key::Up => self.go(self.at.saturating_sub(lines), lines),
                 Key::Down => self.go(self.at + lines, lines),
                 k => self.go(step(self.at, self.len(), k).unwrap_or(self.at), lines),

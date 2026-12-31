@@ -11,7 +11,9 @@ mod levels;
 mod lists;
 mod notes;
 mod power;
+mod presets;
 mod record;
+mod rules;
 mod services;
 mod shots;
 mod stays;
@@ -140,6 +142,8 @@ pub struct Shell {
     printed: HashMap<String, String>,
     map: Option<canvas::Map>,
     pub wallpapers: wallpaper::Wallpapers,
+    rules: rules::Rules,
+    bringing: presets::Bringing,
     game: game::Game,
     search: Option<Search>,
     message: Option<Message>,
@@ -238,6 +242,8 @@ impl Shell {
             printed: HashMap::new(),
             map: None,
             wallpapers: Default::default(),
+            rules: Default::default(),
+            bringing: Default::default(),
             game: Default::default(),
             search: None,
             message: None,
@@ -338,7 +344,11 @@ impl Shell {
 
     pub fn news(&mut self, news: News) {
         match news {
-            News::Described(d) => self.wallpaper_is(&d),
+            News::Described(d) => {
+                self.rules.is(d.config.as_ref());
+                self.wallpaper_is(&d);
+            }
+            News::Mode(m) => self.wallpaper_mode(&m),
             News::Binds(all) => self.keys_are(all.lines),
             News::Accent(c) => {
                 if std::mem::replace(&mut self.accent, c) != c {
@@ -359,6 +369,7 @@ impl Shell {
                     self.uwc.send("get focus-color");
                     // (It is gone when uwc has read its config again. An older uwc does not know it, and says no.)
                     self.uwc.send(FROZEN);
+                    self.wallpapers_again();
                     self.ask_keys();
                 }
                 match (new.mod_held == Some(true), self.held) {
@@ -457,6 +468,11 @@ impl Shell {
             Request::Awake(to) => self.set_awake(to),
             Request::Game(on) => self.set_game(on),
             Request::Timer(t) => return Ok(self.timer(t)),
+            Request::Remind(r) => return Ok(self.remind(r)),
+            Request::StopReminder => self.forget_reminder(None)?,
+            Request::Preset(what) => return self.preset(what),
+            Request::Rules => self.toggle_rules(&self.state.selmon.clone())?,
+            Request::ReadText => self.shoot(Of::Part, shots::For::Text)?,
             Request::StopTimer => self.stop_timer()?,
             Request::Calendar => self.toggle_calendar(&self.state.selmon.clone()),
             Request::Tray => self.toggle_tray(&self.state.selmon.clone()),
@@ -583,8 +599,11 @@ impl Shell {
         self.close_all();
         if was.is_none() {
             let it = {
-                let jots = crate::jots::read(&shots::folder(&self.config.launcher.notes));
-                Launcher::new(launcher::places(&self.state, &self.state.selmon), jots)
+                let mut more = launcher::places(&self.state, &self.state.selmon);
+                more.extend(launcher::jots(crate::jots::read(&shots::folder(&self.config.launcher.notes))));
+                more.extend(launcher::reminders(&self.timers.reminders));
+                more.extend(launcher::presets(&crate::presets::read()));
+                Launcher::new(more)
             };
             self.search = Some(Search { it, output: self.state.selmon.clone(), used: Instant::now() });
         }
@@ -611,6 +630,19 @@ impl Shell {
                     self.say(format!("{}: {e}", self.config.launcher.notes));
                 }
                 return;
+            }
+            Then::Unremind(r) => {
+                let _ = self.forget_reminder(Some(&r));
+                return;
+            }
+            Then::Unsave(name) => {
+                let _ = self.preset(crate::presets::Do::Forget(name));
+                return;
+            }
+            Then::Ask(Request::Remind(Some(r))) => {
+                let when = r.when(&jiff::Zoned::now());
+                self.remind(Some(r));
+                self.tell(t!("You are reminded: {}", when), None);
             }
             Then::Ask(r) => {
                 // (It may open something in its place.)
@@ -1046,6 +1078,7 @@ impl Shell {
         self.listen(now, &mut wake);
         self.turn_night(qh, &mut wake);
         self.turn_timers(now, &mut wake);
+        self.turn_presets(now, &mut wake);
         self.turn_shots(now, &mut wake);
         self.turn_game();
         self.turn_idle();

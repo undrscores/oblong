@@ -216,6 +216,10 @@ pub struct Screenshot {
     pub folder: String,
     pub save: bool,
     pub copy: bool,
+    /// What reads the text in one: "auto", or a command.
+    pub text_program: String,
+    /// "auto", or as tesseract calls them.
+    pub text_language: String,
 }
 
 /// Films of the screen.
@@ -247,6 +251,8 @@ pub struct Wallpaper {
     pub every: Option<Duration>,
     /// Which folder in that folder; empty: all of them.
     pub set: String,
+    /// The set of a tag that has one of its own.
+    pub tags: BTreeMap<u32, String>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -452,7 +458,13 @@ impl Default for Config {
                 before_sleep: true,
             },
             lists: Lists { width: 360.0, lines: 16, timeout: Duration::from_secs(30) },
-            screenshot: Screenshot { folder: "$PICTURES/Screenshots".into(), save: true, copy: true },
+            screenshot: Screenshot {
+                folder: "$PICTURES/Screenshots".into(),
+                save: true,
+                copy: true,
+                text_program: "auto".into(),
+                text_language: "auto".into(),
+            },
             record: Record { folder: "$VIDEOS/Recordings".into(), program: "auto".into(), sound: true },
             timer: Timer { sound: true },
             calendar: Calendar {
@@ -470,7 +482,12 @@ impl Default for Config {
                 hide_bar: true,
                 performance: true,
             },
-            wallpaper: Wallpaper { folder: "$PICTURES/Wallpapers".into(), every: None, set: String::new() },
+            wallpaper: Wallpaper {
+                folder: "$PICTURES/Wallpapers".into(),
+                every: None,
+                set: String::new(),
+                tags: BTreeMap::new(),
+            },
             greeter: Greeter { users: Vec::new(), session: "uwc".into() },
             power: Power {
                 width: 200.0,
@@ -855,6 +872,8 @@ impl Config {
                         "folder" => self.screenshot.folder = s.text()?,
                         "save" => self.screenshot.save = s.flag()?,
                         "copy" => self.screenshot.copy = s.flag()?,
+                        "text-program" => self.screenshot.text_program = s.text()?,
+                        "text-language" => self.screenshot.text_language = s.text()?,
                         _ => return s.unknown("screenshot"),
                     }
                 }
@@ -897,7 +916,21 @@ impl Config {
             }
             "wallpaper" => {
                 only(0)?;
-                for s in settings(n)? {
+                let mut own = n.clone();
+                for k in n.kids.iter().filter(|k| k.name == "tag") {
+                    let wants =
+                        || format!("line {}: write `tag 1 {{ set \"Nature\"; }}`, with a tag from 1 to 9", k.line);
+                    let tag = match &k.args[..] {
+                        [v] => v.as_num().filter(|n| (1.0..=9.0).contains(n) && n.fract() == 0.0).ok_or_else(wants)?,
+                        _ => return Err(wants()),
+                    };
+                    match &settings(k)?[..] {
+                        [s] if s.name == "set" => drop(self.wallpaper.tags.insert(tag as u32, s.text()?)),
+                        _ => return Err(wants()),
+                    }
+                }
+                own.kids.retain(|k| k.name != "tag");
+                for s in settings(&own)? {
                     match s.name {
                         "folder" => self.wallpaper.folder = s.text()?,
                         "every" => self.wallpaper.every = s.after()?,

@@ -135,7 +135,7 @@ impl Parser<'_> {
 }
 
 /// What can be turned into each other: how many of the first each is.
-const UNITS: [&[(&str, f64)]; 8] = [
+const UNITS: [&[(&str, f64)]; 12] = [
     &[
         ("m", 1.0),
         ("km", 1e3),
@@ -145,8 +145,20 @@ const UNITS: [&[(&str, f64)]; 8] = [
         ("yd", 0.9144),
         ("ft", 0.3048),
         ("in", 0.0254),
+        ("um", 1e-6),
+        ("nm", 1e-9),
+        ("nmi", 1852.0),
+        ("ly", 9.460_730_472_580_8e15),
     ],
-    &[("kg", 1.0), ("g", 1e-3), ("mg", 1e-6), ("t", 1e3), ("lb", 0.453_592_37), ("oz", 0.028_349_523)],
+    &[
+        ("kg", 1.0),
+        ("g", 1e-3),
+        ("mg", 1e-6),
+        ("t", 1e3),
+        ("lb", 0.453_592_37),
+        ("oz", 0.028_349_523),
+        ("st", 6.350_293_18),
+    ],
     &[
         ("l", 1.0),
         ("ml", 1e-3),
@@ -177,11 +189,34 @@ const UNITS: [&[(&str, f64)]; 8] = [
         ("gbit", 125e6),
     ],
     &[("m/s", 1.0), ("km/h", 1.0 / 3.6), ("mph", 0.44704), ("kn", 0.514_444_444)],
+    &[
+        ("j", 1.0),
+        ("kj", 1e3),
+        ("mj", 1e6),
+        ("cal", 4.184),
+        ("kcal", 4184.0),
+        ("wh", 3600.0),
+        ("kwh", 3.6e6),
+        ("btu", 1_055.055_852_62),
+    ],
+    &[("w", 1.0), ("kw", 1e3), ("mw", 1e6), ("hp", 745.699_871_58), ("pk", 735.498_75)],
+    &[
+        ("pa", 1.0),
+        ("hpa", 100.0),
+        ("kpa", 1e3),
+        ("bar", 1e5),
+        ("mbar", 100.0),
+        ("psi", 6_894.757_293),
+        ("atm", 101_325.0),
+        ("mmhg", 133.322_387),
+    ],
+    &[("deg", 1.0), ("rad", 180.0 / std::f64::consts::PI), ("grad", 0.9), ("turn", 360.0)],
+    // (The last, see `convert`.)
     &[("c", 1.0), ("f", 1.0), ("k", 1.0)],
 ];
 
 /// What people write for them too.
-const ALSO: [(&str, &str); 37] = [
+const ALSO: [(&str, &str); 49] = [
     ("meter", "m"),
     ("metre", "m"),
     ("kilometer", "km"),
@@ -219,6 +254,18 @@ const ALSO: [(&str, &str); 37] = [
     ("kelvin", "k"),
     ("°c", "c"),
     ("°f", "f"),
+    ("µm", "um"),
+    ("micrometer", "um"),
+    ("stone", "st"),
+    ("m²", "m2"),
+    ("km²", "km2"),
+    ("m³", "m3"),
+    ("joule", "j"),
+    ("calorie", "cal"),
+    ("watt", "w"),
+    ("horsepower", "hp"),
+    ("degree", "deg"),
+    ("radian", "rad"),
 ];
 
 /// Which kind of unit, its name, and how many of the first of its kind it is.
@@ -305,6 +352,12 @@ mod tests {
             ("2 hours in minutes", "120 min"),
             ("12 inches in cm", "30.48 cm"),
             ("1 mbit in kb", "125 kb"),
+            ("10 inch in cm", "25.4 cm"),
+            ("2000 kcal in kj", "8368 kj"),
+            ("2 kwh in mj", "7.2 mj"),
+            ("2.5 bar in psi", "36.25943 psi"),
+            ("180 degrees in rad", "3.141593 rad"),
+            ("11 stone in kg", "69.85322 kg"),
         ] {
             assert_eq!(answer(typed).as_deref(), Some(want), "{typed}");
         }

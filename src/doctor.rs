@@ -70,6 +70,11 @@ pub fn run(file: Option<&Path>) -> bool {
         Some(p) => r.say(Is::Good, "recording", p),
         None => r.say(Is::Less, "recording", "no wf-recorder or gpu-screen-recorder: no films of the screen"),
     }
+    match crate::ocr::there() {
+        _ if config.screenshot.text_program != "auto" => r.say(Is::Good, "text", &config.screenshot.text_program),
+        true => r.say(Is::Good, "text", "tesseract"),
+        false => r.say(Is::Less, "text", "no tesseract: no text out of a screenshot"),
+    }
     println!("\n{}", if r.0 { "What says NO has to be repaired." } else { "Everything that oblong needs is there." });
     !r.0
 }

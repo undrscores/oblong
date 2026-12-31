@@ -137,6 +137,14 @@ pub struct Window {
     pub minimized: bool,
     pub fullscreen: bool,
     pub pinned: bool,
+    /// Not in a tiling layout.
+    pub floating: bool,
+    pub maximized: bool,
+    pub above: bool,
+    /// Part of the canvas, like a picture on a wall.
+    pub widget: bool,
+    /// The window that a program opened from this terminal, which is hidden meanwhile.
+    pub swallowed_by: Option<u32>,
     /// It shares its frame with others.
     pub tab: Option<Tab>,
 }
@@ -235,6 +243,9 @@ impl State {
         if self.protocol < 7 {
             all.push("the settings window has no page for the keys");
         }
+        if self.protocol < 8 {
+            all.push("tags have no wallpapers of their own by chance");
+        }
         (!all.is_empty()).then(|| all.join("; "))
     }
 
@@ -255,6 +266,8 @@ impl State {
 pub enum News {
     State(Box<State>),
     Accent(Rgba),
+    /// Its `background-image-mode`.
+    Mode(String),
     /// Its options, to who asked for them with `describe`.
     Described(Box<crate::settings::Described>),
     /// Its keys, to who asked with `binds`.
@@ -348,6 +361,7 @@ fn news(line: &[u8]) -> Option<News> {
         Line::Option { name, value } if name == "focus-color" => {
             crate::config::rgba(value.as_str()?).map(|[r, g, b, _]| News::Accent([r, g, b, 255]))
         }
+        Line::Option { name, value } if name == "background-image-mode" => Some(News::Mode(value.as_str()?.into())),
         Line::Described(d) => Some(News::Described(d)),
         Line::Binds(b) => Some(News::Binds(b)),
         _ => None,

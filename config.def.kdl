@@ -143,6 +143,9 @@ screenshot {                    // `oblong screenshot`
     folder "$PICTURES/Screenshots" // $PICTURES is your folder for pictures
     save true
     copy true                   // to the clipboard
+    // `oblong screenshot text` copies the text in a part that you choose:
+    text-program "auto"         // tesseract; or a command that gets a PNG and prints the text
+    text-language "auto"        // yours and English; or as tesseract calls them: "eng+nld"
 }
 
 record {                        // `oblong record`: films of the screen
@@ -165,6 +168,9 @@ calendar {                      // `oblong calendar`, or a click on the clock
 wallpaper {                     // `oblong wallpaper` lists its pictures; the one you choose becomes uwc's background-image
     folder "$PICTURES/Wallpapers" // PNG and JPEG
     every "never"               // "10m": another one of them every so often, by chance; each once before one comes again
+    // A set for one tag: another one of its pictures every so often, or (with "never") every time that you log in.
+    // tag 1 { set "Nature"; }
+    // tag 2 { set "Space"; }
     set ""                      // only those of this folder in it, as "Nature"; "": all of them. The list has them to choose from
 }
 

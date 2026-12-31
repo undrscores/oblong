@@ -82,6 +82,7 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     shell.wallpapers.arrived = Some(hear(&handle, Shell::small_wallpaper)?);
     shell.shots.manager = globals.bind(&qh, 1..=2, ()).ok();
     shell.shots.done = Some(hear(&handle, Shell::shot_done)?);
+    shell.shots.read = Some(hear(&handle, Shell::text_read)?);
     crate::bus::start(hear(&handle, Shell::said)?);
     crate::polkit::start(hear(&handle, Shell::polkit)?);
     shell.checks = Some(hear(&handle, |s, (cookie, said): (String, _)| s.checked(&cookie, said))?);
@@ -94,6 +95,7 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     crate::battery::start(hear(&handle, Shell::powered)?);
     let failed = hear(&handle, Shell::say)?;
     shell.go_on();
+    shell.read_reminders();
     shell.idle.notifier = notifier;
     shell.idle.failed = Some(failed.clone());
     crate::session::start(file.clone(), shell.idle.before_sleep.clone(), failed);
