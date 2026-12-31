@@ -10,8 +10,9 @@ OLED monitors, and everything in one file.
 - **A bar** with tags, title, clock and your own commands; always there, or only while you hold Mod. What is in it
   moves about by a few px, so that nothing burns in.
 - **The canvas** on a map: windows, zones and bookmarks, with the mouse or the keyboard.
-- **The wallpaper** of uwc from a list of your pictures.
-- **A launcher** for programs, sums, timers and commands, and a list of all keys that you can search.
+- **The wallpaper** of uwc from a list of your pictures, for every tag or for one.
+- **The computer** in the bar: processor, memory, how warm the video card is.
+- **A launcher** for programs, windows, places on the canvas, sums, timers and commands, and a list of all keys that you can search.
 - **Notifications** with a list of the missed ones, and do not disturb.
 - **A lock screen**, a login screen for greetd, and dimming, locking and turning the screen off without use.
 - **Controls**: volume per program, microphone, brightness (the monitor's own), HDR, night light, networks, Bluetooth,

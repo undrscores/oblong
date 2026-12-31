@@ -70,6 +70,7 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | Mod+Escape | lock the screen. Type your password and Enter; Escape takes back all of it |
 | Mod+X | the power menu: lock, log out, restart, shut down. Arrows and Enter, or a click; Escape closes |
 | Mod+comma, or "Settings" in the launcher | the settings of oblong and uwc: monitors, keyboard and mouse, looks, everything. See [below](#settings) |
+| in the launcher | a part of the title or program of a window goes to it, on any tag; the name of a zone, or "bookmark", goes there on the canvas |
 | in the launcher | a calculation (`12.5 * 3`, `20% of 80`, `5 km in mi`): Enter copies the answer. `> command` runs it, `timer 10m tea` starts one, and oblong's own things are found too: "screenshot", "night light", "stay awake" |
 | Mod+Shift+A, or a click on the volume | the controls: volume (of every program that plays, too), speakers, microphone, what plays, brightness, HDR, night light, staying awake, do not disturb, the power profile, network, Bluetooth. Pull, scroll or use the arrows; Enter, or a right click on a slider, switches |
 | play, next and previous on the keyboard | they are for what plays, or played last |
@@ -79,6 +80,7 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | Mod+W, or a click on it in the bar | networks: Wi-Fi, cables and VPNs. Enter connects or disconnects, and asks for a password when it needs one; Delete forgets it |
 | Mod+Shift+B | Bluetooth: Enter connects, or pairs what is new; Delete forgets it |
 | Mod+Shift+T, or a click on a program in the bar | the tray: Enter does what a click does, Right opens the menu (so does a right click in the bar) |
+| "cpu", "mem" and "gpu" in the bar | how busy the processor is, the memory in use and how warm the video card is. Leave them out of `bar { right ... }` if you do not want them |
 | Mod+Shift+W, or "Wallpaper" in the launcher | the pictures of your wallpaper folder: Enter puts one behind everything. See [below](#wallpaper) |
 | Mod+V | what you copied: type to find it, Enter copies it again. Delete forgets one, Shift+Delete all |
 | Print | a screenshot: click a window, draw a part, or Enter for the whole monitor. It is saved and copied; a click on the line that says so opens it |
@@ -130,7 +132,8 @@ away when you say so. "New: run a command" is for a key of your own. Mouse butto
 ## Wallpaper
 
 Put PNG or JPEG pictures in `Wallpapers` in your folder for pictures (`wallpaper { folder "..."; }` is another one).
-`oblong wallpaper` lists them, and Enter puts the chosen one behind everything; `oblong wallpaper next` and `previous`
+`oblong wallpaper` lists them, with small pictures of them, and Enter puts the chosen one behind everything. With "Only for tag 2" on, it is for that tag only: a
+`tag 2 { background-image ... }` block in uwc's config. `oblong wallpaper next` and `previous`
 go through them without a list, for a key of your own. uwc draws it: oblong writes `background-image` in
 `~/.config/uwc/config.kdl`, as the settings window does, and `background-image-mode "fill"`. How else it can lie on the
 canvas is on the settings page about the background.
@@ -295,9 +298,9 @@ bar {
 It speaks the language of the system (`LANG`), if that is English, Dutch, German, French or Spanish; `language "en"` in
 the config is another one. A new one is a file in [lang](lang) and a line in `src/words.rs`.
 
-Anything that a command can print can be in the bar. The memory in use, for example, or the weather:
+Anything that a command can print can be in the bar. What is free on the disk, for example, or the weather:
 
 ```kdl
-custom "memory" { run "free -h | awk '/^Mem/ { print $3 }'"; every "10s"; }
+custom "disk" { run "df -h --output=avail / | tail -n 1"; every "1m"; }
 custom "weather" { run "curl -s 'wttr.in/?format=%t'"; every "30m"; click "xdg-open https://wttr.in"; }
 ```

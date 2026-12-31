@@ -1,25 +1,65 @@
 //! The wallpaper: the pictures of a folder in a list, and the one that is chosen becomes uwc's `background-image`, which
 //! uwc draws. It goes into uwc's config, so that it is there the next time too, the way the settings window writes there;
-//! where that file is not for us to change, it is only for now.
+//! where that file is not for us to change, it is only for now. One tag can have its own, in a `tag N { }` block there.
+//! The small pictures in the list are made in a thread, and are let go of with the list.
 
+use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::Arc;
+
+use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 
 use super::*;
 use crate::edit::{self, way};
 use crate::settings::Described;
+use crate::shot::Picture;
+
+/// Of a small picture: twice what shows, for a screen with a scale.
+const SMALL: (usize, usize) = (256, 136);
+/// Nothing larger is opened for that: a side, and the bytes of the file.
+const SIDE: usize = 16384;
+const BYTES: u64 = 64 << 20;
 
 #[derive(Default)]
 pub struct Wallpapers {
     /// Those that there were when the list was opened, or a key asked for the next one.
     pub files: Vec<PathBuf>,
-    /// As uwc says it: a path, or empty for none.
+    pub small: HashMap<PathBuf, Arc<Picture>>,
+    /// Small pictures arrive in the shell this way.
+    pub arrived: Option<Sender<(PathBuf, Picture)>>,
+    /// Tells the thread that makes them that nobody waits for them.
+    enough: Arc<AtomicBool>,
+    /// The one for every tag, as uwc says it: a path, or empty for none.
     pub current: String,
+    /// The tag that shows where it was asked for, and its own, if it has one.
+    pub tag: u32,
+    pub own: Option<String>,
+    /// Whether what is chosen is for that tag only; None: as it is now.
+    only: Option<bool>,
     /// uwc's config.
     file: Option<PathBuf>,
     /// Which way the next or previous one was asked for, until uwc has said which one shows.
     step: Option<isize>,
     /// What was written: does uwc say so too?
     expect: Option<String>,
+}
+
+impl Wallpapers {
+    pub fn only_here(&self) -> bool {
+        self.only.unwrap_or(self.own.is_some())
+    }
+
+    /// The one that what is chosen takes the place of.
+    pub fn shown(&self) -> &str {
+        self.own.as_deref().filter(|_| self.only_here()).unwrap_or(&self.current)
+    }
+
+    pub fn forget(&mut self) {
+        self.enough.store(true, Relaxed);
+        self.small.clear();
+    }
 }
 
 /// PNG and JPEG, which uwc reads, by name.
@@ -35,12 +75,48 @@ fn pictures(folder: &Path) -> Vec<PathBuf> {
     all
 }
 
+/// A picture, small. None: it cannot be read, or is too large to try.
+fn small(file: &Path) -> Option<Picture> {
+    let mut data = Vec::new();
+    std::fs::File::open(file).ok()?.take(BYTES + 1).read_to_end(&mut data).ok()?;
+    if data.len() as u64 > BYTES {
+        return None;
+    }
+    let mut p = if data.starts_with(b"\x89PNG") {
+        Picture::decode(&data, SIDE)?
+    } else {
+        let options = DecoderOptions::default().set_max_width(SIDE).set_max_height(SIDE);
+        let options = options.jpeg_set_out_colorspace(ColorSpace::BGRA);
+        let mut d = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options);
+        let px = d.decode().ok()?;
+        let (w, h) = d.dimensions()?;
+        (px.len() == w * h * 4).then_some(Picture { w, h, px })?
+    };
+    p.px.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
+    Some(p.small(SMALL.0, SMALL.1))
+}
+
 /// The one `by` further than this one, round and round; from none, the first or the last.
 fn stepped<'a>(all: &'a [PathBuf], current: &str, by: isize) -> Option<&'a PathBuf> {
     let n = all.len() as isize;
     let at = all.iter().position(|p| p.to_str() == Some(current));
     let next = at.map_or(if by > 0 { 0 } else { n - 1 }, |i| (i as isize + by).rem_euclid(n.max(1)));
     all.get(usize::try_from(next).ok()?)
+}
+
+/// A path as it is in the config, written out.
+fn written_out(path: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    shots::folder(path).to_string_lossy().into_owned()
+}
+
+/// What a tag has of its own there.
+fn own_of(config: &str, tag: u32) -> Option<String> {
+    let raw = edit::get(config, &way(&[&format!("tag {tag}"), "background-image"]))?;
+    let node = crate::kdl::parse(&format!("x {raw}")).ok()?;
+    node.first()?.arg_str(0).map(written_out)
 }
 
 impl Shell {
@@ -54,14 +130,49 @@ impl Shell {
         if self.state.protocol < 2 {
             return Err(t!("this uwc is too old to say which wallpaper it has").into());
         }
-        self.wallpapers.step = step;
+        self.wallpapers.tag = self.tag_shown();
+        (self.wallpapers.step, self.wallpapers.only) = (step, None);
         self.uwc.send("describe");
         Ok(())
     }
 
+    fn tag_shown(&self) -> u32 {
+        let m = self.state.monitor(&self.state.selmon);
+        m.and_then(|m| m.tags.iter().find(|t| t.active)).map_or(1, |t| t.n)
+    }
+
+    /// Makes the small pictures, one after the other, as long as they are wanted.
+    pub(super) fn make_small(&mut self) {
+        let Some(to) = self.wallpapers.arrived.clone() else { return };
+        self.wallpapers.forget();
+        self.wallpapers.enough = Arc::default();
+        let (files, enough) = (self.wallpapers.files.clone(), self.wallpapers.enough.clone());
+        std::thread::spawn(move || {
+            for file in files {
+                if enough.load(Relaxed) {
+                    break;
+                }
+                if let Some(p) = small(&file) {
+                    let _ = to.send((file, p));
+                }
+            }
+        });
+    }
+
+    pub fn small_wallpaper(&mut self, (file, picture): (PathBuf, Picture)) {
+        if !self.wallpapers.enough.load(Relaxed) {
+            self.wallpapers.small.insert(file, Arc::new(picture));
+            self.dirty(Kind::List);
+        }
+    }
+
     pub(super) fn wallpaper_is(&mut self, d: &Described) {
-        self.wallpapers.current = d.text("background-image").unwrap_or_default();
+        self.wallpapers.current = written_out(&d.text("background-image").unwrap_or_default());
         self.wallpapers.file.clone_from(&d.config);
+        // (Again: a change of tag just before it was asked may only have been heard of now.)
+        self.wallpapers.tag = self.tag_shown();
+        let config = d.config.as_ref().and_then(|f| crate::config::read_text(f).ok().flatten());
+        self.wallpapers.own = config.and_then(|c| own_of(&c, self.wallpapers.tag));
         if let Some(expected) = self.wallpapers.expect.take() {
             if expected != self.wallpapers.current {
                 self.wallpaper_note(
@@ -70,17 +181,26 @@ impl Shell {
             }
         }
         if let Some(by) = self.wallpapers.step.take() {
-            if let Some(next) = stepped(&self.wallpapers.files, &self.wallpapers.current, by).cloned() {
+            if let Some(next) = stepped(&self.wallpapers.files, self.wallpapers.shown(), by).cloned() {
                 self.set_wallpaper(Some(&next));
             }
         }
         self.dirty(Kind::List);
     }
 
+    /// For the tag that shows only, or for all of them again.
+    pub(super) fn wallpaper_only(&mut self) {
+        self.wallpapers.only = Some(!self.wallpapers.only_here());
+        self.dirty(Kind::List);
+    }
+
     /// None: no picture.
     pub(super) fn set_wallpaper(&mut self, to: Option<&Path>) {
         let Some(value) = to.map_or(Some(""), Path::to_str).map(String::from) else { return };
-        match self.write_wallpaper(&value) {
+        if self.wallpapers.only_here() {
+            return self.set_own(Some(value));
+        }
+        match self.write_wallpaper(&value, None) {
             Ok(()) => {
                 self.wallpapers.expect = Some(value.clone());
                 self.uwc.send("reload");
@@ -99,10 +219,36 @@ impl Shell {
         self.dirty(Kind::List);
     }
 
-    fn write_wallpaper(&self, value: &str) -> Result<(), String> {
+    /// Of the tag that shows. None: it has no own one any more.
+    pub(super) fn set_own(&mut self, value: Option<String>) {
+        match self.write_wallpaper(value.as_deref().unwrap_or_default(), Some((self.wallpapers.tag, value.is_some()))) {
+            Ok(()) => {
+                // (Without one of its own the choice is for all again.)
+                (self.wallpapers.own, self.wallpapers.only) = (value, None);
+                self.uwc.send("reload");
+                self.uwc.send("describe");
+            }
+            // (uwc takes no change for one tag while it runs.)
+            Err(e) => self.wallpaper_note(e),
+        }
+        self.dirty(Kind::List);
+    }
+
+    /// `tag`: for this one only, and whether it is to have its own.
+    fn write_wallpaper(&self, value: &str, tag: Option<(u32, bool)>) -> Result<(), String> {
         let file = self.wallpapers.file.as_ref().ok_or(t!("uwc has no config file"))?;
         let was = crate::config::read_text(file)?.unwrap_or_default();
-        let mut new = edit::set(&was, &way(&["options", "background-image"]), &edit::quoted(value))?;
+        let mut new = match tag {
+            None => edit::set(&was, &way(&["options", "background-image"]), &edit::quoted(value))?,
+            Some((n, own)) => {
+                let at = way(&[&format!("tag {n}"), "background-image"]);
+                if own {
+                    edit::set(&was, &at, &edit::quoted(value))?
+                } else {
+                    edit::unset(&was, &at)?
+                }
+            }
+        };
         if !value.is_empty() {
             new = edit::set(&new, &way(&["options", "background-image-mode"]), "\"fill\"")?;
         }
@@ -125,6 +271,25 @@ mod tests {
         );
         assert_eq!((at("", 1), at("/elsewhere.png", -1)), (Some("/a.png"), Some("/c.png")));
         assert_eq!(stepped(&[], "", 1), None);
+    }
+
+    #[test]
+    fn small_ones() {
+        let dir = std::env::temp_dir().join(format!("oblong-small-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = Picture { w: 1024, h: 512, px: [0, 0, 200, 255].repeat(1024 * 512) };
+        std::fs::write(dir.join("red.png"), p.png().unwrap()).unwrap();
+        let small_one = small(&dir.join("red.png")).unwrap();
+        assert_eq!((small_one.w, small_one.h, &small_one.px[..4]), (256, 128, &[0, 0, 200, 255][..]));
+        std::fs::write(dir.join("broken.jpg"), "no picture").unwrap();
+        assert_eq!(small(&dir.join("broken.jpg")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_a_tag_has() {
+        let config = "options { background-image \"/all.png\"; }\ntag 2 {\n    background-image \"/two.png\"\n}\n";
+        assert_eq!((own_of(config, 2), own_of(config, 1)), (Some("/two.png".into()), None));
     }
 
     #[test]

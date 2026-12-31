@@ -138,7 +138,7 @@ pub struct Shell {
     custom: HashMap<String, Custom>,
     printed: HashMap<String, String>,
     map: Option<canvas::Map>,
-    wallpapers: wallpaper::Wallpapers,
+    pub wallpapers: wallpaper::Wallpapers,
     search: Option<Search>,
     message: Option<Message>,
     controls: Option<levels::Controls>,
@@ -300,7 +300,10 @@ impl Shell {
         let items = &c.bar.items;
         self.printed.retain(|name, _| items.get(name).is_some_and(|i| i.run.is_some()));
         // One whose command changed is asked again.
-        self.custom.retain(|name, was| items.get(name).and_then(|i| i.run.as_ref()) == Some(&was.run));
+        self.custom.retain(|name, was| {
+            let own = crate::stats::ITEMS.contains(&name.as_str()) && was.run.is_empty();
+            items.get(name).is_some_and(|i| i.run.as_ref() == Some(&was.run) || (own && i.run.is_none()))
+        });
         if c != self.config {
             if c.bar.show != self.config.bar.show {
                 self.kept = None;
@@ -573,7 +576,8 @@ impl Shell {
         let was = self.search.take();
         self.close_all();
         if was.is_none() {
-            self.search = Some(Search { it: Launcher::new(), output: self.state.selmon.clone(), used: Instant::now() });
+            let it = Launcher::new(launcher::places(&self.state, &self.state.selmon));
+            self.search = Some(Search { it, output: self.state.selmon.clone(), used: Instant::now() });
         }
     }
 
@@ -582,6 +586,7 @@ impl Shell {
         match then {
             Then::Stay => return,
             Then::Close => (),
+            Then::Uwc(command) => self.uwc.send(&command),
             Then::Start(app) => self.launch(&app),
             Then::Run(command) => self.spawn(&["sh".into(), "-c".into(), command], None),
             Then::Copy(text) => {
@@ -966,7 +971,11 @@ impl Shell {
         let seen = self.panels.iter().any(|p| p.kind == Kind::Bar);
         let bar = &self.config.bar;
         for name in bar.left.iter().chain(&bar.center).chain(&bar.right) {
-            let Some((item, run)) = bar.items.get(name).and_then(|i| Some((i, i.run.as_ref()?))) else { continue };
+            let Some(item) = bar.items.get(name) else { continue };
+            // One of its own, or what is read about the computer: that has no command.
+            let own = crate::stats::ITEMS.contains(&name.as_str()) && item.run.is_none();
+            // (Those are not read before there is a bar to show them.)
+            let Some(run) = item.run.clone().or_else(|| (own && seen).then(String::new)) else { continue };
             let c =
                 self.custom.entry(name.clone()).or_insert_with(|| Custom { run: run.clone(), ..Default::default() });
             if c.busy {
@@ -984,6 +993,10 @@ impl Shell {
             (c.asked, c.busy) = (Some(now), true);
             let (to, name, run) = (self.results.clone(), name.clone(), run.clone());
             std::thread::spawn(move || {
+                if own {
+                    let _ = to.send((name.clone(), crate::stats::text(&name)));
+                    return;
+                }
                 let out = Command::new("sh").args(["-c", &run]).stdin(Stdio::null()).stderr(Stdio::null()).output();
                 let text =
                     out.map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").trim().to_string());

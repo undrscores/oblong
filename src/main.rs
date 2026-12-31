@@ -44,6 +44,7 @@ mod settings;
 mod shell;
 mod shot;
 mod sound;
+mod stats;
 mod tray;
 mod uwc;
 mod watch;

@@ -8,6 +8,7 @@ use crate::config::{Color, Config, Rgba};
 use crate::draw::{Paper, Rect};
 use crate::ipc::Request;
 use crate::keys::{key, step, Key};
+use crate::uwc::State;
 
 /// Commands of oblong that can be found too: what they are called, other words for it, and the command.
 pub const OWN: [(&str, &str, &str); 20] = [
@@ -34,6 +35,8 @@ pub const OWN: [(&str, &str, &str); 20] = [
 ];
 /// Before the command in the `id` of those.
 const OURS: &str = "oblong:";
+/// Before uwc's command in the `id` of a window or a place on the canvas.
+const UWC: &str = "uwc:";
 
 /// What is typed is something by itself.
 #[derive(Clone, PartialEq, Debug)]
@@ -80,6 +83,35 @@ pub enum Then {
     Copy(String),
     /// Of oblong itself.
     Ask(Request),
+    /// A command for uwc.
+    Uwc(String),
+}
+
+/// The windows of every tag, the zones of uwc, and the bookmarks of what `monitor` shows.
+pub fn places(s: &State, monitor: &str) -> Vec<App> {
+    let line = |t: &str| t.replace(|c: char| c.is_control(), " ");
+    let tag_of = |tags: u32| tags.trailing_zeros() + 1;
+    let place = |command: String, name: String, about: String, keywords: String| App {
+        id: format!("{UWC}{command}"),
+        name,
+        about,
+        keywords,
+        ..Default::default()
+    };
+    let windows = s.windows.iter().filter(|w| !w.name().is_empty()).map(|w| {
+        let keywords = format!("{} {}", w.app_id, t!("window"));
+        place(format!("focus {}", w.id), w.name(), t!("window, tag {}", tag_of(w.tags)), keywords)
+    });
+    let zones = s.zones.iter().map(|z| {
+        let keywords = format!("{} zone", t!("zone"));
+        place(format!("zone goto {}", line(&z.name)), line(&z.name), t!("zone, tag {}", z.tag), keywords)
+    });
+    let tags = s.monitor(monitor).into_iter().flat_map(|m| m.tags.iter().filter(|t| t.active));
+    let bookmarks = tags.flat_map(|t| &t.bookmarks).map(|b| {
+        let name = t!("Bookmark {}", b.n);
+        place(format!("bookmark goto {}", b.n), name, t!("on the canvas").into(), "bookmark".into())
+    });
+    windows.chain(zones).chain(bookmarks).collect()
 }
 
 fn row(c: &Config) -> f32 {
@@ -92,7 +124,8 @@ pub fn size(c: &Config) -> (u32, u32) {
 }
 
 impl Launcher {
-    pub fn new() -> Self {
+    /// `canvas`: the windows and the places that can be gone to, from [`places`].
+    pub fn new(canvas: Vec<App>) -> Self {
         let own = OWN.iter().map(|(name, words, command)| App {
             id: format!("{OURS}{command}"),
             name: crate::words::get(name).to_string(),
@@ -100,7 +133,7 @@ impl Launcher {
             keywords: format!("{words} {name}"),
             ..Default::default()
         });
-        Self::with(apps::all().into_iter().chain(own).collect(), Used::read())
+        Self::with(apps::all().into_iter().chain(own).chain(canvas).collect(), Used::read())
     }
 
     fn with(apps: Vec<App>, used: Used) -> Self {
@@ -117,7 +150,7 @@ impl Launcher {
         };
         // (They are found, but not in the way of the applications.)
         if self.typed.trim().is_empty() {
-            self.found.retain(|i| !self.apps[*i].id.starts_with(OURS));
+            self.found.retain(|i| ![OURS, UWC].iter().any(|p| self.apps[*i].id.starts_with(p)));
         }
         (self.at, self.top) = (0, 0);
     }
@@ -159,6 +192,10 @@ impl Launcher {
             let then = self.special.as_ref().map(|s| s.then.clone()).filter(|t| *t != Then::Run(String::new()));
             return then.unwrap_or(Then::Stay);
         };
+        // (Not remembered: the numbers of windows are others the next time.)
+        if let Some(command) = app.id.strip_prefix(UWC) {
+            return Then::Uwc(command.into());
+        }
         self.used.started(&app.id);
         match app.id.strip_prefix(OURS).map(Request::parse) {
             Some(Ok(r)) => Then::Ask(r),
@@ -309,6 +346,28 @@ mod tests {
         assert_eq!(press(&mut l, Keysym::Escape, "\u{1b}", false), Then::Close);
         press(&mut l, Keysym::x, "x", false);
         assert_eq!(press(&mut l, Keysym::Return, "\r", false), Then::Stay, "nothing found, nothing started");
+    }
+
+    #[test]
+    fn windows_and_places_are_found() {
+        let state: State = serde_json::from_str(
+            r#"{"monitors": [{"name": "A", "tags": [{"n": 1, "active": true,
+                    "bookmarks": [{"n": 3, "x": 0, "y": 0, "zoom": 1}]}]}],
+                "windows": [{"id": 7, "title": "Inbox - mail", "app_id": "thunderbird", "tags": 2}, {"id": 8}],
+                "zones": [{"name": "music", "tag": 3}]}"#,
+        )
+        .unwrap();
+        let mut l = Launcher::with(places(&state, "A"), Used::default());
+        assert_eq!(l.names(9), Vec::<&str>::new(), "not in the way of the applications");
+        let mut typed = |text: &str| {
+            press(&mut l, Keysym::u, "\u{15}", true);
+            press(&mut l, Keysym::a, text, false);
+            press(&mut l, Keysym::Return, "\r", false)
+        };
+        assert_eq!(typed("thunder"), Then::Uwc("focus 7".into()), "by its program");
+        assert_eq!(typed("inbox"), Then::Uwc("focus 7".into()), "by its title");
+        assert_eq!(typed("music"), Then::Uwc("zone goto music".into()));
+        assert_eq!(typed("bookmark"), Then::Uwc("bookmark goto 3".into()));
     }
 
     #[test]
