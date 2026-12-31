@@ -144,9 +144,15 @@ pub struct Notes {
     pub all: Vec<Note>,
     /// Do not disturb: only urgent ones show, the others are for later.
     pub quiet: bool,
+    /// The same, as long as game mode is on.
+    pub held: bool,
 }
 
 impl Notes {
+    pub fn is_quiet(&self) -> bool {
+        self.quiet || self.held
+    }
+
     /// Returns which are gone because of it.
     pub fn add(&mut self, mut n: Note, now: Instant, c: &config::Notifications) -> Gone {
         let mut gone = Vec::new();
@@ -157,7 +163,7 @@ impl Notes {
             }
             !same && o.id != n.id
         });
-        if !self.quiet || n.urgent {
+        if !self.is_quiet() || n.urgent {
             n.until = Some(now + n.how_long(c));
         } else if n.transient {
             gone.push((n.id, Why::Expired));
@@ -415,16 +421,16 @@ pub fn draw_list(
     p.text(CLEAR, Rect::new(l.clear.x + pad, l.clear.y, l.clear.w - pad, l.clear.h), font, color(Color::Dim));
     let (q, m) = (l.quiet, mark(font));
     let square = Rect::new(q.x + pad, q.y + ((q.h - m) / 2.0).round(), m, m);
-    if notes.quiet {
+    if notes.is_quiet() {
         p.fill(square, color(Color::Accent));
     }
-    p.outline(square, 1.0, color(if notes.quiet { Color::Accent } else { Color::Dim }));
+    p.outline(square, 1.0, color(if notes.is_quiet() { Color::Accent } else { Color::Dim }));
     let word = square.x + m + (pad / 2.0).round();
     p.text(
         QUIET,
         Rect::new(word, q.y, q.x + q.w - word, q.h),
         font,
-        color(if notes.quiet { Color::Text } else { Color::Dim }),
+        color(if notes.is_quiet() { Color::Text } else { Color::Dim }),
     );
     for card in &l.cards {
         let Some(n) = notes.all.iter().find(|n| n.id == card.id) else { continue };

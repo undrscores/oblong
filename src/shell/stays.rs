@@ -18,6 +18,8 @@ pub struct Stays {
     /// Until then; 0: until it is turned off.
     awake: Option<i64>,
     quiet: bool,
+    /// Game mode by hand.
+    game: Option<bool>,
     bar: Option<bool>,
     notes: Vec<Missed>,
     pub film: Option<Film>,
@@ -72,6 +74,7 @@ impl Shell {
             timers: self.timers.all.iter().map(|t| (t.end.wall, t.what.clone(), t.text.clone())).collect(),
             awake: self.timers.awake.map(|end| end.map_or(0, |e| e.wall)),
             quiet: self.notices.notes.quiet,
+            game: self.game.by_hand,
             bar: self.kept,
             // (Also those that show: they were not all read yet.)
             notes: self.notices.notes.all.iter().filter(|n| !n.transient).map(missed).collect(),
@@ -95,6 +98,7 @@ impl Shell {
         }
         self.timers.awake = s.awake.map(|wall| (wall != 0).then(|| End::at(wall)));
         self.notices.notes.quiet = s.quiet;
+        self.game.by_hand = s.game;
         self.kept = s.bar;
         for n in s.notes.iter().cloned() {
             let (id, Missed { app, desktop, summary, body, urgent, time }) = (self.timers.number(), n);

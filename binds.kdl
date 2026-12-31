@@ -8,6 +8,7 @@ binds defaults=true {
     Mod+B title="Hide the bar, or have it always there" { spawn "oblong" "bar"; }
     Mod+I title="Notifications you missed" { spawn "oblong" "notifications"; }
     Mod+Shift+I title="Do not disturb, or do" { spawn "oblong" "quiet"; }
+    Mod+P title="Game mode" { spawn "oblong" "game"; }
     Mod+X title="Lock, log out, restart, shut down" { spawn "oblong" "power"; }
     Mod+Escape title="Lock the screen" { spawn "oblong" "lock"; }
     Mod+W title="Networks" { spawn "oblong" "network"; }

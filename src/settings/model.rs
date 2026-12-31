@@ -199,7 +199,7 @@ const UWC: [(usize, &str, &[&str]); 18] = [
 ];
 
 /// The same for oblong's blocks.
-const OBLONG: [(usize, &str, &str); 21] = [
+const OBLONG: [(usize, &str, &str); 23] = [
     (2, "language", "Text and lines of oblong"),
     (2, "colors", "Colors of oblong"),
     (2, "font", "Text and lines of oblong"),
@@ -217,6 +217,8 @@ const OBLONG: [(usize, &str, &str); 21] = [
     (7, "calendar", "Calendar"),
     (7, "timer", "Timer"),
     (7, "clipboard", "Clipboard"),
+    (7, "wallpaper", "Wallpaper"),
+    (7, "game", "Game mode"),
     (7, "power", "Power menu"),
     (8, "idle", "When nobody is there"),
     (8, "lock", "Lock screen"),

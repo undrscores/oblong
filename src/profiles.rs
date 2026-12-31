@@ -32,6 +32,7 @@ impl Profiles {
 enum Job {
     Look,
     Set(String),
+    Hold(bool),
 }
 
 pub struct Service(mpsc::Sender<Job>);
@@ -39,6 +40,12 @@ pub struct Service(mpsc::Sender<Job>);
 impl Service {
     pub fn set(&self, to: &str) {
         let _ = self.0.send(Job::Set(to.into()));
+    }
+
+    /// The fast one for as long as this lasts. The service goes back by itself, also when oblong is gone, and not when
+    /// somebody has chosen another one meanwhile.
+    pub fn hold(&self, on: bool) {
+        let _ = self.0.send(Job::Hold(on));
     }
 }
 
@@ -49,11 +56,26 @@ pub fn start(to: Sender<Option<Profiles>>) -> Service {
     std::thread::spawn(move || {
         // (Without a bus there is nothing to say about it: many computers have no such service either.)
         let Ok(bus) = connect(signals) else { return };
-        let mut was = None;
+        let (mut was, mut held) = (None, None::<u32>);
         for job in work {
-            if let Job::Set(name) = job {
-                let body = (NAME, "ActiveProfile", Value::from(name));
-                let _ = bus.call_method(Some(NAME), PATH, Some(PROPERTIES), "Set", &body);
+            match job {
+                Job::Look => (),
+                Job::Set(name) => {
+                    let body = (NAME, "ActiveProfile", Value::from(name));
+                    let _ = bus.call_method(Some(NAME), PATH, Some(PROPERTIES), "Set", &body);
+                }
+                // (Not every computer has a fast one.)
+                Job::Hold(true) if held.is_none() => {
+                    let body = ("performance", "game mode", "oblong");
+                    let cookie = bus.call_method(Some(NAME), PATH, Some(NAME), "HoldProfile", &body);
+                    held = cookie.ok().and_then(|c| c.body().deserialize().ok());
+                }
+                Job::Hold(true) => (),
+                Job::Hold(false) => {
+                    if let Some(cookie) = held.take() {
+                        let _ = bus.call_method(Some(NAME), PATH, Some(NAME), "ReleaseProfile", &(cookie,));
+                    }
+                }
             }
             let now = read(&bus);
             if now != was {

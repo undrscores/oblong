@@ -649,13 +649,23 @@ impl Player {
     }
 }
 
-struct Profiles(String);
+/// The one chosen, and the one that somebody holds.
+struct Profiles(String, Option<String>);
 
 #[interface(name = "net.hadess.PowerProfiles")]
 impl Profiles {
     #[zbus(property)]
     fn active_profile(&self) -> &str {
-        &self.0
+        self.1.as_ref().unwrap_or(&self.0)
+    }
+    fn hold_profile(&mut self, profile: String, _reason: &str, who: &str) -> u32 {
+        println!("{who} holds {profile}");
+        self.1 = Some(profile);
+        7
+    }
+    fn release_profile(&mut self, cookie: u32) {
+        println!("released {cookie}");
+        self.1 = None;
     }
     #[zbus(property)]
     fn set_active_profile(&mut self, to: String) {
@@ -674,7 +684,7 @@ fn others() -> zbus::Result<(Connection, Connection)> {
         .name("org.mpris.MediaPlayer2.fake")?
         .build()?;
     let profiles = Builder::system()?
-        .serve_at("/net/hadess/PowerProfiles", Profiles("balanced".into()))?
+        .serve_at("/net/hadess/PowerProfiles", Profiles("balanced".into(), None))?
         .name("net.hadess.PowerProfiles")?
         .build()?;
     Ok((player, profiles))

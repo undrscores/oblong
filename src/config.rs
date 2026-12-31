@@ -251,6 +251,16 @@ pub struct Clipboard {
     pub skip: Vec<String>,
 }
 
+/// What is so while a game fills the screen.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Game {
+    /// The programs that are games.
+    pub auto: Vec<String>,
+    pub quiet: bool,
+    pub hide_bar: bool,
+    pub performance: bool,
+}
+
 /// The login screen; the rest of its look is that of the lock screen.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Greeter {
@@ -305,10 +315,11 @@ pub struct Config {
     pub timer: Timer,
     pub calendar: Calendar,
     pub wallpaper: Wallpaper,
+    pub game: Game,
 }
 
 /// What a bar can have without `custom`.
-pub const ITEMS: [&str; 22] = [
+pub const ITEMS: [&str; 23] = [
     "tags",
     "title",
     "clock",
@@ -327,6 +338,7 @@ pub const ITEMS: [&str; 22] = [
     "media",
     "timer",
     "awake",
+    "game",
     "recording",
     "sharing",
     "caps-lock",
@@ -376,6 +388,7 @@ impl Default for Config {
                     "tray",
                     "timer",
                     "awake",
+                    "game",
                     "caps-lock",
                     "cpu",
                     "memory",
@@ -437,6 +450,12 @@ impl Default for Config {
             clipboard: Clipboard {
                 keep: 100,
                 skip: list(&["keepassxc", "bitwarden", "1password", "proton-pass", "enpass"]),
+            },
+            game: Game {
+                auto: list(&["steam_app_*", "*.exe", "gamescope", "minecraft*"]),
+                quiet: true,
+                hide_bar: true,
+                performance: true,
             },
             wallpaper: Wallpaper { folder: "$PICTURES/Wallpapers".into(), every: None },
             greeter: Greeter { users: Vec::new(), session: "uwc".into() },
@@ -868,6 +887,18 @@ impl Config {
                         "folder" => self.wallpaper.folder = s.text()?,
                         "every" => self.wallpaper.every = s.after()?,
                         _ => return s.unknown("wallpaper"),
+                    }
+                }
+            }
+            "game" => {
+                only(0)?;
+                for s in settings(n)? {
+                    match s.name {
+                        "auto" => self.game.auto = s.list()?,
+                        "quiet" => self.game.quiet = s.flag()?,
+                        "hide-bar" => self.game.hide_bar = s.flag()?,
+                        "performance" => self.game.performance = s.flag()?,
+                        _ => return s.unknown("game"),
                     }
                 }
             }

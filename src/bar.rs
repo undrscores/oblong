@@ -92,6 +92,7 @@ pub struct Facts<'a> {
     /// Empty when there is none.
     pub timer: String,
     pub awake: String,
+    pub game: bool,
     pub recording: String,
     /// What programs see, other than the one that makes the film oblong asked it for; and a window of it.
     pub sharing: (String, Option<u32>),
@@ -174,6 +175,10 @@ impl Facts<'_> {
             "awake" => {
                 let off = Some(Action::Oblong(Request::Awake(Some(Awake::Off))));
                 (self.awake.clone(), [off, None, None, None])
+            }
+            "game" => {
+                let text = if self.game { t!("game").into() } else { String::new() };
+                (text, [Some(Action::Oblong(Request::Game(Some(false)))), None, None, None])
             }
             "sharing" => {
                 let (what, window) = &self.sharing;
@@ -386,6 +391,7 @@ mod tests {
             media: None,
             timer: String::new(),
             awake: String::new(),
+            game: false,
             recording: String::new(),
             sharing: (String::new(), None),
             battery: None,

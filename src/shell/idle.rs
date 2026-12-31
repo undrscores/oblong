@@ -37,7 +37,9 @@ impl Shell {
         let (c, idle) = (&self.config.idle, &mut self.idle);
         idle.before_sleep.store(c.before_sleep, Ordering::Relaxed);
         let mut wanted = Vec::new();
-        if !self.timers.awake() && !films && !in_use(&self.state, c) {
+        // (Game mode by hand is for what uwc does not see: a gamepad.)
+        let game = self.game.by_hand == Some(true);
+        if !self.timers.awake() && !game && !films && !in_use(&self.state, c) {
             let all = [(What::Dim, c.dim), (What::Lock, c.lock), (What::ScreenOff, c.screen_off)];
             wanted.extend(all.into_iter().filter_map(|(what, after)| Some((what, after?))));
         }
@@ -100,7 +102,7 @@ fn in_use(s: &State, c: &crate::config::Idle) -> bool {
 }
 
 /// A `*` stands for anything.
-fn fits(wanted: &str, name: &str) -> bool {
+pub(super) fn fits(wanted: &str, name: &str) -> bool {
     let (wanted, name) = (wanted.to_lowercase(), name.to_lowercase());
     let mut parts = wanted.split('*');
     let Some(mut rest) = parts.next().and_then(|first| name.strip_prefix(first)) else { return false };

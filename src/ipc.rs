@@ -11,7 +11,7 @@ use crate::media;
 use crate::shell::Of;
 
 /// Every command, for `--help`.
-pub const COMMANDS: [(&str, &str); 34] = [
+pub const COMMANDS: [(&str, &str); 35] = [
     ("bar [show|hide]", "have the bar on the screen always, or not (without a word: the other of the two)"),
     ("launcher", "start an application, or put the launcher away"),
     ("controls", "volume, speakers, microphone, brightness, HDR and night light, or put them away"),
@@ -27,6 +27,7 @@ pub const COMMANDS: [(&str, &str); 34] = [
     ("calendar", "the month, or put it away"),
     ("notifications", "those you missed, or put them away"),
     ("dismiss", "you have seen the notifications that show"),
+    ("game [on|off]", "game mode: do not disturb, no bar, the fast power profile; by itself with games that it knows"),
     ("quiet [on|off]", "do not disturb: only urgent notifications show, the others are in the list"),
     ("lock", "lock the screen; it is locked when this returns"),
     ("power", "lock, log out, restart or shut down"),
@@ -110,6 +111,7 @@ pub enum Request {
     Notifications,
     Dismiss,
     Quiet(Option<bool>),
+    Game(Option<bool>),
     Lock,
     Power,
     Tray,
@@ -150,6 +152,9 @@ impl Request {
             ("quiet", "") => Self::Quiet(None),
             ("quiet", "on") => Self::Quiet(Some(true)),
             ("quiet", "off") => Self::Quiet(Some(false)),
+            ("game", "") => Self::Game(None),
+            ("game", "on") => Self::Game(Some(true)),
+            ("game", "off") => Self::Game(Some(false)),
             ("night", "") => Self::Night(None),
             ("night", "on") => Self::Night(Some(true)),
             ("night", "off") => Self::Night(Some(false)),

@@ -19,6 +19,7 @@ limits are.
 - **Wallpapers** from a list with small pictures of them, for every tag or for one, or another one by chance every so often.
 - **Notifications**, do not disturb, and a history of what you copied.
 - **Controls** for sound, brightness, HDR, the night light, networks, Bluetooth and the tray.
+- **A game mode** that keeps everything out of the way while you play.
 - **Screenshots, films and sharing the screen.**
 - **A lock screen and a login screen**, in the same font as the rest.
 - **A settings window** for oblong and uwc. It speaks English, Dutch, German, French and Spanish.
@@ -80,6 +81,7 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | Mod+I, or a click on "missed" in the bar | the notifications you missed. Arrows choose, Enter opens, 1 to 9 press its buttons, Delete removes, C clears all, D is do not disturb |
 | Mod+Shift+I, or a right click on "missed" | do not disturb: only urgent ones show, the others are in the list |
 | a click on a notification | what its program wants then, or else to its window. A right click: gone. While the pointer is on them they stay |
+| Mod+P, or a click on "game" in the bar | game mode, on or off. It comes by itself with a game. See [below](#game-mode) |
 | Mod+Escape | lock the screen. Type your password and Enter; Escape takes back all of it |
 | Mod+X | the power menu: lock, log out, restart, shut down. Arrows and Enter, or a click; Escape closes |
 | Mod+comma, or "Settings" in the launcher | the settings of oblong and uwc: monitors, keyboard and mouse, looks, everything. See [below](#settings) |
@@ -152,6 +154,15 @@ for tag 2" on, it is for that tag only: a `tag 2 { background-image ... }` block
 comes again. That is only for now, so uwc's config is left as it is, and a tag with a wallpaper of its own keeps it. uwc draws it: oblong writes `background-image` in
 `~/.config/uwc/config.kdl`, as the settings window does, and `background-image-mode "fill"`. How else it can lie on the
 canvas is on the settings page about the background.
+
+## Game mode
+
+While a game fills the screen, notifications wait, the bar is away on every monitor, the computer uses its fast power
+profile (with power-profiles-daemon), and the wallpaper does not change. When the game ends, or another tag shows, all is
+as it was. Mod+B or `oblong quiet` still do what they always do, also during a game.
+
+Games of Steam, Windows programs in Wine, gamescope and Minecraft are known. For another one, add its `app_id` from
+`uwc msg state` to `game { auto ...; }`, or press Mod+P. By hand it also keeps the screen on, until you turn it off.
 
 ## Locking
 
