@@ -147,6 +147,8 @@ away when you say so. "New: run a command" is for a key of your own. Mouse butto
 
 ## Wallpaper
 
+![The list of wallpapers, with a folder of them chosen](docs/wallpaper.png)
+
 Put PNG or JPEG pictures in `Wallpapers` in your folder for pictures (`wallpaper { folder "..."; }` is another one).
 `oblong wallpaper` lists them, with small pictures of them, and Enter puts the chosen one behind everything. With "Only
 for tag 2" on, it is for that tag only: a `tag 2 { background-image ... }` block in uwc's config.
