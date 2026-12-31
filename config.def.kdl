@@ -34,11 +34,11 @@ bar {
     // volume (click it for the controls, scroll on it), tray (programs that go on without a window), network (the
     // wireless one, tunnels, or that there is none), bluetooth (a battery that is nearly empty), media (what plays:
     // click to pause, not there unless you add it), battery (of a laptop), your own, and what is only there while it
-    // goes on: recording, sharing (another program looks at the screen), timer, awake, caps-lock.
+    // goes on: recording, sharing (another program looks at the screen), timer, awake, game (mode), caps-lock.
     // About the computer: cpu (how busy the processor is), memory (in use) and gpu (how warm the video card is).
     left "tags" "title"
     center "clock"
-    right "recording" "sharing" "tray" "timer" "awake" "caps-lock" "cpu" "memory" "gpu" "canvas" "zoom" "layout" "keyboard" "notifications" "bluetooth" "network" "volume" "battery"
+    right "recording" "sharing" "tray" "timer" "awake" "game" "caps-lock" "cpu" "memory" "gpu" "canvas" "zoom" "layout" "keyboard" "notifications" "bluetooth" "network" "volume" "battery"
 
     // Anything in the bar can have these: color, background ("#rrggbb", or the name of one of the colors above), size
     // (of its text), padding, and commands for click, right-click, scroll-up and scroll-down.
@@ -120,6 +120,15 @@ idle {                          // when nobody uses the computer for this long; 
     fullscreen false            // also while a fullscreen window shows: a game, a film
     awake                       // programs whose windows count as use while they are on the screen: awake "mpv" "steam_app_*"
     lock-before-sleep true      // when a command or a laptop's lid makes the computer sleep: oblong never does
+}
+
+game {                          // game mode: `oblong game`, or by itself
+    // While a fullscreen window of these programs is on the screen (as `uwc msg state` calls them in app_id; * is
+    // anything). Without any it is only by hand.
+    auto "steam_app_*" "*.exe" "gamescope" "minecraft*"
+    quiet true                  // do not disturb: notifications wait, only urgent ones show
+    hide-bar true               // on every monitor; Mod+B, or holding Mod, shows it
+    performance true            // the fast power profile, of power-profiles-daemon, and back afterwards
 }
 
 lists {                         // `oblong tray`, `oblong network`, `oblong bluetooth`

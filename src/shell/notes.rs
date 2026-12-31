@@ -138,7 +138,9 @@ impl Shell {
 
     pub(super) fn set_quiet(&mut self, on: Option<bool>) {
         let notes = &mut self.notices.notes;
-        notes.quiet = on.unwrap_or(!notes.quiet);
+        notes.quiet = on.unwrap_or(!notes.is_quiet());
+        // (Asked for during a game: as it was asked.)
+        notes.held = false;
         self.dirty(Kind::Inbox);
     }
 

@@ -1876,6 +1876,42 @@ def wallpaper():
     stays("and stays", lambda: px(1000, 600), (0x40, 0x60, 0x40), 2)
 
 
+def game():
+    """Game mode: by itself while a game fills the screen, by hand, and all as it was afterwards."""
+    said = lambda: open(DIR + "/said").read().split("\n")
+    start('game { auto "uwc.pai*"; }', before=fakes)
+    now = lambda: (s := json.loads(oblong("state").stdout), (s["game"], s["quiet"], len(panels("bar"))))[1]
+    texts = lambda: " ".join(bar() or [])
+    check("no game", now, (False, False, 1))
+    i = window("Game", 100, 100, 300, 200)
+    stays("nor by its window alone", now, (False, False, 1))
+    uwc(f"focus {i}"), uwc("action toggle-fullscreen")
+    check("it fills the screen: quiet, and no bar", now, (True, True, 0))
+    check("fast", lambda: "oblong holds performance" in said())
+    uwc("view 2")
+    check("another tag: as it was", now, (False, False, 1))
+    check("not fast any more", lambda: "released 7" in said())
+    uwc("view 1")
+    check("and back", now, (True, True, 0))
+    oblong("bar")
+    check("the bar when asked for, which says so", lambda: (now(), "game" in texts()), ((True, True, 1), True))
+    oblong("quiet")
+    check("and notifications", now, (True, False, 1))
+    oblong("game")
+    check("off by hand", now, (False, False, 1))
+    uwc("action toggle-fullscreen")
+    poll(lambda: not any(w["fullscreen"] for w in uwc("state")["windows"]))
+    time.sleep(0.3)   # (oblong hears of it too: what was said by hand is over then)
+    uwc("action toggle-fullscreen")
+    check("the next one is a game again", now, (True, True, 0))
+    uwc("action toggle-fullscreen")
+    check("over", now, (False, False, 1))
+    oblong("quiet", "on"), oblong("game", "on")
+    check("by hand", now, (True, True, 0))
+    oblong("game", "off")
+    check("your own do not disturb is still there", now, (False, True, 1))
+
+
 def extras():
     """About the computer in the bar, and windows and places in the launcher."""
     start()
@@ -2164,7 +2200,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, plugging, greet, greetfont, idle, power, again, config, language, wallpaper, extras, keys, replaced, settings, binds, scale]
+ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, plugging, greet, greetfont, idle, power, again, config, language, wallpaper, extras, game, keys, replaced, settings, binds, scale]
 
 
 def one(name):

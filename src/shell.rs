@@ -5,6 +5,7 @@
 
 mod canvas;
 mod clips;
+mod game;
 mod idle;
 mod levels;
 mod lists;
@@ -139,6 +140,7 @@ pub struct Shell {
     printed: HashMap<String, String>,
     map: Option<canvas::Map>,
     pub wallpapers: wallpaper::Wallpapers,
+    game: game::Game,
     search: Option<Search>,
     message: Option<Message>,
     controls: Option<levels::Controls>,
@@ -236,6 +238,7 @@ impl Shell {
             printed: HashMap::new(),
             map: None,
             wallpapers: Default::default(),
+            game: Default::default(),
             search: None,
             message: None,
             controls: None,
@@ -425,6 +428,7 @@ impl Shell {
         match r {
             Request::Bar(on) => {
                 self.kept = Some(on.unwrap_or(!self.always()));
+                self.game.hides_bar = false;
                 self.linger = None;
             }
             Request::Launcher => self.toggle_search(),
@@ -451,6 +455,7 @@ impl Shell {
             Request::Record(_) => self.record(&self.state.selmon.clone(), None)?,
             Request::Media(d) => self.play(d)?,
             Request::Awake(to) => self.set_awake(to),
+            Request::Game(on) => self.set_game(on),
             Request::Timer(t) => return Ok(self.timer(t)),
             Request::StopTimer => self.stop_timer()?,
             Request::Calendar => self.toggle_calendar(&self.state.selmon.clone()),
@@ -495,7 +500,7 @@ impl Shell {
                     v
                 });
                 let v = serde_json::json!({ "panels": panels.collect::<Vec<_>>(), "config_error": self.broken,
-                    "levels": self.levels_json(), "notifications": self.notes_json(), "quiet": self.notices.notes.quiet,
+                    "levels": self.levels_json(), "notifications": self.notes_json(), "quiet": self.notices.notes.is_quiet(), "game": self.game.on,
                     "list": self.list_json(), "map": self.map_json(), "polkit": self.polkit, "password": self.password_json(), "power": self.power.as_ref().map(|m| self.config.power.show.get(m.at)) });
                 return Ok(format!("{v}\n"));
             }
@@ -812,7 +817,7 @@ impl Shell {
 
     /// The bar is there whatever happens, and windows are beside it.
     fn always(&self) -> bool {
-        self.kept.unwrap_or(self.config.bar.show.always)
+        !self.game.hides_bar && self.kept.unwrap_or(self.config.bar.show.always)
     }
 
     /// How far the bar's contents are to the right of where they belong.
@@ -1029,6 +1034,7 @@ impl Shell {
         self.turn_night(qh, &mut wake);
         self.turn_timers(now, &mut wake);
         self.turn_shots(now, &mut wake);
+        self.turn_game();
         self.turn_idle();
         self.turn_clips(qh);
         self.turn_wallpaper(now, &mut wake);
@@ -1070,6 +1076,7 @@ impl Shell {
             media: self.media.players.first(),
             timer,
             awake,
+            game: self.game.on,
             recording: self.record.text(now, wake),
             sharing: self.state.shared(|pid| self.record.makes(pid)),
             battery: self.battery,
@@ -1078,7 +1085,7 @@ impl Shell {
             custom: &self.printed,
             broken: self.broken.is_some(),
             volume: self.volume(Side::Output),
-            notes: (self.notices.notes.missed(), self.notices.notes.quiet),
+            notes: (self.notices.notes.missed(), self.notices.notes.is_quiet()),
             tray: self.lists.items().collect(),
             network: self.lists.net.as_ref().map(crate::network::State::short).unwrap_or_default(),
             bluetooth: self.lists.blue.as_ref().map(crate::bluetooth::State::short).unwrap_or_default(),

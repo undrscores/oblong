@@ -183,6 +183,10 @@ impl Shell {
             self.wallpapers.due = None;
             return;
         };
+        // (Its turn comes after the game.)
+        if self.game.on {
+            return;
+        }
         if self.wallpapers.due.is_none_or(|(at, was)| at <= now || was != every) {
             // (A folder without pictures: looked in again the next time.)
             let _ = self.random_wallpaper();

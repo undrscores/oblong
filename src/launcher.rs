@@ -11,7 +11,7 @@ use crate::keys::{key, step, Key};
 use crate::uwc::State;
 
 /// Commands of oblong that can be found too: what they are called, other words for it, and the command.
-pub const OWN: [(&str, &str, &str); 20] = [
+pub const OWN: [(&str, &str, &str); 21] = [
     ("Lock the screen", "", "lock"),
     ("Power menu", "shut down restart reboot log out off", "power"),
     ("Volume, brightness and more", "controls sound speakers microphone", "controls"),
@@ -28,6 +28,7 @@ pub const OWN: [(&str, &str, &str); 20] = [
     ("HDR on or off", "", "hdr"),
     ("Do not disturb", "quiet silent notifications", "quiet"),
     ("Stay awake", "caffeine idle inhibit screen on", "awake"),
+    ("Game mode", "gaming play performance", "game"),
     ("Notifications", "missed", "notifications"),
     ("Calendar", "month week date", "calendar"),
     ("Map of the canvas", "overview windows", "canvas"),

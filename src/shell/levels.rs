@@ -332,7 +332,7 @@ impl Shell {
             all.push(switch(What::Night, t!("Night light"), self.night_on));
         }
         all.push(switch(What::Awake, t!("Stay awake"), self.timers.awake()));
-        all.push(switch(What::Quiet, t!("Do not disturb"), self.notices.notes.quiet));
+        all.push(switch(What::Quiet, t!("Do not disturb"), self.notices.notes.is_quiet()));
         if let Some(p) = &self.profiles.now {
             all.push(more(What::Profile, t!("Power profile"), crate::words::known(&p.now.replace('-', " ")).into()));
         }

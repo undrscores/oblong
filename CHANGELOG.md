@@ -11,6 +11,7 @@ OLED monitors, and everything in one file.
   moves about by a few px, so that nothing burns in.
 - **The canvas** on a map: windows, zones and bookmarks, with the mouse or the keyboard.
 - **The wallpaper** of uwc from a list of your pictures, for every tag or for one, or by chance every so often.
+- **A game mode**, by itself while a game fills the screen.
 - **The computer** in the bar: processor, memory, how warm the video card is.
 - **A launcher** for programs, windows, places on the canvas, sums, timers and commands, and a list of all keys that you can search.
 - **Notifications** with a list of the missed ones, and do not disturb.
