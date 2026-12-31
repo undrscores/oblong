@@ -29,15 +29,15 @@ bar {
     height 28
     shift 4                     // against burn-in: while it is always there, its contents move about by this many px
 
-    // What is in it: tags, title, clock, zoom (when it is not 100%), layout (on a tiled tag), keyboard (with several
-    // layouts), notifications (how many you missed), volume (click it for the controls, scroll on it), tray (programs that
-    // go on without a window), network (the wireless one, tunnels, or that there is none), bluetooth (a battery that is
-    // nearly empty), media (what plays: click to pause, not there unless you add it), battery (of a laptop), your own, and
-    // what is only there while it goes on: recording, sharing (another program looks at the screen), timer, awake,
-    // caps-lock.
+    // What is in it: tags, title, clock, canvas (a tiny map of the windows and of what the screen shows), zoom (when it
+    // is not 100%), layout (on a tiled tag), keyboard (with several layouts), notifications (how many you missed),
+    // volume (click it for the controls, scroll on it), tray (programs that go on without a window), network (the
+    // wireless one, tunnels, or that there is none), bluetooth (a battery that is nearly empty), media (what plays:
+    // click to pause, not there unless you add it), battery (of a laptop), your own, and what is only there while it
+    // goes on: recording, sharing (another program looks at the screen), timer, awake, caps-lock.
     left "tags" "title"
     center "clock"
-    right "recording" "sharing" "tray" "timer" "awake" "caps-lock" "zoom" "layout" "keyboard" "notifications" "bluetooth" "network" "volume" "battery"
+    right "recording" "sharing" "tray" "timer" "awake" "caps-lock" "canvas" "zoom" "layout" "keyboard" "notifications" "bluetooth" "network" "volume" "battery"
 
     // Anything in the bar can have these: color, background ("#rrggbb", or the name of one of the colors above), size
     // (of its text), padding, and commands for click, right-click, scroll-up and scroll-down.
@@ -53,7 +53,7 @@ bar {
     // custom "gpu" { run "nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader"; every "5s"; color "accent"; }
 }
 
-canvas {                        // the map: `oblong canvas`, or a click on the zoom
+canvas {                        // the map: `oblong canvas`, or a click on the small one in the bar
     width 720
     height 440
     titles true                 // of the windows, where they fit
@@ -145,6 +145,10 @@ calendar {                      // `oblong calendar`, or a click on the clock
     first-day "monday"
     week-numbers true
     timeout "30s"               // it goes away when it is not used for this long
+}
+
+wallpaper {                     // `oblong wallpaper` lists its pictures; the one you choose becomes uwc's background-image
+    folder "$PICTURES/Wallpapers" // PNG and JPEG
 }
 
 clipboard {                     // `oblong clipboard`: what you copied. It is only in memory: gone when you log out

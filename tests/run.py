@@ -8,7 +8,7 @@ Needs Xvfb, xdotool, python3-pil, fontconfig, for `controls` pulseaudio and pact
 notify-send, and a uwc: UWC=PATH, or `uwc` in the PATH. Sections have an X screen, a uwc and temporary directories of
 their own, and run at the same time. Never sleep for something to happen: `check` polls.
 """
-import atexit, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import atexit, json, os, pwd, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageChops
 
@@ -91,7 +91,7 @@ def start(config="", before=lambda: None, screens=None):
     os.close(w)
     display = os.fdopen(r).readline().strip() or sys.exit("Xvfb did not start")
     env.update(DISPLAY=":" + display, XDG_RUNTIME_DIR=DIR + "/run", XDG_STATE_HOME=DIR + "/state", HOME=DIR, LC_ALL="C.UTF-8",
-               RUST_LOG="error", XDG_CACHE_HOME=DIR + "/cache", XDG_CONFIG_HOME=DIR + "/config", XDG_CONFIG_DIRS=DIR + "/system", LIBGL_ALWAYS_SOFTWARE="1",
+               RUST_LOG="error", XDG_CACHE_HOME=DIR + "/cache", XDG_CONFIG_HOME=DIR + "/config", XDG_CONFIG_DIRS=DIR + "/system", OBLONG_LOOKS=DIR + "/looks", LIBGL_ALWAYS_SOFTWARE="1",
                UWC_DEBUG_INPUT="1", LP_NUM_THREADS="1", TZ="UTC")
     # (Never the bus of whoever runs this: oblong would take their notifications.)
     env.update(DBUS_SESSION_BUS_ADDRESS=f"unix:path={DIR}/no-bus", DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={DIR}/no-bus")
@@ -1518,6 +1518,22 @@ def greet():
     check("it is remembered", lambda: open(DIR + "/greeter/last").read(), "bob\nanother.desktop\n")
 
 
+def greetfont():
+    """The login screen draws with the font that who logged in last wrote down."""
+    start()
+    me = pwd.getpwuid(os.getuid()).pw_name
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(DIR + "/greetd"), server.listen()
+    env.update(GREETD_SOCK=DIR + "/greetd", XDG_STATE_HOME=DIR + "/greeter")
+    os.makedirs(DIR + "/greeter"), os.makedirs(DIR + "/looks", exist_ok=True)
+    write(f"looks/{me}", "monospace\n30\n")
+    write("greeter.kdl", f'greeter {{ users "{me}"; }}\nlock {{ screen-off "never"; }}\n')
+    spawn([OBLONG, "-c", DIR + "/greeter.kdl", "greet"])
+    check("the login screen", lambda: seen((0x78, 0x78, 0x78)) > 300 and px(5, 5) == BLACK)
+    check("in large letters", lambda: settled(lambda: seen((0x78, 0x78, 0x78))) > 7000)  # (4000 with the size of 13)
+    picture("greet-font")
+
+
 def idle():
     """Nobody is there: dim, lock, screen off."""
     start('idle { dim "2s"; lock "5s"; }; lock { screen-off "2s"; }; record { program "sleep 60"; }')
@@ -1740,6 +1756,53 @@ def language():
     check("English", lambda: days("Monday Tuesday Wednesday Thursday Friday Saturday Sunday"))
     write("config/oblong/config.kdl", 'language "xx"')
     check("one that there is not", lambda: "one of system, en" in (json.loads(oblong("state").stdout)["config_error"] or ""))
+
+
+def wallpaper():
+    """The small map in the bar, the wallpapers of a folder, and the font that is written down for the login screen."""
+    start('wallpaper { folder "~/pics"; }\nfont "monospace" size=15', before=lambda: os.mkdir(DIR + "/looks"))
+    me = pwd.getpwuid(os.getuid()).pw_name
+    check("the font is written down", lambda: open(f"{DIR}/looks/{me}").read().split("\n")[1], "15")
+    write("config/oblong/config.kdl", 'wallpaper { folder "~/pics"; }\nfont "monospace" size=16')
+    check("and again", lambda: open(f"{DIR}/looks/{me}").read().split("\n")[1], "16")
+
+    small = lambda: next((c for b in panels("bar")[:1] for c in b["contents"] if c.get("map")), None)
+    check("no window: no map in the bar", small, None)
+    window("Far", 3000, 100, 300, 200)
+    uwc("panto 0 0")
+    check("a window: the small map", lambda: small() is not None)
+    picture("small-map")
+    c = small()
+    click(c["x"] + c["width"] / 2, 14)
+    check("a click on it opens the large one", lambda: len(panels("canvas")), 1)
+    oblong("canvas")
+
+    os.mkdir(DIR + "/pics")
+    for name, color in ("blue", (0, 0, 200)), ("green", (0, 200, 0)):
+        Image.new("RGB", (64, 64), color).save(f"{DIR}/pics/{name}.png")
+    rows = lambda: [(r["text"], r["on"]) for r in (json.loads(oblong("state").stdout)["list"] or {}).get("rows", []) if r and "text" in r]
+    check("it answers", lambda: oblong("wallpaper").returncode, 0)
+    check("the pictures, and none", rows, [("No wallpaper", True), ("blue", False), ("green", False)])
+    picture("wallpapers")
+    poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
+    press = lambda c: (key(c, True), key(c, False))
+    press(108), press(28)  # down, enter
+    check("chosen: it is behind everything", lambda: px(1000, 600), (0, 0, 200))
+    check("and in uwc's config", lambda: f'background-image "{DIR}/pics/blue.png"' in open(DIR + "/uwc.kdl").read())
+    check("the list shows which", rows, [("No wallpaper", False), ("blue", True), ("green", False)])
+    check("what else was there stays", lambda: 'root-color "#406040"' in open(DIR + "/uwc.kdl").read())
+    press(1)
+    oblong("wallpaper", "next")
+    check("the next one", lambda: px(1000, 600), (0, 200, 0))
+    oblong("wallpaper", "next")
+    check("round", lambda: px(1000, 600), (0, 0, 200))
+    oblong("wallpaper", "previous")
+    check("and back", lambda: px(1000, 600), (0, 200, 0))
+    oblong("wallpaper")
+    poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
+    press(102), press(28)  # home, enter
+    check("none", lambda: px(1000, 600), (0x40, 0x60, 0x40))
+    check("written down too", lambda: 'background-image ""' in open(DIR + "/uwc.kdl").read())
 
 
 def keys():
@@ -2001,7 +2064,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, plugging, greet, idle, power, again, config, language, keys, replaced, settings, binds, scale]
+ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, plugging, greet, greetfont, idle, power, again, config, language, wallpaper, keys, replaced, settings, binds, scale]
 
 
 def one(name):

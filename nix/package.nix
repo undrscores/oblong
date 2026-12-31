@@ -41,6 +41,7 @@ rustPlatform.buildRustPackage {
   postInstall = ''
     install -Dm644 -t $out/share/oblong binds.kdl config.def.kdl theme.kdl
     install -Dm644 -t $out/share/applications data/*.desktop
+    install -Dm644 -t $out/share/icons/hicolor/scalable/apps data/oblong.svg
   '';
   # `fc-match` says which font is the system's.
   postFixup = ''

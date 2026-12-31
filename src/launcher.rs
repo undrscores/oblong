@@ -10,7 +10,7 @@ use crate::ipc::Request;
 use crate::keys::{key, step, Key};
 
 /// Commands of oblong that can be found too: what they are called, other words for it, and the command.
-pub const OWN: [(&str, &str, &str); 19] = [
+pub const OWN: [(&str, &str, &str); 20] = [
     ("Lock the screen", "", "lock"),
     ("Power menu", "shut down restart reboot log out off", "power"),
     ("Volume, brightness and more", "controls sound speakers microphone", "controls"),
@@ -30,6 +30,7 @@ pub const OWN: [(&str, &str, &str); 19] = [
     ("Notifications", "missed", "notifications"),
     ("Calendar", "month week date", "calendar"),
     ("Map of the canvas", "overview windows", "canvas"),
+    ("Wallpaper", "background picture image", "wallpaper"),
 ];
 /// Before the command in the `id` of those.
 const OURS: &str = "oblong:";

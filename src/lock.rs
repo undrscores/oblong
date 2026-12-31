@@ -344,9 +344,15 @@ fn show(file: Option<&Path>, greet: bool) -> Result<bool, Box<dyn std::error::Er
     WaylandSource::new(connection.clone(), queue).insert(handle.clone())?;
     // (With a mistake in it: as if it were empty. This is no moment to be difficult.)
     let config = crate::config::read(file).or_else(|_| crate::config::under(file));
-    let config = config.unwrap_or_default();
+    let mut config = config.unwrap_or_default();
     crate::words::set(&config.language);
     let greet = greet.then(|| Greet::new(&config.greeter));
+    if let (Some(g), Some(file)) = (&greet, file) {
+        let shared = crate::config::under(Some(file)).unwrap_or_default();
+        if let Some(looks) = g.looks(file, shared, &crate::looks::dir()) {
+            config = looks;
+        }
+    }
     let mut fonts = Fonts::new();
     fonts.set(&config.font);
     let (say, said) = channel::channel();

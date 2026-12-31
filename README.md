@@ -1,5 +1,7 @@
 # oblong
 
+<img src="data/oblong.svg" width="96" alt="">
+
 A desktop shell for [uwc](https://github.com/undrscores/uwc), made of rectangles: plain untouched, and made to be tinkered
 with. It is black and moves its bar's contents about by a few px, because OLED monitors remember what stays.
 
@@ -49,7 +51,7 @@ A mistake in one of the two stops `nixos-rebuild`, and what runs takes a new one
 
 `cargo build --release` needs Rust 1.88, libxkbcommon and PAM (with their headers); `fc-match` (fontconfig) finds your
 system's font. Start `target/release/oblong` from uwc's startup script; `data/oblong-settings.desktop` belongs in
-`~/.local/share/applications`. Take the uwc that `flake.lock` names, or a later one.
+`~/.local/share/applications`, and its icon, `data/oblong.svg`, in `~/.local/share/icons/hicolor/scalable/apps`. Take the uwc that `flake.lock` names, or a later one.
 
 Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 
@@ -77,17 +79,21 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | Mod+W, or a click on it in the bar | networks: Wi-Fi, cables and VPNs. Enter connects or disconnects, and asks for a password when it needs one; Delete forgets it |
 | Mod+Shift+B | Bluetooth: Enter connects, or pairs what is new; Delete forgets it |
 | Mod+Shift+T, or a click on a program in the bar | the tray: Enter does what a click does, Right opens the menu (so does a right click in the bar) |
+| Mod+Shift+W, or "Wallpaper" in the launcher | the pictures of your wallpaper folder: Enter puts one behind everything. See [below](#wallpaper) |
 | Mod+V | what you copied: type to find it, Enter copies it again. Delete forgets one, Shift+Delete all |
 | Print | a screenshot: click a window, draw a part, or Enter for the whole monitor. It is saved and copied; a click on the line that says so opens it |
 | Shift+Print, Mod+Print | of this monitor or of the window, at once |
 | Ctrl+Print, with Shift | a film of this monitor, or of a part that you draw: "rec" is in the bar, and the same key or a click on it ends it |
 | Mod+Shift+Print | copies the color of the point that you click |
-| Mod+Shift+C, or a click on the zoom | the map of the canvas: windows, the zones and bookmarks of uwc, and what the screen shows |
+| Mod+Shift+C, or a click on the small map or the zoom in the bar | the map of the canvas: windows, the zones and bookmarks of uwc, and what the screen shows |
 | on the map, with the pointer | click a window, a place or the name of a zone to go there; drag a window to move it, onto a tag to send it there; drag beside the windows, or anywhere with the right button, to move the view; scroll to zoom |
 | on the map, with the keyboard | Tab goes from one to the next and Enter goes there; arrows or HJKL move the view, 1-9 show a tag, Alt+1-9 a bookmark, A shows everything. Z gives what the screen shows now a name: a zone. X takes it away |
 | in every panel | arrows, HJKL or Tab choose, Enter does it, Delete or X takes away, Escape closes. Where text is typed, letters do that with Ctrl |
 
 ![The map of the canvas](docs/canvas.png)
+
+The bar has a small map too, while there is a window: a filled rectangle for each, and a frame around what the screen
+shows. So what is off the screen is seen without zooming, or with zoom off in uwc.
 
 On NixOS uwc has these keys by itself; what you bind in `~/.config/uwc/config.kdl` with `binds defaults=true { }` goes
 over them. Elsewhere they come from a line in that file. With the second line the canvas and uwc's windows look like
@@ -121,6 +127,14 @@ away when you say so. "New: run a command" is for a key of your own. Mouse butto
 
 `oblong settings night` opens it with what is found for that, `oblong settings bar` at that page.
 
+## Wallpaper
+
+Put PNG or JPEG pictures in `Wallpapers` in your folder for pictures (`wallpaper { folder "..."; }` is another one).
+`oblong wallpaper` lists them, and Enter puts the chosen one behind everything; `oblong wallpaper next` and `previous`
+go through them without a list, for a key of your own. uwc draws it: oblong writes `background-image` in
+`~/.config/uwc/config.kdl`, as the settings window does, and `background-image-mode "fill"`. How else it can lie on the
+canvas is on the settings page about the background.
+
 ## Locking
 
 After 4 minutes without use the screen is dimmed as a warning, after 5 it is locked, and after 6 it is off; `idle { }`
@@ -148,6 +162,10 @@ programs.oblong.greeter.uwcConfig = ''
 '';
 ```
 
+It draws with the font of who logged in last: oblong writes that down in `/var/lib/oblong-looks`, since the login
+screen cannot read your home. A font that is installed only for you is not there for it; install it for the system. A
+`font` in `programs.oblong.greeter.config` goes over all that.
+
 Type your password and Enter. With more users or sessions, Up and Down choose the user and Tab the session; it remembers
 both. F11 restarts the computer and F12 turns it off. It looks as `programs.oblong.config` says, and
 `programs.oblong.greeter.config` is for what has to be different there: it cannot read what is in your home. Should it
@@ -155,7 +173,7 @@ ever fail: log in on another console (Ctrl+Alt+F3), or start the previous genera
 
 Elsewhere, in `/etc/greetd/config.toml`: `command = "systemd-cat oblong greet"`, with `oblong` and `uwc` in the `PATH`,
 `/etc/oblong/greeter.kdl` and `/etc/oblong/greeter-uwc.kdl` for the two configs, and `/var/lib/oblong-greeter` as a
-directory that greetd's user may write to.
+directory that greetd's user may write to. For the font, make `/var/lib/oblong-looks` with mode 1777.
 
 ## Screenshots and the clipboard
 

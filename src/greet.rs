@@ -83,6 +83,16 @@ impl Greet {
         Self { user: known.unwrap_or(0), session: session.unwrap_or(0), users, sessions, last }
     }
 
+    /// How the login screen looks: as `shared` and its own `file` say, with the font of who logged in last (or else of
+    /// the first) in between, so that it goes over what is for everybody and not over what is for the login screen.
+    pub fn looks(&self, file: &Path, shared: crate::config::Config, dir: &Path) -> Option<crate::config::Config> {
+        let user = self.users.get(self.user)?;
+        let (family, size) = crate::looks::of(dir, user, id_of(user)?)?;
+        let mut under = shared;
+        (under.font, under.font_size) = (family, size);
+        crate::config::over(&under, file).ok()
+    }
+
     pub fn who(&self) -> &str {
         self.users.get(self.user).map_or(t!("nobody can log in here"), |u| u)
     }
@@ -217,6 +227,19 @@ fn ask(
 }
 
 /// Who can log in: people, that is, and not services.
+fn id_of(user: &str) -> Option<u32> {
+    let user = std::ffi::CString::new(user).ok()?;
+    let mut buffer = vec![0; 16384];
+    let mut found = std::ptr::null_mut();
+    // SAFETY: passwd is plain data, for which zeros are valid. getpwnam_r fills it with pointers into `buffer`, which
+    // is as long as it is told and outlives them; `found` is null when there is no such user.
+    unsafe {
+        let mut entry: libc::passwd = std::mem::zeroed();
+        libc::getpwnam_r(user.as_ptr(), &mut entry, buffer.as_mut_ptr(), buffer.len(), &mut found);
+        (!found.is_null()).then_some(entry.pw_uid)
+    }
+}
+
 fn users() -> Vec<String> {
     let defs = std::fs::read_to_string("/etc/login.defs").unwrap_or_default();
     let limit = |name: &str, or: u32| {

@@ -165,6 +165,33 @@ pub fn tag_at(l: &Layout, p: (f32, f32)) -> Option<u32> {
     l.tags.iter().find(|t| t.1.has(p)).map(|t| t.0)
 }
 
+/// The map in the bar, so small that only where things are can be seen.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Small {
+    pub size: (f32, f32),
+    /// Whether it has the keyboard.
+    pub windows: Vec<(Rect, bool)>,
+    pub screen: Rect,
+}
+
+/// None: there is no window on the canvas of the tags that show.
+pub fn small(s: &State, m: &Monitor, high: f32) -> Option<Small> {
+    let size = ((high * 2.5).round(), high);
+    let windows: Vec<_> = s.windows_on(m, m.shown()).collect();
+    if windows.is_empty() {
+        return None;
+    }
+    let all = Rect::new(0.0, 0.0, size.0, size.1);
+    let fit = Fit::new(all, windows.iter().map(|w| window(w)).chain([screen(m)]));
+    // Whole px: it is drawn again only when something is seen to move.
+    let whole = |r: Rect| {
+        let r = fit.rect(r);
+        Rect::new(r.x.round(), r.y.round(), r.w.round().max(4.0), r.h.round().max(3.0)).cut(&all)
+    };
+    let each = windows.iter().map(|w| (whole(window(w)), w.focused));
+    Some(Small { size, windows: each.collect(), screen: whole(screen(m)) })
+}
+
 /// The places that Tab goes through: windows from left to right, then those with a name or a number.
 pub fn places(s: &State, m: &Monitor) -> Vec<Hit> {
     let mut windows: Vec<_> = s.windows_on(m, m.shown()).collect();
@@ -316,6 +343,19 @@ mod tests {
         assert_eq!(hit(&s, m, &l, 14.0, (r.x + 5.0, r.y + 5.0)), Some(Hit::Tag(2)));
         assert_eq!(hit(&s, m, &l, 14.0, (2.0, 2.0)), None);
     }
+    #[test]
+    fn the_small_one_has_every_window_and_the_screen() {
+        let mut s = state();
+        s.windows[1].x = 3000.0;
+        let small = small(&s, &s.monitors[0], 18.0).unwrap();
+        assert_eq!((small.size, small.windows.len()), ((45.0, 18.0), 2), "not that of another tag");
+        assert!(small.windows[1].0.x > small.screen.x + small.screen.w, "that one is off the screen, to the right");
+        let all = Rect::new(0.0, 0.0, 45.0, 18.0);
+        assert!(small.windows.iter().map(|w| w.0).chain([small.screen]).all(|r| r.cut(&all) == r));
+        s.windows.clear();
+        assert_eq!(super::small(&s, &s.monitors[0], 18.0), None);
+    }
+
     #[test]
     fn places_with_a_name_or_a_number() {
         let (mut s, c) = (state(), Config::default());

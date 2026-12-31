@@ -8,6 +8,7 @@ use crate::config::{Color, Config, Item, Rgba};
 use crate::controls::Level;
 use crate::draw::{Fonts, Paper, Rect};
 use crate::ipc::{Awake, Change, Request};
+use crate::map;
 use crate::media::{Do, Player};
 use crate::shell::Click;
 use crate::shot::Picture;
@@ -31,6 +32,8 @@ pub struct Cell {
     pub text: String,
     /// In its place.
     pub picture: Option<Arc<Picture>>,
+    /// Or a small map: the windows and what the screen shows, in px of the cell.
+    pub map: Option<map::Small>,
     color: Color,
     background: Option<Color>,
     size: f32,
@@ -102,6 +105,7 @@ impl Facts<'_> {
         Cell {
             text,
             picture: None,
+            map: None,
             color: item.look.color.unwrap_or(Color::Text),
             background: item.look.background,
             size: item.look.size.unwrap_or(self.config.font_size),
@@ -200,6 +204,13 @@ impl Facts<'_> {
                 }
                 return vec![c];
             }
+            "canvas" => {
+                let Some(small) = map::small(self.state, m, (self.config.bar.height - 8.0).max(8.0).round()) else {
+                    return Vec::new();
+                };
+                let does = [Some(Action::Canvas), uwc("overview"), None, None];
+                return vec![Cell { map: Some(small), ..self.cell(item, String::new(), does) }];
+            }
             "zoom" => {
                 let percent = (m.viewport.zoom * 100.0).round();
                 let text = if percent == 100.0 { String::new() } else { format!("{percent}%") };
@@ -253,7 +264,11 @@ impl Facts<'_> {
             parts[0].insert(0, c);
         }
         for c in parts.iter_mut().flatten() {
-            let w = if c.picture.is_some() { c.side() } else { fonts.width(&c.text, c.size, scale) };
+            let w = match (&c.picture, &c.map) {
+                (Some(_), _) => c.side(),
+                (None, Some(small)) => small.size.0,
+                (None, None) => fonts.width(&c.text, c.size, scale),
+            };
             c.at = Rect::new(0.0, 0.0, (w + 2.0 * c.padding).ceil(), bar.height);
         }
         place(&mut parts, width);
@@ -325,6 +340,16 @@ pub fn draw(
         if let Some(i) = &c.picture {
             let (s, behind) = (c.side(), color(back.unwrap_or(Color::Background)));
             p.icon(i, Rect::new(at.x + c.padding, at.y + ((at.h - s) / 2.0).round(), s, s), behind, look);
+            continue;
+        }
+        if let Some(small) = &c.map {
+            let (x, y) = (at.x + c.padding, at.y + ((at.h - small.size.1) / 2.0).round());
+            let line = config.border.max(1.0);
+            let on = |r: &Rect| Rect::new(x + r.x, y + r.y, r.w, r.h);
+            for (r, focused) in &small.windows {
+                p.fill(on(r), color(if *focused { Color::Accent } else { Color::Dim }));
+            }
+            p.outline(on(&small.screen), line, look);
             continue;
         }
         p.text(&c.text, Rect::new(at.x + c.padding, at.y, at.w - 2.0 * c.padding, at.h), c.size, look);
