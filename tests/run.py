@@ -1217,6 +1217,7 @@ def choose():
 def clipboard():
     """What programs copy, in a list; and what stays when they end."""
     start()
+    program = started[-1]
     state = lambda: json.loads(oblong("state").stdout)["list"]
     rows = lambda: [r["text"] for r in (state() or {"rows": []})["rows"]]
     paste = lambda *a: subprocess.run(["wl-paste", "-n", *a], env=env, capture_output=True, timeout=TIMEOUT).stdout
@@ -1276,6 +1277,31 @@ def clipboard():
     check("a screenshot is copied too", lambda: paste("-t", "image/png")[:4], b"\x89PNG")
     copy(b"hunter2", "-t", "x-kde-passwordManagerHint")
     stays("no secrets", lambda: [r for r in kept() if "hunter2" in r], [])
+
+    copy(b"keep me")
+    check("one to keep", lambda: kept()[:1], ["keep me"])
+    open_()
+    press(106)  # right: pin it
+    check("pinned: marked", lambda: state()["rows"][0].get("on"), True)
+    press(ESC)
+    poll(lambda: state() is None)
+    copy(b"passing")
+    check("it stays on top", lambda: kept()[:2], ["keep me", "passing"])
+    open_()
+    key(shift, True), press(delete), key(shift, False)
+    check("not forgotten with the rest", rows, ["keep me"])
+    press(ESC)
+    program.kill(), program.wait()
+    spawn([OBLONG], env={k: v for k, v in env.items() if k != "DISPLAY"})
+    poll(lambda: oblong("state").returncode == 0)
+    check("and still there when oblong is started again", lambda: kept()[:1], ["keep me"])
+    open_()
+    press(enter)
+    check("to be copied", lambda: paste().decode(), "keep me")
+    open_()
+    press(delete)
+    check("Delete forgets it", lambda: "keep me" not in rows())
+    press(ESC)
 
 
 def lockers(how="--screen"):
@@ -1782,7 +1808,7 @@ def wallpaper():
         Image.new("RGB", (64, 64), color).save(f"{DIR}/pics/{name}.png")
     rows = lambda: [(r["text"], r["on"]) for r in (json.loads(oblong("state").stdout)["list"] or {}).get("rows", []) if r and "text" in r]
     check("it answers", lambda: oblong("wallpaper").returncode, 0)
-    check("the pictures, and none", rows, [("Only for tag 1", False), ("No wallpaper", True), ("blue", False), ("green", False)])
+    check("the pictures, and none", rows, [("Only for tag 1", False), ("Random, every 10m", False), ("No wallpaper", True), ("blue", False), ("green", False)])
     check("small ones of them in the list", lambda: seen((0, 0, 200)) > 1000 and seen((0, 200, 0)) > 1000)
     picture("wallpapers")
     poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
@@ -1790,7 +1816,7 @@ def wallpaper():
     press(108), press(28)  # down, enter
     check("chosen: it is behind everything", lambda: px(1000, 600), (0, 0, 200))
     check("and in uwc's config", lambda: f'background-image "{DIR}/pics/blue.png"' in open(DIR + "/uwc.kdl").read())
-    check("the list shows which", rows, [("Only for tag 1", False), ("No wallpaper", False), ("blue", True), ("green", False)])
+    check("the list shows which", rows, [("Only for tag 1", False), ("Random, every 10m", False), ("No wallpaper", False), ("blue", True), ("green", False)])
     check("what else was there stays", lambda: 'root-color "#406040"' in open(DIR + "/uwc.kdl").read())
     press(1)
     oblong("wallpaper", "next")
@@ -1801,7 +1827,7 @@ def wallpaper():
     check("and back", lambda: px(1000, 600), (0, 200, 0))
     oblong("wallpaper")
     poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
-    press(102), press(108), press(28)  # home, down, enter
+    press(102), press(108), press(108), press(28)  # home, down, down, enter
     check("none", lambda: px(1000, 600), (0x40, 0x60, 0x40))
     check("written down too", lambda: 'background-image ""' in open(DIR + "/uwc.kdl").read())
     press(1)
@@ -1811,7 +1837,7 @@ def wallpaper():
     poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
     press(102), press(28)  # home, enter: only for this tag
     check("for this tag only", lambda: rows()[0], ("Only for tag 2", True))
-    press(108), press(108), press(28)  # past "no wallpaper" to blue
+    press(108), press(108), press(108), press(28)  # past "random" and "no wallpaper" to blue
     check("behind this tag", lambda: px(1000, 600), (0, 0, 200))
     check("in a block of its own", lambda: f'tag 2 {{\n    background-image "{DIR}/pics/blue.png"' in open(DIR + "/uwc.kdl").read())
     check("it can be given up", lambda: [r[0] for r in rows()][:2], ["Only for tag 2", "The same as the other tags"])
@@ -1829,6 +1855,25 @@ def wallpaper():
     poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
     press(102), press(108), press(28)  # "the same as the other tags"
     check("given up", lambda: (px(1000, 600), "tag 2" in open(DIR + "/uwc.kdl").read()), ((0x40, 0x60, 0x40), False))
+
+    pictures, config = [(0, 0, 200), (0, 200, 0)], lambda: open(DIR + "/config/oblong/config.kdl").read()
+    was = open(DIR + "/uwc.kdl").read()
+    press(102), press(108), press(28)  # home, down, enter: by chance
+    check("by chance: one at once", lambda: px(1000, 600) in pictures)
+    check("written down in oblong's config", lambda: 'every "10m"' in config())
+    check("uwc's is left alone", lambda: open(DIR + "/uwc.kdl").read(), was)
+    press(1)
+    first = settled(lambda: px(1000, 600))
+    oblong("wallpaper", "random")
+    check("another one when asked", lambda: px(1000, 600), pictures[1 - pictures.index(first)])
+    write("config/oblong/config.kdl", 'wallpaper { folder "~/pics"; every "1s"; }')
+    check("and by itself", lambda: px(1000, 600), pictures[0])
+    check("and the next", lambda: px(1000, 600), pictures[1])
+    oblong("wallpaper")
+    poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
+    press(102), press(108), press(108), press(28)  # "no wallpaper"
+    check("none ends that", lambda: (px(1000, 600), 'every "never"' in config()), ((0x40, 0x60, 0x40), True))
+    stays("and stays", lambda: px(1000, 600), (0x40, 0x60, 0x40), 2)
 
 
 def extras():

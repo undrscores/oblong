@@ -16,7 +16,7 @@ limits are.
   the video card is, and anything a command of yours can print.
 - **A launcher** for programs, the windows of every tag, the zones and bookmarks of uwc, sums and commands.
 - **The canvas:** a map of it, to go to windows and places, or to move windows about.
-- **Wallpapers** from a list with small pictures of them, for every tag or for one.
+- **Wallpapers** from a list with small pictures of them, for every tag or for one, or another one by chance every so often.
 - **Notifications**, do not disturb, and a history of what you copied.
 - **Controls** for sound, brightness, HDR, the night light, networks, Bluetooth and the tray.
 - **Screenshots, films and sharing the screen.**
@@ -95,7 +95,7 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | Mod+Shift+T, or a click on a program in the bar | the tray: Enter does what a click does, Right opens the menu (so does a right click in the bar) |
 | "cpu", "mem" and "gpu" in the bar | how busy the processor is, the memory in use and how warm the video card is. Leave them out of `bar { right ... }` if you do not want them |
 | Mod+Shift+W, or "Wallpaper" in the launcher | the pictures of your wallpaper folder: Enter puts one behind everything. See [below](#wallpaper) |
-| Mod+V | what you copied: type to find it, Enter copies it again. Delete forgets one, Shift+Delete all |
+| Mod+V | what you copied: type to find it, Enter copies it again. Right (or a right click) pins one: it stays on top, also after a restart. Delete forgets one, Shift+Delete all that is not pinned |
 | Print | a screenshot: click a window, draw a part, or Enter for the whole monitor. It is saved and copied; a click on the line that says so opens it |
 | Shift+Print, Mod+Print | of this monitor or of the window, at once |
 | Ctrl+Print, with Shift | a film of this monitor, or of a part that you draw: "rec" is in the bar, and the same key or a click on it ends it |
@@ -147,7 +147,9 @@ away when you say so. "New: run a command" is for a key of your own. Mouse butto
 Put PNG or JPEG pictures in `Wallpapers` in your folder for pictures (`wallpaper { folder "..."; }` is another one).
 `oblong wallpaper` lists them, with small pictures of them, and Enter puts the chosen one behind everything. With "Only
 for tag 2" on, it is for that tag only: a `tag 2 { background-image ... }` block in uwc's config.
-`oblong wallpaper next` and `previous` go through them without a list, for a key of your own. uwc draws it: oblong writes `background-image` in
+`oblong wallpaper next` and `previous` go through them without a list, and `random` takes one by chance, for a key of your own.
+"Random, every 10m" in the list (`wallpaper { every "10m"; }`) changes it by itself: each picture has its turn before one
+comes again. That is only for now, so uwc's config is left as it is, and a tag with a wallpaper of its own keeps it. uwc draws it: oblong writes `background-image` in
 `~/.config/uwc/config.kdl`, as the settings window does, and `background-image-mode "fill"`. How else it can lie on the
 canvas is on the settings page about the background.
 
@@ -194,7 +196,8 @@ directory that greetd's user may write to. For the font, make `/var/lib/oblong-l
 ## Screenshots and the clipboard
 
 Screenshots go to `Screenshots` in your folder for pictures, and to the clipboard; `screenshot { }` changes that. What
-you copy is kept in memory only, and is gone when oblong ends. What a password manager marks as secret is not kept at all.
+you copy is kept in memory only, and is gone when oblong ends, except what you pin: that is written to
+`~/.local/state/oblong/pinned`, which only you can read. What a password manager marks as secret is not kept at all.
 A program that ends leaves what you copied from it behind.
 
 Films need [wf-recorder](https://github.com/ammen99/wf-recorder) or

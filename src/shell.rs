@@ -441,6 +441,7 @@ impl Shell {
             Request::Clipboard => self.toggle_clipboard(&self.state.selmon.clone())?,
             Request::Keys => self.toggle_keys(&self.state.selmon.clone()),
             Request::Wallpaper(None) => self.toggle_wallpapers(&self.state.selmon.clone())?,
+            Request::Wallpaper(Some(0)) => self.random_wallpaper()?,
             Request::Wallpaper(step) => self.ask_wallpaper(step)?,
             Request::Screenshot(of, after) => self.shoot_in(of, after)?,
             Request::Color => self.shoot(Of::Part, shots::For::Color)?,
@@ -1030,6 +1031,7 @@ impl Shell {
         self.turn_shots(now, &mut wake);
         self.turn_idle();
         self.turn_clips(qh);
+        self.turn_wallpaper(now, &mut wake);
         let night = self.night.on(&self.config.night) && !self.night.failed();
         if std::mem::replace(&mut self.night_on, night) != night {
             self.dirty(Kind::Controls);

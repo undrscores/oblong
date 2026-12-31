@@ -239,6 +239,8 @@ pub struct Calendar {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Wallpaper {
     pub folder: String,
+    /// How long until another one, chosen by chance; None: never.
+    pub every: Option<Duration>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -436,7 +438,7 @@ impl Default for Config {
                 keep: 100,
                 skip: list(&["keepassxc", "bitwarden", "1password", "proton-pass", "enpass"]),
             },
-            wallpaper: Wallpaper { folder: "$PICTURES/Wallpapers".into() },
+            wallpaper: Wallpaper { folder: "$PICTURES/Wallpapers".into(), every: None },
             greeter: Greeter { users: Vec::new(), session: "uwc".into() },
             power: Power {
                 width: 200.0,
@@ -864,6 +866,7 @@ impl Config {
                 for s in settings(n)? {
                     match s.name {
                         "folder" => self.wallpaper.folder = s.text()?,
+                        "every" => self.wallpaper.every = s.after()?,
                         _ => return s.unknown("wallpaper"),
                     }
                 }
