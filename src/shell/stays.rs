@@ -22,6 +22,8 @@ pub struct Stays {
     game: Option<bool>,
     bar: Option<bool>,
     notes: Vec<Missed>,
+    /// Tags with a set of their own: the set, and which picture of it shows.
+    wallpapers: std::collections::BTreeMap<u32, (String, Option<PathBuf>)>,
     pub film: Option<Film>,
 }
 
@@ -78,6 +80,7 @@ impl Shell {
             bar: self.kept,
             // (Also those that show: they were not all read yet.)
             notes: self.notices.notes.all.iter().filter(|n| !n.transient).map(missed).collect(),
+            wallpapers: self.wallpapers.of_tags.clone(),
             film: self.record.film(),
         };
         if now != self.stays {
@@ -100,6 +103,7 @@ impl Shell {
         self.notices.notes.quiet = s.quiet;
         self.game.by_hand = s.game;
         self.kept = s.bar;
+        self.wallpapers.of_tags.clone_from(&s.wallpapers);
         for n in s.notes.iter().cloned() {
             let (id, Missed { app, desktop, summary, body, urgent, time }) = (self.timers.number(), n);
             self.notices.notes.all.push(Note { id, app, desktop, summary, body, urgent, time, ..Note::default() });

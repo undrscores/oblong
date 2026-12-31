@@ -24,6 +24,8 @@ pub enum For {
     #[default]
     Picture,
     Recording,
+    /// The text in it.
+    Text,
     /// Not a part: what color one point of it has.
     Color,
 }
@@ -61,6 +63,7 @@ pub struct Shots {
     pub manager: Option<ZwlrScreencopyManagerV1>,
     /// To tell the shell how saving it went.
     pub done: Option<Sender<Done>>,
+    pub read: Option<Sender<Result<String, String>>>,
     of: Option<(Of, For)>,
     /// To be made then.
     due: Option<(Instant, Of)>,
@@ -137,7 +140,7 @@ impl Shell {
             }
             Of::Screen => {
                 let Some((_, p)) = all.into_iter().next() else { return };
-                self.keep(p);
+                self.keep(p, what);
             }
             Of::Window => {
                 let Some(w) = self.state.windows.iter().find(|w| w.focused) else { return };
@@ -148,7 +151,7 @@ impl Shell {
                 if cut.px.is_empty() {
                     return self.say(t!("{} is not on the screen", w.title));
                 }
-                self.keep(cut);
+                self.keep(cut, what);
             }
         }
     }
@@ -200,10 +203,11 @@ impl Shell {
                 let on = self.at.as_ref().filter(|a| a.kind == Kind::Shot).map_or(&self.state.selmon, |a| &a.output);
                 let on = on.clone();
                 let Some(o) = self.shots.open.take() else { return };
-                match o.what {
-                    For::Picture => {
+                let what = o.what;
+                match what {
+                    For::Picture | For::Text => {
                         if let Some(t) = o.all.into_iter().find(|t| t.output == on) {
-                            self.keep(t.bright);
+                            self.keep(t.bright, what);
                         }
                     }
                     For::Recording => self.begin_recording(&on, None),
@@ -227,14 +231,15 @@ impl Shell {
             let choice = self.choice(&at.output);
             let size = self.state.monitor(&at.output).map(|m| (m.width, m.height));
             let Some(o) = self.shots.open.take() else { return };
-            match o.what {
-                For::Picture => (),
+            let what = o.what;
+            match what {
+                For::Picture | For::Text => (),
                 For::Recording => return self.begin_recording(&at.output, choice.map(|c| c.part)),
                 For::Color => return self.pick(&o),
             }
             let picture = o.all.iter().find(|t| t.output == at.output);
             if let Some(((c, size), t)) = choice.zip(size).zip(picture) {
-                self.keep(t.bright.cut(c.part, size));
+                self.keep(t.bright.cut(c.part, size), what);
             }
         }
         self.dirty(Kind::Shot);
@@ -288,8 +293,11 @@ impl Shell {
     }
 
     /// Saves and copies it, as the config says; in a thread, because a large one takes a moment.
-    fn keep(&mut self, p: Picture) {
+    fn keep(&mut self, p: Picture, what: For) {
         self.shots.open = None;
+        if what == For::Text {
+            return self.read_text(p);
+        }
         let (c, done) = (self.config.screenshot.clone(), self.shots.done.clone());
         std::thread::spawn(move || {
             let png = match p.png() {
@@ -300,6 +308,32 @@ impl Shell {
             let saved = if c.save { save(&c.folder, t!("Screenshot"), "png", &png).map(Some) } else { Ok(None) };
             let _ = done.map(|d| d.send((c.copy.then_some(png), saved)));
         });
+    }
+
+    /// (In a thread too: a whole screen takes seconds.)
+    fn read_text(&mut self, p: Picture) {
+        let (c, done) = (self.config.screenshot.clone(), self.shots.read.clone());
+        if p.px.is_empty() {
+            return;
+        }
+        std::thread::spawn(move || {
+            let text = crate::ocr::read(&p, &c.text_program, &c.text_language, crate::words::number_now());
+            let _ = done.map(|d| d.send(text));
+        });
+    }
+
+    pub fn text_read(&mut self, text: Result<String, String>) {
+        match text {
+            Err(e) => self.say(e),
+            Ok(t) if t.is_empty() => self.tell(t!("there is no text in that").into(), None),
+            Ok(t) => {
+                let first = t.lines().next().unwrap_or_default();
+                let short: String = first.chars().take(60).collect();
+                let short = if short.len() < t.len() { short + "..." } else { short };
+                self.copy(vec![("text/plain;charset=utf-8".into(), t.into_bytes())]);
+                self.tell(t!("{} is copied", short), None);
+            }
+        }
     }
 
     pub fn shot_done(&mut self, (png, saved): Done) {

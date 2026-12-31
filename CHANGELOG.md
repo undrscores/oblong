@@ -10,15 +10,19 @@ OLED monitors, and everything in one file.
 - **A bar** with tags, title, clock and your own commands; always there, or only while you hold Mod. What is in it
   moves about by a few px, so that nothing burns in.
 - **The canvas** on a map: windows, zones and bookmarks, with the mouse or the keyboard.
-- **The wallpaper** of uwc from a list of your pictures, for every tag or for one, or by chance every so often.
+- **The wallpaper** of uwc from a list of your pictures, for every tag or for one, or by chance every so often,
+  each tag out of a folder of its own if you like.
 - **A game mode**, by itself while a game fills the screen.
 - **The computer** in the bar: processor, memory, how warm the video card is.
-- **A launcher** for programs, windows, places on the canvas, sums, timers, notes and commands, and a list of all keys that you can search.
+- **A launcher** for programs, windows, places on the canvas, sums, units, timers, reminders,
+  notes, emoji and commands, and a list of all keys that you can search.
+- **Presets**: which windows are open and where, saved under a name and brought back.
+- **Rules for a program** from a list: its tag, floating, on top, without editing uwc's config.
 - **Notifications** with a list of the missed ones, do not disturb, and muting single programs.
 - **A lock screen**, a login screen for greetd, and dimming, locking and turning the screen off without use.
 - **Controls**: volume per program, microphone, brightness (the monitor's own), HDR, night light, networks, Bluetooth,
   power profiles, what plays.
-- **Screenshots, films, a color from the screen, clipboard history**, and a list to choose from when a program wants
+- **Screenshots, the text in them, films, a color from the screen, clipboard history**, and a list to choose from when a program wants
   to see the screen.
 - **A settings window** for oblong and uwc, their keys too, that changes one line in your config and leaves the rest as you wrote it.
 
@@ -27,7 +31,7 @@ It is one program with a font of your system and few dependencies: no dot files 
 
 ### Known limits
 
-- **It is for uwc only**, and for the uwc in `flake.lock` or a later one (protocol 7). With an older one parts are
+- **It is for uwc only**, and for the uwc in `flake.lock` or a later one (protocol 8). With an older one parts are
   missing, and it says which.
 - **Not tried on a real computer yet**: several monitors, a fingerprint reader or a second factor at the lock screen,
   the login screen on NVIDIA, real Wi-Fi and Bluetooth hardware, power profiles, a laptop's battery, aarch64. The
@@ -39,7 +43,8 @@ It is one program with a font of your system and few dependencies: no dot files 
 - **It never makes the computer sleep**, on purpose.
 - **Networks** that want more than a password have to be set up with `nmtui` once.
 - **Brightness of a monitor** needs DDC/CI, which some monitors have off; in HDR mode it is how bright white is.
-- **Films** need wf-recorder or gpu-screen-recorder.
+- **Films** need wf-recorder or gpu-screen-recorder, and the text in a screenshot needs tesseract.
+- **Presets** do not choose the monitor that a window opens on.
 - **Dutch, German, French and Spanish** are there besides English, but nobody who grew up with them has read them yet.
   What options are called and what they do is in English, as in the file, and so is what uwc says itself.
 - **The settings window** cannot write files that something else makes (Home Manager), and has no window

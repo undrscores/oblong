@@ -342,7 +342,8 @@ def canvas():
     def tap(code, *held):
         for k, down in [*((h, True) for h in held), (code, True), (code, False), *((h, False) for h in held)]:
             key(k, down)
-    poll(lambda: tags() == [1])
+    # (oblong hears of it a moment after uwc has done it; the zone came last.)
+    poll(lambda: "work" in str(c().get("places")) and len(c().get("windows", {})) == 2)
     tap(TAB)
     check("Tab goes through what is there", lambda: c()["chosen"], f"Window({beta})")
     tap(TAB)
@@ -467,6 +468,20 @@ def launcher():
     check("found again", lambda: l().get("applications"), ["buy milk"])
     press("Delete")
     check("Delete: away with it", lambda: (l().get("applications"), notes_()), ([], ""))
+    press("Escape")
+    oblong("launcher")
+    ready()
+    typed(":rightwards arrow")
+    check("a sign by its name", lambda: l().get("chosen"), "\u2192  rightwards arrow")
+    press("ctrl+u"), typed(":heart")
+    check("emoji", lambda: len(l().get("applications", [])), 3)
+    picture("signs")
+    press("Return")
+    check("copied", lambda: (panels("launcher"), len(panels("message"))), ([], 1))
+    oblong("launcher")
+    ready()
+    typed("10 inch in cm")
+    check("units", lambda: l().get("applications"), ["25.4 cm"])
     press("Escape")
     check("only its own file was written", lambda: sorted(os.listdir(DIR + "/state/oblong")), ["keys-shown", "launched"])
 
@@ -1207,6 +1222,165 @@ def shots():
                 g = g.convert("RGB")
             return g.size, im.size, [b for b in [ImageChops.difference(g, im).getbbox() if g.size == im.size else 0] if b]
         check("the same as grim's", lambda: (off()[0] == im.size, off()[2]), (True, []))
+
+
+def reading():
+    """The text in a part of the screen: by a command, and by tesseract if it is there."""
+    start('screenshot { text-program "cat > $HOME/part.png; echo; echo one; echo two"; }')
+    window("One", 100, 100, 300, 200)
+    check("a window", lambda: px(200, 200), (0x88, 0x44, 0x22))
+    copied = lambda: (json.loads(oblong("state").stdout)["list"] or {}).get("rows", [{}])[0].get("text")
+    check("it answers", lambda: oblong("screenshot", "text").returncode, 0)
+    check("a part to choose", lambda: len(panels("shot")), 1)
+    move(200, 200)
+    click(200, 200)
+    check("it says what it copied", lambda: len(panels("message")), 1)
+    check("the command got the window", lambda: Image.open(DIR + "/part.png").size, (300, 200))
+    oblong("clipboard")
+    check("the text is in the clipboard", copied, "one")
+    oblong("clipboard")
+    check("no picture was saved", lambda: os.path.exists(DIR + "/Pictures"), False)
+    if not shutil.which("tesseract") or "eng" not in subprocess.run(["tesseract", "--list-langs"], capture_output=True, text=True).stdout:
+        return print("  --   no tesseract: not tried")
+    # Its own launcher is something to read: light on dark.
+    write("config/oblong/config.kdl", "")
+    uwc("rule { match namespace=\"oblong-*\"; layer-ms 0 }")
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
+    oblong("launcher")
+    poll(lambda: "oblong-launcher" in str(uwc("state")["keyboard_focus"]))
+    subprocess.run(["xdotool", "type", "note Hello from oblong"], env=env)
+    check("something to read", lambda: panels("launcher")[0]["typed"], "note Hello from oblong")
+    # (What it says it has is not on the screen yet.)
+    settled(lambda: shot().crop((W // 2 - 295, 250, W // 2 + 295, 420)).tobytes())
+    picture("reading")
+    oblong("screenshot", "text")
+    check("again", lambda: len(panels("shot")), 1)
+    move(W // 2 - 295, 250)
+    subprocess.run(["xdotool", "mousedown", "1"], env=env)
+    move(W // 2 + 295, 420)
+    subprocess.run(["xdotool", "mouseup", "1"], env=env)
+    check("read", lambda: panels("shot"), [])
+    poll(lambda: len(panels("message")) == 1)
+    oblong("clipboard")
+    check("by tesseract", lambda: "Hello from oblong" in (copied() or ""))
+
+
+def reminders():
+    """Said at their time, also when oblong did not run then."""
+    start('timer { sound false; }')
+    said = lambda: [(n["app"], n["summary"]) for n in json.loads(oblong("state").stdout)["notifications"]]
+    check("none", lambda: oblong("remind").stdout, "")
+    check("one that is no time", lambda: "when and what" in oblong("remind", "call mom").stderr)
+    oblong("remind", "tomorrow", "9:00", "take the bins out"), oblong("remind", "2s", "tea")
+    check("they are listed", lambda: [l.split(" ", 1)[1] for l in oblong("remind").stdout.splitlines()][-1], "09:00 take the bins out")
+    check("said when it is time", said, [("Reminder", "tea")])
+    check("and only then", lambda: len(oblong("remind").stdout.splitlines()), 1)
+    picture("reminder")
+    started[-1].kill(), started[-1].wait()
+    with open(DIR + "/state/oblong/reminders", "a") as f:
+        f.write(f"{int(time.time() * 1000) - 3600_000} call mom\n")
+    spawn([OBLONG], env={k: v for k, v in env.items() if k != "DISPLAY"})
+    check("missed ones are said at the start", lambda: ("Reminder", "call mom") in said())
+    check("once", lambda: "call mom" in open(DIR + "/state/oblong/reminders").read(), False)
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
+    l = lambda: (panels("launcher") or [{}])[0]
+    def ask(text):
+        oblong("launcher")
+        poll(lambda: "oblong-launcher" in str(uwc("state")["keyboard_focus"]))
+        subprocess.run(["xdotool", "type", text], env=env)
+    ask("remind tomorrow 18:05 cook")
+    check("in the launcher", lambda: l().get("chosen"), "tomorrow 18:05  cook")
+    subprocess.run(["xdotool", "key", "Return"], env=env)
+    check("it is there", lambda: oblong("remind").stdout, "tomorrow 09:00 take the bins out\ntomorrow 18:05 cook\n")
+    ask("remind")
+    check("found again", lambda: sorted(l().get("applications", [])), ["cook", "take the bins out"])
+    poll(lambda: l().get("chosen") == "cook")
+    gone = l().get("chosen")
+    subprocess.run(["xdotool", "key", "Delete"], env=env)
+    check("Delete: away with it", lambda: gone not in oblong("remind").stdout and len(oblong("remind").stdout.splitlines()) == 1)
+    oblong("remind", "stop")
+    check("the last one too", lambda: oblong("remind").stdout, "")
+
+
+def rules():
+    """What is always so for a program, in uwc's config."""
+    start("")
+    config = lambda: open(DIR + "/uwc.kdl").read()
+    was = config()
+    l = lambda: json.loads(oblong("state").stdout)["list"] or {}
+    names = lambda: [r["text"] for r in l().get("rows", []) if r and "text" in r]
+    on = lambda: [r["text"] for r in l().get("rows", []) if r and r.get("on")]
+    press = lambda c: (key(c, True), key(c, False))
+    def choose(text):
+        for _ in range(25):
+            if (lambda s: s["rows"][s["at"]]["text"])(l()) == text:
+                break
+            press(108)
+        press(28)
+    check("no window", lambda: (oblong("rules").returncode, l().get("note")), (0, "no window is open"))
+    oblong("rules")
+    window("One", 100, 100, 300, 200)
+    oblong("rules")
+    poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
+    check("its program", names, ["uwc.paint"])
+    press(28)
+    check("what can be so", lambda: (l().get("title"), names()[:3], on()), ("uwc.paint", ["< Programs", "Opens on the tag that shows", "Opens on tag 1"], ["Opens on the tag that shows"]))
+    picture("rules")
+    choose("Opens on tag 3")
+    check("on a tag", on, ["Opens on tag 3"])
+    choose("Over the other windows")
+    check("over the others", on, ["Opens on tag 3", "Over the other windows"])
+    check("in uwc's config", lambda: config(), was + '\nrule {\n    match app-id="uwc.paint"\n    open {\n        tag 3\n        above true\n    }\n}\n')
+    press(105)  # left
+    check("back to the programs", names, ["uwc.paint"])
+    press(1)
+    check("uwc has read it", lambda: uwc("rules")["file"], 1)
+    i = window("Two", 100, 100, 300, 200)
+    check("a new window is like that", lambda: next((w["tags"], w["above"]) for w in uwc("state")["windows"] if w["id"] == i), (4, True))
+    oblong("rules")
+    poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
+    press(28)
+    check("the list says so", on, ["Opens on tag 3", "Over the other windows"])
+    choose("Over the other windows")
+    check("off", on, ["Opens on tag 3"])
+    press(102), press(108)
+    choose("Opens on the tag that shows")
+    check("nothing is left of it", config, was)
+
+
+def presets():
+    """The windows that are open, saved and brought back."""
+    paint = next(p for p in (os.path.join(os.path.dirname(UWC), d) for d in ("examples/paint", "../debug/examples/paint")) if os.path.exists(p))
+    def files():
+        os.makedirs(DIR + "/data/applications")
+        write("data/applications/uwc.paint.desktop", f"[Desktop Entry]\nType=Application\nName=Paint\nExec={os.path.abspath(paint)} One 300 200 884422\n")
+        env.update(XDG_DATA_HOME=DIR + "/data", XDG_DATA_DIRS=DIR + "/none")
+    start("", before=files)
+    at = lambda title: next(((w["x"], w["y"], w["width"], w["height"], w["tags"], w["pinned"]) for w in uwc("state")["windows"] if w["title"] == title), None)
+    check("nothing to save", lambda: oblong("preset", "save", "x").returncode, 1)
+    one = window("One", 100, 120, 300, 200)
+    first = started[-1]
+    two = window("Two", 600, 300, 200, 150)
+    uwc(f"pin {two}")   # (which puts it on every tag)
+    check("they are there", lambda: (at("One"), at("Two")), ((100, 120, 300, 200, 1, False), (600, 300, 200, 150, 511, True)))
+    check("saved", lambda: oblong("preset", "save", "my work").returncode, 0)
+    check("listed", lambda: oblong("preset").stdout, "my work (2)\n")
+    first.kill(), first.wait()
+    uwc(f"unpin {two}"), uwc(f"send {two} 5"), uwc(f"move {two} 10 10")
+    check("all is different", lambda: (at("One"), at("Two")), (None, (10, 10, 200, 150, 16, False)))
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
+    oblong("launcher")
+    poll(lambda: "oblong-launcher" in str(uwc("state")["keyboard_focus"]))
+    subprocess.run(["xdotool", "type", "my work"], env=env)
+    check("found by its name", lambda: panels("launcher")[0]["chosen"], "my work")
+    picture("preset")
+    subprocess.run(["xdotool", "key", "Return"], env=env)
+    check("the one that is open goes back", lambda: at("Two"), (600, 300, 200, 150, 511, True))
+    check("the other one is started, and put where it was", lambda: at("One"), (100, 120, 300, 200, 1, False))
+    check("one that is not there", lambda: "no preset" in oblong("preset", "play").stderr)
+    check("forgotten", lambda: (oblong("preset", "forget", "my work").returncode, oblong("preset").stdout), (0, ""))
+    # (It was started by oblong, so nobody else ends it.)
+    uwc(f"close {next(w['id'] for w in uwc('state')['windows'] if w['title'] == 'One')}")
 
 
 def choose():
@@ -1954,6 +2128,42 @@ def wallpaper():
     oblong("wallpaper", "random")
     check("and by chance too", lambda: px(1000, 600), (200, 0, 0))
 
+    # A set for one tag, by hand and in the list.
+    os.mkdir(DIR + "/pics/White")
+    Image.new("RGB", (64, 64), (250, 250, 250)).save(f"{DIR}/pics/White/white one.png")
+    uwc("view 3")
+    was = open(DIR + "/uwc.kdl").read()
+    write("config/oblong/config.kdl", 'wallpaper { folder "~/pics"; tag 3 { set "White"; }; }')
+    check("a tag with a set of its own", lambda: px(1000, 600), (250, 250, 250))
+    uwc("view 4")
+    check("the others have what they had", lambda: px(1000, 600), (200, 0, 0))
+    oblong("wallpaper")
+    poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
+    check("not only for this one", lambda: rows()[0], ("Only for tag 4", False))
+    press(102), press(28)  # only for this one
+    check("now it is", lambda: rows()[0], ("Only for tag 4", True))
+    chosen = lambda: (lambda l: l["rows"][l["at"]]["text"])(json.loads(oblong("state").stdout)["list"])
+    for _ in range(20):
+        if chosen() == "Red":
+            break
+        press(108)
+    press(28)
+    check("a set for it", lambda: "tag 4 {" in config() and config().count("set") == 2)
+    check("behind it", lambda: px(1000, 600), (200, 0, 0))
+    check("the list says so", lambda: rows()[:2] + [r for r in rows() if r[0] in ("Red", "All pictures")],
+          [("Only for tag 4", True), ("The same as the other tags", False), ("All pictures", False), ("Red", True)])
+    press(1)
+    uwc("view 3")
+    check("the other one still has its own", lambda: px(1000, 600), (250, 250, 250))
+    uwc("reload")
+    stays("also when uwc has read its config", lambda: px(1000, 600), (250, 250, 250))
+    check("which is left alone", lambda: open(DIR + "/uwc.kdl").read(), was)
+    oblong("wallpaper")
+    poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
+    press(102), press(108), press(28)  # the same as the other tags
+    check("given up", lambda: "tag 3" not in config() and px(1000, 600) != (250, 250, 250))
+    press(1)
+
 
 def game():
     """Game mode: by itself while a game fills the screen, by hand, and all as it was afterwards."""
@@ -2286,7 +2496,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, clipboard, choose, lock, monitors, plugging, greet, greetfont, idle, power, again, config, language, wallpaper, extras, game, keys, replaced, settings, binds, scale]
+ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, reading, reminders, rules, presets, clipboard, choose, lock, monitors, plugging, greet, greetfont, idle, power, again, config, language, wallpaper, extras, game, keys, replaced, settings, binds, scale]
 
 
 def one(name):

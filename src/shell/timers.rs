@@ -1,8 +1,9 @@
-//! What goes on for some time and then ends: timers, and staying awake.
+//! What goes on for some time and then ends: timers, and staying awake; and reminders, which come at a time.
 
 use super::*;
 use crate::ipc::Awake;
 use crate::notes::Note;
+use crate::reminders::{self, Reminder};
 
 /// When something ends: as this program counts time, and as clocks do (ms since 1970).
 #[derive(Clone, Copy)]
@@ -38,6 +39,8 @@ pub struct Timers {
     pub(super) awake: Option<Option<End>>,
     /// Of the notification for the last one.
     note: u32,
+    /// As they are in the file, the next one first.
+    pub(super) reminders: Vec<Reminder>,
 }
 
 /// How long is left, in words that change once a minute, or once a second in the last one; and when they change next.
@@ -110,26 +113,89 @@ impl Shell {
         Ok(())
     }
 
+    /// (In the file they stay when the computer is turned off. It is read again before it changes: there may be more
+    /// than one session.)
+    fn reminders(&mut self, change: impl FnOnce(&mut Vec<Reminder>)) {
+        let Some(file) = apps::dir("XDG_STATE_HOME", ".local/state").map(|d| d.join("oblong/reminders")) else {
+            return;
+        };
+        let was = reminders::read(&file);
+        let mut all = was.clone();
+        change(&mut all);
+        all.sort_by_key(|r| r.at);
+        if all != was {
+            reminders::write(&file, &all);
+        }
+        self.timers.reminders = all;
+    }
+
+    pub fn read_reminders(&mut self) {
+        self.reminders(|_| ());
+    }
+
+    /// The answer: which there are.
+    pub(super) fn remind(&mut self, new: Option<Reminder>) -> String {
+        self.reminders(|all| all.extend(new));
+        let now = jiff::Zoned::now();
+        self.timers
+            .reminders
+            .iter()
+            .map(|r| format!("{} {}", r.when(&now), r.text).trim_end().to_string() + "\n")
+            .collect()
+    }
+
+    pub(super) fn forget_reminder(&mut self, which: Option<&Reminder>) -> Result<(), String> {
+        let which = which.or(self.timers.reminders.first()).cloned().ok_or("there is no reminder")?;
+        self.reminders(|all| all.retain(|r| *r != which));
+        Ok(())
+    }
+
+    /// Those whose time has come, also while the computer was off.
+    fn turn_reminders(&mut self, wake: &mut Wake) {
+        // (Not before there is a screen to say it on.)
+        if self.state.monitors.is_empty() || self.timers.reminders.is_empty() {
+            return;
+        }
+        let now = jiff::Zoned::now();
+        let past = |r: &Reminder| r.at <= now.timestamp().as_millisecond();
+        if past(&self.timers.reminders[0]) {
+            let mut due = Vec::new();
+            self.reminders(|all| due = all.extract_if(.., |r| past(r)).collect());
+            for r in due {
+                let summary = if r.text.is_empty() { t!("Reminder").to_string() } else { r.text.clone() };
+                self.said_by_time(t!("Reminder"), summary, r.when(&now));
+            }
+        }
+        if let Some(r) = self.timers.reminders.first() {
+            wake.at(End::at(r.at).until);
+        }
+    }
+
+    fn said_by_time(&mut self, app: &str, summary: String, body: String) {
+        let note = Note {
+            id: self.timers.number(),
+            app: app.into(),
+            summary,
+            body,
+            urgent: true,
+            time: bar::time("%H:%M").unwrap_or_default(),
+            ..Default::default()
+        };
+        self.said(crate::bus::Said::Note(Box::new(note)));
+        if self.config.timer.sound {
+            crate::sound::beep();
+        }
+    }
+
     pub(super) fn turn_timers(&mut self, now: Instant, wake: &mut Wake) {
+        self.turn_reminders(wake);
         if self.timers.awake.take_if(|a| a.is_some_and(|end| end.until <= now)).is_some() {
             self.dirty(Kind::Controls);
         }
         while self.timers.all.first().is_some_and(|t| t.end.until <= now) {
             let t = self.timers.all.remove(0);
             let summary = if t.text.is_empty() { t!("The time is up").into() } else { t.text };
-            let note = Note {
-                id: self.timers.number(),
-                app: t!("Timer").into(),
-                summary,
-                body: t.what,
-                urgent: true,
-                time: bar::time("%H:%M").unwrap_or_default(),
-                ..Default::default()
-            };
-            self.said(crate::bus::Said::Note(Box::new(note)));
-            if self.config.timer.sound {
-                crate::sound::beep();
-            }
+            self.said_by_time(t!("Timer"), summary, t.what);
         }
         let ends = self.timers.all.first().map(|t| t.end).into_iter().chain(self.timers.awake.flatten());
         ends.for_each(|e| wake.at(e.until));

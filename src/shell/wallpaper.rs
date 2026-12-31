@@ -3,7 +3,7 @@
 //! where that file is not for us to change, it is only for now. One tag can have its own, in a `tag N { }` block there.
 //! The small pictures in the list are made in a thread, and are let go of with the list.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -46,20 +46,28 @@ pub struct Wallpapers {
     step: Option<isize>,
     /// When the next one by chance comes, and how long that was for.
     due: Option<(Instant, Duration)>,
-    /// Those that have had their turn, the last one at the end.
-    had: Vec<PathBuf>,
+    /// Those that have had their turn, the last one at the end; of a tag with a set of its own, and (0) of the others.
+    had: HashMap<u32, Vec<PathBuf>>,
+    /// Of tags with a set of their own: the set, and which of it shows (None: there are no pictures in it).
+    pub(super) of_tags: BTreeMap<u32, (String, Option<PathBuf>)>,
     /// What was written: does uwc say so too?
     expect: Option<String>,
 }
 
 impl Wallpapers {
     pub fn only_here(&self) -> bool {
-        self.only.unwrap_or(self.own.is_some())
+        self.only.unwrap_or(self.own.is_some() || self.of_tags.contains_key(&self.tag))
     }
 
     /// The one that what is chosen takes the place of.
     pub fn shown(&self) -> &str {
-        self.own.as_deref().filter(|_| self.only_here()).unwrap_or(&self.current)
+        let by_chance = self.of_tags.get(&self.tag).map(|t| t.1.as_ref().and_then(|p| p.to_str()).unwrap_or_default());
+        self.own.as_deref().or(by_chance).filter(|_| self.only_here()).unwrap_or(&self.current)
+    }
+
+    /// The tag that shows has something of its own.
+    pub fn has_own(&self) -> bool {
+        self.own.is_some() || self.of_tags.contains_key(&self.tag)
     }
 
     pub fn forget(&mut self) {
@@ -166,10 +174,27 @@ fn own_of(config: &str, tag: u32) -> Option<String> {
 }
 
 impl Shell {
+    /// The set that the list is about: of this tag, if it has one, or that of all.
+    pub(super) fn set_shown(&self) -> Option<&String> {
+        let c = &self.config.wallpaper;
+        if self.wallpapers.only_here() {
+            c.tags.get(&self.wallpapers.tag)
+        } else {
+            Some(&c.set)
+        }
+    }
+
+    fn find_wallpapers(&mut self) {
+        let folder = shots::folder(&self.config.wallpaper.folder);
+        let set = self.set_shown().unwrap_or(&self.config.wallpaper.set);
+        self.wallpapers.files = of_set(&folder, set);
+    }
+
     /// Looks for the pictures, and asks uwc which one shows: the answer is [`Self::wallpaper_is`].
     pub(super) fn ask_wallpaper(&mut self, step: Option<isize>) -> Result<(), String> {
         let folder = shots::folder(&self.config.wallpaper.folder);
-        self.wallpapers.files = of_set(&folder, &self.config.wallpaper.set);
+        (self.wallpapers.tag, self.wallpapers.only) = (self.tag_shown(), None);
+        self.find_wallpapers();
         self.wallpapers.sets = sets(&folder);
         if step.is_some() && self.wallpapers.files.is_empty() {
             return Err(t!("there are no pictures in {}", folder.display()));
@@ -177,22 +202,87 @@ impl Shell {
         if self.state.protocol < 2 {
             return Err(t!("this uwc is too old to say which wallpaper it has").into());
         }
-        self.wallpapers.tag = self.tag_shown();
-        (self.wallpapers.step, self.wallpapers.only) = (step, None);
+        self.wallpapers.step = step;
         self.uwc.send("describe");
         Ok(())
     }
 
-    /// Another one by chance, for every tag that has none of its own. Only for now: uwc's config stays as it is.
+    /// Another one by chance: of the tag that shows, if that has a set of its own.
     pub(super) fn random_wallpaper(&mut self) -> Result<(), String> {
+        let tag = self.tag_shown();
+        if self.config.wallpaper.tags.contains_key(&tag) && self.state.protocol >= 8 {
+            return self.random_of_tag(tag);
+        }
+        self.random_of_all()
+    }
+
+    fn random_of_tag(&mut self, tag: u32) -> Result<(), String> {
+        let set = self.config.wallpaper.tags.get(&tag).cloned().unwrap_or_default();
+        let folder = shots::folder(&self.config.wallpaper.folder);
+        let next = any(&of_set(&folder, &set), self.wallpapers.had.entry(tag).or_default(), chance()).cloned();
+        let there = next.is_some();
+        self.put_on_tag(tag, set.clone(), next);
+        if there {
+            Ok(())
+        } else {
+            Err(t!("there are no pictures in {}", folder.join(set).display()))
+        }
+    }
+
+    fn put_on_tag(&mut self, tag: u32, set: String, picture: Option<PathBuf>) {
+        self.uwc.send(&match picture.as_ref().and_then(|p| p.to_str()) {
+            Some(p) => format!("tag-picture {tag} {p}"),
+            None => format!("tag-picture {tag} off"),
+        });
+        if self.wallpapers.of_tags.insert(tag, (set, picture)).is_none() {
+            self.uwc.send("get background-image-mode");
+        }
+        self.dirty(Kind::List);
+    }
+
+    /// uwc has read its config, or an option was set: how pictures lie may have changed.
+    pub(super) fn wallpapers_again(&mut self) {
+        if !self.wallpapers.of_tags.is_empty() {
+            self.uwc.send("get background-image-mode");
+        }
+    }
+
+    /// (Only when it is another one: setting it is such a change too, and would go round and round.)
+    pub(super) fn wallpaper_mode(&mut self, is: &str) {
+        if is != "fill" && !self.wallpapers.of_tags.is_empty() {
+            self.uwc.send("set background-image-mode \"fill\"");
+        }
+    }
+
+    /// Tags have a picture out of their own set, as the config says.
+    fn turn_tags(&mut self) {
+        // (An older uwc cannot do that; it said so at the start.)
+        if self.state.monitors.is_empty() || self.state.protocol < 8 {
+            return;
+        }
+        let gone = |(t, _): &(&u32, &(String, _))| !self.config.wallpaper.tags.contains_key(t);
+        for tag in self.wallpapers.of_tags.iter().filter(gone).map(|t| *t.0).collect::<Vec<_>>() {
+            self.uwc.send(&format!("tag-picture {tag} off"));
+            self.wallpapers.of_tags.remove(&tag);
+        }
+        for (tag, set) in self.config.wallpaper.tags.clone() {
+            if self.wallpapers.of_tags.get(&tag).is_none_or(|t| t.0 != set) {
+                let _ = self.random_of_tag(tag);
+            }
+        }
+    }
+
+    /// For every tag that has none of its own. Only for now: uwc's config stays as it is.
+    fn random_of_all(&mut self) -> Result<(), String> {
         let folder = shots::folder(&self.config.wallpaper.folder);
         let all = of_set(&folder, &self.config.wallpaper.set);
         // (What shows now has had its turn.)
         let current = PathBuf::from(&self.wallpapers.current);
-        if self.wallpapers.had.is_empty() && all.contains(&current) {
-            self.wallpapers.had.push(current);
+        let had = self.wallpapers.had.entry(0).or_default();
+        if had.is_empty() && all.contains(&current) {
+            had.push(current);
         }
-        let next = any(&all, &mut self.wallpapers.had, chance()).and_then(|p| p.to_str());
+        let next = any(&all, had, chance()).and_then(|p| p.to_str());
         let next = next.ok_or_else(|| t!("there are no pictures in {}", folder.display()))?.to_string();
         self.uwc.send(&format!("set background-image {}", edit::quoted(&next)));
         self.uwc.send("set background-image-mode \"fill\"");
@@ -202,6 +292,7 @@ impl Shell {
     }
 
     pub(super) fn turn_wallpaper(&mut self, now: Instant, wake: &mut Wake) {
+        self.turn_tags();
         let Some(every) = self.config.wallpaper.every else {
             self.wallpapers.due = None;
             return;
@@ -212,7 +303,10 @@ impl Shell {
         }
         if self.wallpapers.due.is_none_or(|(at, was)| at <= now || was != every) {
             // (A folder without pictures: looked in again the next time.)
-            let _ = self.random_wallpaper();
+            let _ = self.random_of_all();
+            for tag in self.wallpapers.of_tags.keys().copied().collect::<Vec<_>>() {
+                let _ = self.random_of_tag(tag);
+            }
             self.wallpapers.due = Some((now + every, every));
         }
         if let Some((at, _)) = self.wallpapers.due {
@@ -233,6 +327,9 @@ impl Shell {
 
     /// Only the pictures of this folder from now on, or (empty) all of them.
     pub(super) fn wallpaper_set(&mut self, to: &str) {
+        if self.wallpapers.only_here() {
+            return self.tag_set(Some(to));
+        }
         let value = edit::quoted(to);
         if let Err(e) = self.write_own(&["wallpaper", "set"], (!to.is_empty()).then_some(&value[..])) {
             self.wallpaper_note(t!("{}. It is like this only for now", e));
@@ -243,6 +340,41 @@ impl Shell {
         self.wallpapers.files = of_set(&shots::folder(&self.config.wallpaper.folder), to);
         self.make_small();
         self.dirty(Kind::List);
+    }
+
+    /// The tag that shows has a set of its own from now on, or (None) no longer.
+    fn tag_set(&mut self, to: Option<&str>) {
+        let tag = self.wallpapers.tag;
+        if to.is_some() && self.state.protocol < 8 {
+            return self.wallpaper_note(t!("this uwc is too old for that").into());
+        }
+        let value = to.map(edit::quoted);
+        if let Err(e) = self.write_own(&["wallpaper", &format!("tag {tag}"), "set"], value.as_deref()) {
+            self.wallpaper_note(t!("{}. It is like this only for now", e));
+        }
+        // (One in uwc's config goes before what comes by chance.)
+        if to.is_some() && self.wallpapers.own.is_some() {
+            self.set_own(None);
+        }
+        match to {
+            Some(set) => drop(self.config.wallpaper.tags.insert(tag, set.into())),
+            None => drop(self.config.wallpaper.tags.remove(&tag)),
+        }
+        self.turn_tags();
+        self.wallpapers.only = None;
+        self.find_wallpapers();
+        self.make_small();
+        self.dirty(Kind::List);
+    }
+
+    /// The tag that shows has what the others have.
+    pub(super) fn wallpaper_shared(&mut self) {
+        if self.config.wallpaper.tags.contains_key(&self.wallpapers.tag) {
+            self.tag_set(None);
+        }
+        if self.wallpapers.own.is_some() {
+            self.set_own(None);
+        }
     }
 
     /// One setting in oblong's config; None: as it comes.
@@ -306,7 +438,11 @@ impl Shell {
         }
         if let Some(by) = self.wallpapers.step.take() {
             if let Some(next) = stepped(&self.wallpapers.files, self.wallpapers.shown(), by).cloned() {
-                self.set_wallpaper(Some(&next));
+                let tag = self.wallpapers.tag;
+                match self.config.wallpaper.tags.get(&tag).cloned() {
+                    Some(set) if self.wallpapers.own.is_none() => self.put_on_tag(tag, set, Some(next)),
+                    _ => self.set_wallpaper(Some(&next)),
+                }
             }
         }
         self.dirty(Kind::List);
@@ -315,6 +451,8 @@ impl Shell {
     /// For the tag that shows only, or for all of them again.
     pub(super) fn wallpaper_only(&mut self) {
         self.wallpapers.only = Some(!self.wallpapers.only_here());
+        self.find_wallpapers();
+        self.make_small();
         self.dirty(Kind::List);
     }
 
@@ -322,6 +460,10 @@ impl Shell {
     pub(super) fn set_wallpaper(&mut self, to: Option<&Path>) {
         let Some(value) = to.map_or(Some(""), Path::to_str).map(String::from) else { return };
         if self.wallpapers.only_here() {
+            // (One that was chosen takes the place of those by chance.)
+            if self.config.wallpaper.tags.contains_key(&self.wallpapers.tag) {
+                self.tag_set(None);
+            }
             return self.set_own(Some(value));
         }
         // What was chosen by hand stays as long as one by chance would; "no wallpaper" stays for good.

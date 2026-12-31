@@ -187,6 +187,7 @@ impl Settings {
     /// Whether it changes something that shows.
     fn news(&mut self, n: News) -> bool {
         match n {
+            News::Mode(_) => return false,
             News::Accent(c) => return std::mem::replace(&mut self.accent, c) != c,
             News::State(s) => {
                 if s.protocol < 2 {

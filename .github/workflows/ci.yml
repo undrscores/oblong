@@ -27,7 +27,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             pkg-config libwayland-dev libxkbcommon-dev libpam0g-dev libxkbcommon-x11-0 libinput-dev libudev-dev \
             libgbm-dev libseat-dev libegl-dev libgles-dev libdrm-dev \
-            xvfb xdotool python3-pil grim wlr-randr wl-clipboard libgl1-mesa-dri libegl1-mesa-dev fontconfig fonts-dejavu-core pulseaudio pulseaudio-utils dbus-daemon libglib2.0-bin libnotify-bin
+            xvfb xdotool python3-pil grim wlr-randr wl-clipboard libgl1-mesa-dri libegl1-mesa-dev fontconfig fonts-dejavu-core pulseaudio pulseaudio-utils dbus-daemon libglib2.0-bin libnotify-bin tesseract-ocr
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt

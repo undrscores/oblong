@@ -8,10 +8,12 @@ use std::time::Duration;
 use crate::config::time;
 use crate::controls::Level;
 use crate::media;
+use crate::presets;
+use crate::reminders::Reminder;
 use crate::shell::Of;
 
 /// Every command, for `--help`.
-pub const COMMANDS: [(&str, &str); 35] = [
+pub const COMMANDS: [(&str, &str); 42] = [
     ("bar [show|hide]", "have the bar on the screen always, or not (without a word: the other of the two)"),
     ("launcher", "start an application, or put the launcher away"),
     ("controls", "volume, speakers, microphone, brightness, HDR and night light, or put them away"),
@@ -24,6 +26,8 @@ pub const COMMANDS: [(&str, &str); 35] = [
     ("awake [on|off|TIME]", "do not dim, lock or turn off the screen: until it is off again, or for a time like 45m"),
     ("timer TIME [TEXT]", "say it when the time is up: 10m, 1h, or a clock time like 18:30; alone it lists them"),
     ("timer stop", "stop the next one"),
+    ("remind [DAY] TIME TEXT", "say it then, also after a restart: remind friday 9:00 bins; alone it lists them"),
+    ("remind stop", "forget the next one"),
     ("calendar", "the month, or put it away"),
     ("notifications", "those you missed, or put them away"),
     ("dismiss", "you have seen the notifications that show"),
@@ -39,11 +43,16 @@ pub const COMMANDS: [(&str, &str); 35] = [
         "screenshot",
         "... of a part or a window that you choose; or: screenshot screen, screenshot window; with 3s: later",
     ),
+    ("screenshot text", "copy the text in a part or a window that you choose (tesseract reads it)"),
     ("record [screen|part]", "make a film of the screen, or of a part that you choose; once more ends it"),
     ("color", "copy the color of a point on the screen"),
     ("canvas", "the map of the canvas, or put it away"),
     ("keys", "what every key does: type to search"),
     ("wallpaper [next|previous|random]", "the pictures of your wallpaper folder; or another one at once"),
+    ("rules", "a program of a window that is open: on which tag it opens, whether it floats and so on, from now on"),
+    ("preset [NAME]", "bring back the windows that were saved under this name; alone it lists the presets"),
+    ("preset save NAME", "remember which windows are open, and where"),
+    ("preset forget NAME", "take that away"),
     ("choose [TITLE]", "a list of the lines that it reads; prints the one you choose: ls | oblong choose File"),
     ("share", "the same for xdg-desktop-portal-wlr, which asks what a program may see of the screen"),
     ("set 'SETTINGS'", "change settings until the config is read again: set 'bar height=40'"),
@@ -107,6 +116,9 @@ pub enum Request {
     /// How long, as it was written, and what for. None: only say which there are.
     Timer(Option<(Duration, String, String)>),
     StopTimer,
+    /// None: only say which there are.
+    Remind(Option<Reminder>),
+    StopReminder,
     Calendar,
     Notifications,
     Dismiss,
@@ -122,6 +134,9 @@ pub enum Request {
     /// None: the list of them; or so many further than the one that shows.
     Wallpaper(Option<isize>),
     Screenshot(Of, Duration),
+    ReadText,
+    Rules,
+    Preset(presets::Do),
     /// Of a part that is chosen first; None: end it, or of the monitor.
     Record(Option<Of>),
     Color,
@@ -173,6 +188,19 @@ impl Request {
             ("wallpaper", "previous") => Self::Wallpaper(Some(-1)),
             ("wallpaper", "random") => Self::Wallpaper(Some(0)),
             ("wallpaper", _) => return Err("`wallpaper` takes next, previous, random or nothing".into()),
+            ("screenshot", "text") => Self::ReadText,
+            ("rules", "") => Self::Rules,
+            ("preset", "") => Self::Preset(presets::Do::List),
+            ("preset", words) => {
+                let (what, name) = words.split_once(char::is_whitespace).unwrap_or((words, ""));
+                let name = name.trim().to_string();
+                Self::Preset(match (what, name.is_empty()) {
+                    ("save", false) => presets::Do::Save(name),
+                    ("forget", false) => presets::Do::Forget(name),
+                    ("save" | "forget", true) => return Err(format!("preset {what} NAME")),
+                    _ => presets::Do::Bring(words.into()),
+                })
+            }
             ("screenshot", words) => {
                 let mut words: Vec<_> = words.split_whitespace().collect();
                 let after = words.last().and_then(|w| time(w));
@@ -206,6 +234,13 @@ impl Request {
                 let after = time(when).or_else(|| until(when, &jiff::Zoned::now()));
                 let after = after.ok_or(format!("`{when}` is no time: 90s, 10m, 1h, or a clock time like 18:30"))?;
                 Self::Timer(Some((after, when.into(), text.trim().into())))
+            }
+            ("remind", "") => Self::Remind(None),
+            ("remind", "stop") => Self::StopReminder,
+            ("remind", words) => {
+                let r = crate::reminders::parse(words, &jiff::Zoned::now());
+                let wants = "`remind` takes when and what: remind 15:00 call mom, remind friday 9:00 bins";
+                Self::Remind(Some(r.ok_or(wants)?))
             }
             ("calendar", "") => Self::Calendar,
             ("lock", "") => Self::Lock,

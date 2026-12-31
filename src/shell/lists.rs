@@ -9,6 +9,7 @@ use crate::entry::Entry;
 use crate::ipc::Choice;
 use crate::list::{Row, View};
 use crate::network::{self, Is, Lock, Net, Network};
+use crate::rules;
 use crate::tray::{self, Item, Tray};
 use crate::uwc::Bind;
 use crate::words;
@@ -45,6 +46,10 @@ enum What {
     Wallpaper,
     Keys(String),
     Choice(String),
+    /// Programs, to choose one whose rules to change.
+    Programs,
+    /// Of the windows with this app-id.
+    Rules(String),
 }
 
 impl What {
@@ -90,6 +95,11 @@ enum Act {
     WallpaperSet(String),
     /// That tag has none of its own any more.
     WallpaperShared,
+    /// Opens the rules of this program.
+    Program(String),
+    RuleTag(Option<u32>),
+    /// Its place in [`rules::SWITCHES`].
+    RuleSwitch(usize),
     /// (There is nothing to do with it.)
     Key(String),
 }
@@ -106,7 +116,9 @@ impl Act {
             (Self::Line(a), Self::Line(b)) => a == b,
             (Self::Wallpaper(a), Self::Wallpaper(b)) => a == b,
             (Self::WallpaperSet(a), Self::WallpaperSet(b)) => a == b,
-            (Self::Key(a), Self::Key(b)) => a == b,
+            (Self::Key(a), Self::Key(b)) | (Self::Program(a), Self::Program(b)) => a == b,
+            (Self::RuleTag(a), Self::RuleTag(b)) => a == b,
+            (Self::RuleSwitch(a), Self::RuleSwitch(b)) => a == b,
             _ => std::mem::discriminant(self) == std::mem::discriminant(other),
         }
     }
@@ -295,6 +307,19 @@ impl Shell {
         if self.lists.open.as_ref().is_some_and(|l| l.what == What::Wallpaper) {
             self.make_small();
         }
+        Ok(())
+    }
+
+    pub(super) fn toggle_rules(&mut self, output: &str) -> Result<(), String> {
+        if self.state.protocol < 2 {
+            return Err(t!("this uwc is too old for that").into());
+        }
+        if self.lists.open.as_ref().is_some_and(|l| matches!(l.what, What::Rules(_))) {
+            self.close_list();
+            return Ok(());
+        }
+        self.uwc.send("describe");
+        self.toggle_list(What::Programs, output);
         Ok(())
     }
 
@@ -556,7 +581,7 @@ impl Shell {
                 let w = &self.wallpapers;
                 let (only, shown) = (w.only_here(), w.shown());
                 all.push((mark(t!("Only for tag {}", w.tag), only, String::new()), Act::WallpaperOnly));
-                if only && w.own.is_some() {
+                if only && w.has_own() {
                     let row = Row::new(t!("The same as the other tags"));
                     all.push((mark(row.text, false, String::new()), Act::WallpaperShared));
                 }
@@ -566,14 +591,14 @@ impl Shell {
                 all.push((mark(t!("Random, every {}", often), every.is_some(), String::new()), Act::WallpaperByChance));
                 all.push((mark(t!("No wallpaper"), shown.is_empty(), String::new()), Act::Wallpaper(None)));
                 if !w.sets.is_empty() {
-                    let set = &self.config.wallpaper.set;
+                    let set = self.set_shown();
                     all.push(line());
                     all.push((
-                        mark(t!("All pictures"), set.is_empty(), String::new()),
+                        mark(t!("All pictures"), set.is_some_and(String::is_empty), String::new()),
                         Act::WallpaperSet(String::new()),
                     ));
                     let row = |(name, n): &(String, usize)| {
-                        (mark(name.clone(), name == set, n.to_string()), Act::WallpaperSet(name.clone()))
+                        (mark(name.clone(), set == Some(name), n.to_string()), Act::WallpaperSet(name.clone()))
                     };
                     all.extend(w.sets.iter().map(row));
                 }
@@ -596,6 +621,37 @@ impl Shell {
                     (r, act)
                 }));
                 t!("Keys").into()
+            }
+            What::Programs => {
+                let open = self.programs();
+                let row = |(app, title): &(String, String)| {
+                    let right = if title == app { String::new() } else { title.chars().take(40).collect() };
+                    (Row { right, ..Row::new(app) }, Act::Program(app.clone()))
+                };
+                all.extend(open.iter().map(row));
+                let more = rules::programs(&self.rules.text);
+                let more: Vec<_> = more.into_iter().filter(|a| !open.iter().any(|o| o.0 == *a)).collect();
+                if !more.is_empty() && !all.is_empty() {
+                    all.push(line());
+                }
+                all.extend(more.into_iter().map(|a| (Row::new(&a), Act::Program(a))));
+                t!("Rules for a program").into()
+            }
+            What::Rules(app) => {
+                let text = &self.rules.text;
+                let tag = rules::tag(text, app);
+                all.push((Row { dim: true, ..Row::new(format!("< {}", t!("Programs"))) }, Act::Back));
+                all.push((mark(t!("Opens on the tag that shows"), tag.is_none(), String::new()), Act::RuleTag(None)));
+                let names = self.state.monitors.first().map(|m| &m.tags[..]).unwrap_or_default();
+                all.extend((1..=9).map(|n| {
+                    let name = names.iter().find(|t| t.n == n).and_then(|t| t.name.clone()).unwrap_or_default();
+                    (mark(t!("Opens on tag {}", n), tag == Some(n), name), Act::RuleTag(Some(n)))
+                }));
+                all.push(line());
+                all.extend(rules::SWITCHES.iter().enumerate().map(|(i, s)| {
+                    (mark(words::known(s.2), rules::is_on(text, app, *s), String::new()), Act::RuleSwitch(i))
+                }));
+                app.clone()
             }
             What::Choice(typed) => {
                 let Some(c) = &self.lists.choice else { return (String::new(), all) };
@@ -627,6 +683,8 @@ impl Shell {
                 What::Wallpaper if self.wallpapers.files.is_empty() => {
                     Some((t!("put pictures in {}", self.config.wallpaper.folder), false))
                 }
+                What::Programs if rows.is_empty() => Some((t!("no window is open").into(), false)),
+                What::Rules(_) => Some((t!("for windows that open from now on").into(), false)),
                 What::Keys(_) if self.lists.keys.is_empty() => Some((t!("one moment").into(), false)),
                 What::Clipboard(_) | What::Keys(_) | What::Choice(_) if rows.is_empty() => {
                     Some((t!("nothing like that").into(), false))
@@ -857,6 +915,15 @@ impl Shell {
         }
     }
 
+    fn change_rule(&mut self, name: &str, value: Option<&str>, or: &str) {
+        let Some(What::Rules(app)) = self.lists.open.as_ref().map(|l| l.what.clone()) else { return };
+        let done = self.set_rule(&app, name, value, or);
+        if let Some(l) = &mut self.lists.open {
+            l.note = done.err().map(|e| (e, true));
+        }
+        self.dirty(Kind::List);
+    }
+
     /// Out of the menu in a menu, and from the menu to the tray.
     fn list_back(&mut self) {
         let Some(l) = &mut self.lists.open else { return };
@@ -867,6 +934,9 @@ impl Shell {
                 l.chosen = Act::Item(item.clone());
                 l.what = What::Tray;
             }
+        } else if let What::Rules(app) = &l.what {
+            (l.chosen, l.note) = (Act::Program(app.clone()), None);
+            l.what = What::Programs;
         }
     }
 
@@ -960,13 +1030,25 @@ impl Shell {
                 self.close_list();
                 self.copy_again(&c);
             }
+            Act::Program(app) => {
+                l.what = What::Rules(app);
+                (l.from, l.moved) = (0, false);
+            }
             _ if more => (),
+            Act::RuleTag(tag) => self.change_rule("tag", tag.map(|n| n.to_string()).as_deref(), ""),
+            Act::RuleSwitch(i) => {
+                let (name, value, _) = rules::SWITCHES[i];
+                let What::Rules(app) = &l.what else { return };
+                let on = rules::is_on(&self.rules.text, app, rules::SWITCHES[i]);
+                let not = if value == "true" { "false" } else { "true" };
+                self.change_rule(name, (!on).then_some(value), not);
+            }
             Act::Key(_) => self.close_list(),
             Act::Wallpaper(to) => self.set_wallpaper(to.as_deref()),
             Act::WallpaperOnly => self.wallpaper_only(),
             Act::WallpaperSet(to) => self.wallpaper_set(&to),
             Act::WallpaperByChance => self.wallpaper_by_chance(),
-            Act::WallpaperShared => self.set_own(None),
+            Act::WallpaperShared => self.wallpaper_shared(),
             Act::Line(i) => {
                 // (It came by itself, and what was done just then was meant for something else.)
                 if self.lists.choice.as_ref().is_some_and(|c| !c.of.shares.is_empty() && c.since.elapsed() < STILL) {

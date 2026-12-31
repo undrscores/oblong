@@ -86,6 +86,22 @@ in
     '';
   };
 
+  options.programs.oblong.textReader = lib.mkOption {
+    type = lib.types.nullOr lib.types.package;
+    default = pkgs.tesseract.override {
+      enableLanguages = [
+        "eng"
+        "nld"
+        "deu"
+        "fra"
+        "spa"
+      ];
+    };
+    defaultText = lib.literalMD "tesseract with English, Dutch, German, French and Spanish";
+    example = lib.literalExpression "pkgs.tesseract.override { enableLanguages = [ \"eng\" \"ita\" ]; }";
+    description = "What reads the text for `oblong screenshot text`, or null for nothing.";
+  };
+
   options.programs.oblong.greeter = {
     enable = lib.mkEnableOption "the login screen of oblong. greetd shows it: turn off the one you have (SDDM, GDM)";
 
@@ -162,7 +178,10 @@ in
       ];
     })
     (lib.mkIf cfg.enable {
-      environment.systemPackages = [ cfg.package ] ++ lib.optional (cfg.recorder != null) cfg.recorder;
+      environment.systemPackages = 
+        [ cfg.package ]
+        ++ lib.optional (cfg.recorder != null) cfg.recorder
+        ++ lib.optional (cfg.textReader != null) cfg.textReader;
       hardware.i2c.enable = lib.mkIf cfg.monitorBrightness (lib.mkDefault true);
       # What a program may see of the screen is asked in a list of oblong. (Without it the portal looks for a menu
       # program, and refuses when it finds none.)

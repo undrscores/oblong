@@ -29,7 +29,9 @@ rectangles, kind to OLED monitors, everything configurable, other programs are l
   `icon.rs` reads the pictures of the tray, `objects.rs` is what the last two share), and `clipboard.rs` (`shell/clips.rs`); `shot.rs` pictures, `shell/shots.rs`
   taking them, `shell/record.rs` films; `shell/services.rs` what other programs tell (`media.rs`: players, `profiles.rs`,
   `battery.rs`) and the calendar (`calendar.rs`); `shell/timers.rs` timers and staying awake; `shell/stays.rs` what goes on
-  when oblong is started again; `calc.rs` sums; `jots.rs` what is written down in the launcher; `stats.rs` processor, memory and video card (in threads); `shell/wallpaper.rs` the wallpapers;
+  when oblong is started again; `calc.rs` sums; `jots.rs` what is written down in the launcher; `reminders.rs` what is said at a time; `symbols.rs` emoji and signs by name (symbols.tsv);
+  `presets.rs` and `shell/presets.rs` windows that are saved and brought back; `rules.rs` and `shell/rules.rs` rules for a program in uwc's config;
+  `ocr.rs` the text in a picture; `stats.rs` processor, memory and video card (in threads); `shell/wallpaper.rs` the wallpapers;
   `looks.rs` the font that is written down for the login screen;
   `uwc.rs` uwc's socket; `ipc.rs` ours; `config.rs` the config; `kdl.rs` is uwc's parser; `words.rs` other languages; `wayland.rs` the handlers.
 - Text for the screen goes through `t!("...")`, and into every file in `lang/` (a test says which are missing or left
