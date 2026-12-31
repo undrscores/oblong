@@ -87,6 +87,7 @@ enum Act {
     WallpaperOnly,
     /// Whether another one comes by chance every so often.
     WallpaperByChance,
+    WallpaperSet(String),
     /// That tag has none of its own any more.
     WallpaperShared,
     /// (There is nothing to do with it.)
@@ -104,6 +105,7 @@ impl Act {
             (Self::Clip(a), Self::Clip(b)) => Arc::ptr_eq(a, b),
             (Self::Line(a), Self::Line(b)) => a == b,
             (Self::Wallpaper(a), Self::Wallpaper(b)) => a == b,
+            (Self::WallpaperSet(a), Self::WallpaperSet(b)) => a == b,
             (Self::Key(a), Self::Key(b)) => a == b,
             _ => std::mem::discriminant(self) == std::mem::discriminant(other),
         }
@@ -563,6 +565,18 @@ impl Shell {
                 let often = if often.is_multiple_of(60) { format!("{}m", often / 60) } else { format!("{often}s") };
                 all.push((mark(t!("Random, every {}", often), every.is_some(), String::new()), Act::WallpaperByChance));
                 all.push((mark(t!("No wallpaper"), shown.is_empty(), String::new()), Act::Wallpaper(None)));
+                if !w.sets.is_empty() {
+                    let set = &self.config.wallpaper.set;
+                    all.push(line());
+                    all.push((
+                        mark(t!("All pictures"), set.is_empty(), String::new()),
+                        Act::WallpaperSet(String::new()),
+                    ));
+                    let row = |(name, n): &(String, usize)| {
+                        (mark(name.clone(), name == set, n.to_string()), Act::WallpaperSet(name.clone()))
+                    };
+                    all.extend(w.sets.iter().map(row));
+                }
                 if !w.files.is_empty() {
                     all.push(line());
                 }
@@ -641,6 +655,8 @@ impl Shell {
             Act::Device(ref d) if d.known => t!("Delete: forget it"),
             Act::Item(ref i) if i.has_menu() => t!("Right: its menu"),
             Act::Clip(ref c) if self.clips.is_pinned(c) => t!("Right: unpin it, Delete: forget it"),
+            Act::Clip(ref c) if c.link().is_some() => t!("Right: pin it, Shift+Enter: open it"),
+            Act::Clip(ref c) if c.image().is_some() => t!("Right: pin it, Shift+Enter: save it"),
             Act::Clip(_) => t!("Right: pin it, Delete: forget it, with Shift: all"),
             Act::Key(_) => t!("Escape: away with it"),
             _ => "",
@@ -661,6 +677,7 @@ impl Shell {
                             | Act::Power(_)
                             | Act::WallpaperOnly
                             | Act::WallpaperByChance
+                            | Act::WallpaperSet(_)
                     )
             };
             l.at = view.rows.iter().zip(&acts).position(first).unwrap_or(0);
@@ -826,6 +843,7 @@ impl Shell {
             Some(Key::Down) => go(view.step((was + lines).min(last + 1).max(1) - 1, 1)),
             Some(Key::First) => go(view.step(last, 1)),
             Some(Key::Last) => go(view.step(0, -1)),
+            Some(Key::Choose) if held.shift && matches!(l.what, What::Clipboard(_)) => self.open_clip(),
             Some(Key::Choose) => self.list_choose(false),
             Some(Key::Right) => self.list_choose(true),
             Some(Key::Left) => self.list_back(),
@@ -872,6 +890,28 @@ impl Shell {
                 }
             }
             _ => (),
+        }
+    }
+
+    /// Opens an address or a file, saves a picture.
+    fn open_clip(&mut self) {
+        let Some(l) = &mut self.lists.open else { return };
+        let Act::Clip(c) = l.chosen.clone() else { return };
+        if let Some(link) = c.link() {
+            self.close_list();
+            self.spawn(&["xdg-open".into(), link], None);
+        } else if let Some((end, data)) = c.image() {
+            let saved = shots::save(&self.config.screenshot.folder, t!("Picture"), end, data);
+            self.close_list();
+            match saved {
+                Ok(f) => {
+                    let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    self.tell(t!("{}. Click to open it", name), Some(f));
+                }
+                Err(e) => self.say(t!("the picture is not saved: {}", e)),
+            }
+        } else {
+            l.note = Some((t!("that is no address, file or picture").into(), true));
         }
     }
 
@@ -924,6 +964,7 @@ impl Shell {
             Act::Key(_) => self.close_list(),
             Act::Wallpaper(to) => self.set_wallpaper(to.as_deref()),
             Act::WallpaperOnly => self.wallpaper_only(),
+            Act::WallpaperSet(to) => self.wallpaper_set(&to),
             Act::WallpaperByChance => self.wallpaper_by_chance(),
             Act::WallpaperShared => self.set_own(None),
             Act::Line(i) => {
@@ -982,11 +1023,14 @@ impl Shell {
         }
     }
 
-    pub(super) fn list_button(&mut self, p: (f32, f32), left: bool) {
+    pub(super) fn list_button(&mut self, p: (f32, f32), left: bool, middle: bool) {
         self.list_moved(p);
         let Some((view, _)) = self.listing() else { return };
         let hit = |l: &Listing| l.typing.is_none() && view.at(p, l.from, &self.config).is_some();
         if self.lists.asked.is_none() && self.lists.open.as_ref().is_some_and(hit) {
+            if middle {
+                return self.open_clip();
+            }
             self.list_choose(!left);
         }
     }

@@ -78,7 +78,7 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | hold Mod, or the pointer at the top of the screen | the bar, while it is hidden |
 | Mod+D | the launcher: type a part of a name, or of what it does; arrows or Tab choose, Enter starts, Ctrl+W and Ctrl+U take back, Escape closes. What you use most comes first |
 | volume and brightness keys | they show a slider for a moment |
-| Mod+I, or a click on "missed" in the bar | the notifications you missed. Arrows choose, Enter opens, 1 to 9 press its buttons, Delete removes, C clears all, D is do not disturb |
+| Mod+I, or a click on "missed" in the bar | the notifications you missed. Arrows choose, Enter opens, 1 to 9 press its buttons, Delete removes, C clears all, D is do not disturb. M (or a middle click) mutes the program it is from: its notifications go into the list without a sign, urgent ones too, until M again |
 | Mod+Shift+I, or a right click on "missed" | do not disturb: only urgent ones show, the others are in the list |
 | a click on a notification | what its program wants then, or else to its window. A right click: gone. While the pointer is on them they stay |
 | Mod+P, or a click on "game" in the bar | game mode, on or off. It comes by itself with a game. See [below](#game-mode) |
@@ -87,7 +87,8 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | Mod+comma, or "Settings" in the launcher | the settings of oblong and uwc: monitors, keyboard and mouse, looks, everything. See [below](#settings) |
 | in the launcher | a part of the title or program of a window goes to it, on any tag; the name of a zone, or "bookmark", goes there on the canvas |
 | in the launcher | a calculation (`12.5 * 3`, `20% of 80`, `5 km in mi`): Enter copies the answer. `> command` runs it, `timer 10m tea` starts one, and oblong's own things are found too: "screenshot", "night light", "stay awake" |
-| Mod+Shift+A, or a click on the volume | the controls: volume (of every program that plays, too), speakers, microphone, what plays, brightness, HDR, night light, staying awake, do not disturb, the power profile, network, Bluetooth. Pull, scroll or use the arrows; Enter, or a right click on a slider, switches |
+| in the launcher | `note buy milk` writes that down, one on a line in `notes.txt` in your folder for documents (`launcher { notes "..."; }`). Type a part of it, or `note` for all, to find it again: Enter copies it, Delete takes it away |
+| Mod+Shift+A, or a click on the volume | the controls: volume (of every program that plays, too), speakers, microphone, what plays, brightness, HDR, night light, staying awake, do not disturb, game mode, the power profile, network, Bluetooth. Pull, scroll or use the arrows; Enter, or a right click on a slider, switches |
 | play, next and previous on the keyboard | they are for what plays, or played last |
 | a click on the clock | the month. Left and Right, or the wheel, go to another; Enter goes back |
 | scroll on the volume, right click | louder and softer, silent |
@@ -97,7 +98,7 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | Mod+Shift+T, or a click on a program in the bar | the tray: Enter does what a click does, Right opens the menu (so does a right click in the bar) |
 | "cpu", "mem" and "gpu" in the bar | how busy the processor is, the memory in use and how warm the video card is. Leave them out of `bar { right ... }` if you do not want them |
 | Mod+Shift+W, or "Wallpaper" in the launcher | the pictures of your wallpaper folder: Enter puts one behind everything. See [below](#wallpaper) |
-| Mod+V | what you copied: type to find it, Enter copies it again. Right (or a right click) pins one: it stays on top, also after a restart. Delete forgets one, Shift+Delete all that is not pinned |
+| Mod+V | what you copied: type to find it, Enter copies it again. Right (or a right click) pins one: it stays on top, also after a restart. Shift+Enter (or a middle click) opens an address or a file, and saves a picture. Delete forgets one, Shift+Delete all that is not pinned |
 | Print | a screenshot: click a window, draw a part, or Enter for the whole monitor. It is saved and copied; a click on the line that says so opens it |
 | Shift+Print, Mod+Print | of this monitor or of the window, at once |
 | Ctrl+Print, with Shift | a film of this monitor, or of a part that you draw: "rec" is in the bar, and the same key or a click on it ends it |
@@ -150,7 +151,8 @@ Put PNG or JPEG pictures in `Wallpapers` in your folder for pictures (`wallpaper
 `oblong wallpaper` lists them, with small pictures of them, and Enter puts the chosen one behind everything. With "Only
 for tag 2" on, it is for that tag only: a `tag 2 { background-image ... }` block in uwc's config.
 `oblong wallpaper next` and `previous` go through them without a list, and `random` takes one by chance, for a key of your own.
-"Random, every 10m" in the list (`wallpaper { every "10m"; }`) changes it by itself: each picture has its turn before one
+Folders in that folder are sets: the list has them, and with one chosen (`wallpaper { set "Nature"; }`) there are only its
+pictures, by chance too. "Random, every 10m" in the list (`wallpaper { every "10m"; }`) changes it by itself: each picture has its turn before one
 comes again. That is only for now, so uwc's config is left as it is, and a tag with a wallpaper of its own keeps it. uwc draws it: oblong writes `background-image` in
 `~/.config/uwc/config.kdl`, as the settings window does, and `background-image-mode "fill"`. How else it can lie on the
 canvas is on the settings page about the background.

@@ -91,6 +91,12 @@ impl Note {
         }
     }
 
+    /// Its program is one of those that are to be silent.
+    pub fn is_muted(&self, c: &config::Notifications) -> bool {
+        let is = |name: &String| !name.is_empty() && [&self.app, &self.desktop].iter().any(|n| same(n, name));
+        c.mute.iter().any(is)
+    }
+
     pub fn has_default(&self) -> bool {
         self.actions.iter().any(|a| a.0 == "default")
     }
@@ -98,6 +104,10 @@ impl Note {
     pub fn buttons(&self) -> impl Iterator<Item = &(String, String)> {
         self.actions.iter().filter(|a| a.0 != "default" && !a.1.is_empty())
     }
+}
+
+pub fn same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
 }
 
 /// One line, whatever is in it.
@@ -163,7 +173,7 @@ impl Notes {
             }
             !same && o.id != n.id
         });
-        if !self.is_quiet() || n.urgent {
+        if !n.is_muted(c) && (!self.is_quiet() || n.urgent) {
             n.until = Some(now + n.how_long(c));
         } else if n.transient {
             gone.push((n.id, Why::Expired));
@@ -217,8 +227,8 @@ impl Notes {
         self.all.iter().rev().filter(|n| n.until.is_some()).take(most).collect()
     }
 
-    pub fn missed(&self) -> usize {
-        self.all.iter().filter(|n| n.until.is_none()).count()
+    pub fn missed(&self, c: &config::Notifications) -> usize {
+        self.all.iter().filter(|n| n.until.is_none() && !n.is_muted(c)).count()
     }
 }
 
@@ -245,7 +255,7 @@ fn card(n: &Note, y: f32, w: f32, lines: usize, c: &Config, fonts: &mut Fonts, s
     let inside = w - 2.0 * pad;
     let mut at = y + (c.padding * 0.7).round() + b;
     // Who it is from, and when; the summary has the rest of the line.
-    let from = from(n);
+    let from = from(n, c);
     let app = fonts.width(&from, font, scale).min(inside / 2.0).ceil();
     let summary = Rect::new(pad, at, (inside - app - c.padding).max(0.0), line);
     let app = Rect::new(pad + inside - app, at, app, line);
@@ -280,8 +290,9 @@ fn card(n: &Note, y: f32, w: f32, lines: usize, c: &Config, fonts: &mut Fonts, s
     Card { id: n.id, all: Rect::new(0.0, y, w, (at - y).ceil()), summary, app, body, progress, buttons }
 }
 
-fn from(n: &Note) -> String {
-    [n.app.as_str(), n.time.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ")
+fn from(n: &Note, c: &Config) -> String {
+    let muted = if n.is_muted(&c.notifications) { t!("muted") } else { "" };
+    [&n.app, muted, &n.time].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ")
 }
 
 /// The new ones below each other, and how high that is.
@@ -368,7 +379,7 @@ fn draw_card(p: &mut Paper, n: &Note, card: &Card, c: &Config, uwc: Rgba, on: Op
     let color = |n| c.colors.get(n, uwc);
     let font = c.font_size;
     p.text(&n.summary, card.summary, font, color(Color::Text));
-    p.text(&from(n), card.app, font, color(Color::Dim));
+    p.text(&from(n, c), card.app, font, color(Color::Dim));
     for (r, line) in &card.body {
         p.text(line, *r, font, color(Color::Text));
     }
@@ -488,7 +499,7 @@ mod tests {
             assert_eq!(all.add(note(id), now, &c), []);
         }
         let ids = |v: Vec<&Note>| v.iter().map(|n| n.id).collect::<Vec<_>>();
-        assert_eq!((ids(all.showing(2)), all.missed()), (vec![3, 2], 0));
+        assert_eq!((ids(all.showing(2)), all.missed(&c)), (vec![3, 2], 0));
         let tagged = |id, transient| Note { tag: "t".into(), transient, ..note(id) };
         all.add(tagged(4, false), now, &c);
         assert_eq!(all.add(tagged(5, true), now, &c), [(4, Why::Closed)]);
@@ -496,16 +507,29 @@ mod tests {
         let later = now + c.timeout;
         assert_eq!(all.expire(later, true), [], "the pointer is on them");
         assert_eq!(all.expire(later + Duration::from_secs(3), false), [(5, Why::Expired)]);
-        assert_eq!((all.missed(), all.next()), (3, None));
+        assert_eq!((all.missed(&c), all.next()), (3, None));
         all.quiet = true;
         all.add(note(6), now, &c);
         all.add(Note { urgent: true, ..note(7) }, now, &c);
-        assert_eq!((ids(all.showing(9)), all.missed()), (vec![7], 4));
+        assert_eq!((ids(all.showing(9)), all.missed(&c)), (vec![7], 4));
         assert_eq!(all.add(tagged(8, true), now, &c), [(8, Why::Expired)]);
         for id in 10..100 {
             all.add(note(id), now, &c);
         }
         assert_eq!(all.all.len(), c.history);
+    }
+
+    #[test]
+    fn some_programs_are_silent() {
+        let mut c = Config::default().notifications;
+        c.mute = vec!["APP".into(), String::new()];
+        let mut all = Notes::default();
+        all.add(note(1), Instant::now(), &c);
+        all.add(Note { urgent: true, ..note(2) }, Instant::now(), &c);
+        all.add(Note { app: "other".into(), ..note(3) }, Instant::now(), &c);
+        all.add(Note { app: String::new(), ..note(4) }, Instant::now(), &c);
+        assert_eq!(all.showing(9).iter().map(|n| n.id).collect::<Vec<_>>(), [4, 3]);
+        assert_eq!((all.all.len(), all.missed(&c)), (4, 0), "they are in the list, and that is all");
     }
 
     #[test]

@@ -582,7 +582,10 @@ impl Shell {
         let was = self.search.take();
         self.close_all();
         if was.is_none() {
-            let it = Launcher::new(launcher::places(&self.state, &self.state.selmon));
+            let it = {
+                let jots = crate::jots::read(&shots::folder(&self.config.launcher.notes));
+                Launcher::new(launcher::places(&self.state, &self.state.selmon), jots)
+            };
             self.search = Some(Search { it, output: self.state.selmon.clone(), used: Instant::now() });
         }
     }
@@ -598,6 +601,16 @@ impl Shell {
             Then::Copy(text) => {
                 self.copy(vec![("text/plain;charset=utf-8".into(), text.clone().into_bytes())]);
                 self.tell(t!("{} is copied", text), None);
+            }
+            Then::Jot(text) => match crate::jots::add(&shots::folder(&self.config.launcher.notes), &text) {
+                Ok(()) => self.tell(t!("Written down. Type \"note\" in the launcher to see all").into(), None),
+                Err(e) => self.say(format!("{}: {e}", self.config.launcher.notes)),
+            },
+            Then::Unjot(text) => {
+                if let Err(e) = crate::jots::remove(&shots::folder(&self.config.launcher.notes), &text) {
+                    self.say(format!("{}: {e}", self.config.launcher.notes));
+                }
+                return;
             }
             Then::Ask(r) => {
                 // (It may open something in its place.)
@@ -686,12 +699,12 @@ impl Shell {
     }
 
     pub fn button(&mut self, button: u32, down: bool) {
-        let (left, right) = (button == 0x110, button == 0x111);
+        let (left, right, middle) = (button == 0x110, button == 0x111, button == 0x112);
         let Some(at) = self.at.clone() else { return };
         match at.kind {
             Kind::Bar if down && (left || right) => self.on_cell(&at, usize::from(right)),
             Kind::Outside if down => self.close_all(),
-            Kind::List if down && (left || right) => self.list_button(at.p, left),
+            Kind::List if down && (left || right || middle) => self.list_button(at.p, left, middle),
             Kind::Message if down => {
                 if let Some(f) = self.message.take().and_then(|m| m.opens).filter(|_| left) {
                     self.spawn(&["xdg-open".into(), f.to_string_lossy().into()], None);
@@ -700,7 +713,7 @@ impl Shell {
             Kind::Shot => self.shot_button(&at, left, down),
             Kind::Notes if down => self.notes_button(at.p, left),
             Kind::Power if down && left => self.power_button(at.p),
-            Kind::Inbox if down => self.inbox_button(at.p, left),
+            Kind::Inbox if down => self.inbox_button(at.p, left, middle),
             Kind::Controls if left || right => self.controls_button(at.p, left, down),
             Kind::Launcher if down && left => {
                 if let Some(then) = self.search.as_mut().map(|s| s.it.click(at.p, &self.config)) {
@@ -1085,7 +1098,7 @@ impl Shell {
             custom: &self.printed,
             broken: self.broken.is_some(),
             volume: self.volume(Side::Output),
-            notes: (self.notices.notes.missed(), self.notices.notes.is_quiet()),
+            notes: (self.notices.notes.missed(&self.config.notifications), self.notices.notes.is_quiet()),
             tray: self.lists.items().collect(),
             network: self.lists.net.as_ref().map(crate::network::State::short).unwrap_or_default(),
             bluetooth: self.lists.blue.as_ref().map(crate::bluetooth::State::short).unwrap_or_default(),

@@ -142,6 +142,8 @@ pub struct Launcher {
     pub lines: usize,
     pub terminal: String,
     pub timeout: Duration,
+    /// The file for what is written down.
+    pub notes: String,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -172,6 +174,8 @@ pub struct Notifications {
     /// How many show at once, and how many are kept.
     pub most: usize,
     pub history: usize,
+    /// The programs whose notifications never show, and are not counted.
+    pub mute: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -241,6 +245,8 @@ pub struct Wallpaper {
     pub folder: String,
     /// How long until another one, chosen by chance; None: never.
     pub every: Option<Duration>,
+    /// Which folder in that folder; empty: all of them.
+    pub set: String,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -406,7 +412,13 @@ impl Default for Config {
                 items,
             },
             canvas: Canvas { width: 720.0, height: 440.0, titles: true, tags: true, timeout: Duration::from_secs(10) },
-            launcher: Launcher { width: 600.0, lines: 10, terminal: "auto".into(), timeout: Duration::from_secs(30) },
+            launcher: Launcher {
+                width: 600.0,
+                lines: 10,
+                terminal: "auto".into(),
+                timeout: Duration::from_secs(30),
+                notes: "$DOCUMENTS/notes.txt".into(),
+            },
             controls: Controls {
                 width: 460.0,
                 timeout: Duration::from_secs(10),
@@ -422,6 +434,7 @@ impl Default for Config {
                 urgent_timeout: Duration::from_secs(30),
                 most: 4,
                 history: 50,
+                mute: Vec::new(),
             },
             lock: Lock {
                 clock: "%H:%M".into(),
@@ -457,7 +470,7 @@ impl Default for Config {
                 hide_bar: true,
                 performance: true,
             },
-            wallpaper: Wallpaper { folder: "$PICTURES/Wallpapers".into(), every: None },
+            wallpaper: Wallpaper { folder: "$PICTURES/Wallpapers".into(), every: None, set: String::new() },
             greeter: Greeter { users: Vec::new(), session: "uwc".into() },
             power: Power {
                 width: 200.0,
@@ -751,6 +764,7 @@ impl Config {
                         "lines" => l.lines = s.number(1.0, 100.0)? as usize,
                         "terminal" => l.terminal = s.text()?,
                         "timeout" => l.timeout = s.time()?,
+                        "notes" => l.notes = s.text()?,
                         _ => return s.unknown("launcher"),
                     }
                 }
@@ -790,6 +804,7 @@ impl Config {
                         "urgent-timeout" => c.urgent_timeout = s.time()?,
                         "most" => c.most = s.number(1.0, 50.0)? as usize,
                         "history" => c.history = s.number(1.0, 1000.0)? as usize,
+                        "mute" => c.mute = s.list()?,
                         _ => return s.unknown("notifications"),
                     }
                 }
@@ -886,6 +901,7 @@ impl Config {
                     match s.name {
                         "folder" => self.wallpaper.folder = s.text()?,
                         "every" => self.wallpaper.every = s.after()?,
+                        "set" => self.wallpaper.set = s.text()?,
                         _ => return s.unknown("wallpaper"),
                     }
                 }

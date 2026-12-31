@@ -85,6 +85,28 @@ impl Clip {
         self.kinds.iter().find(|k| same(&k.0)).map(|k| &k.1)
     }
 
+    /// What `xdg-open` can open: a file, or an address that is all there is.
+    pub fn link(&self) -> Option<String> {
+        if let Some(files) = self.get("text/uri-list") {
+            let files = String::from_utf8_lossy(files);
+            return files.lines().map(str::trim).find(|l| l.starts_with("file:///")).map(String::from);
+        }
+        let text = String::from_utf8_lossy(self.get(TEXT[0])?);
+        let text = text.trim();
+        let web = ["https://", "http://"].iter().any(|s| text.len() > s.len() && text.starts_with(s));
+        (web && !text.contains(|c: char| c.is_whitespace() || c.is_control())).then(|| text.into())
+    }
+
+    /// A picture, and how the name of its file ends.
+    pub fn image(&self) -> Option<(&'static str, &Vec<u8>)> {
+        let ends =
+            [("png", "png"), ("jpeg", "jpg"), ("webp", "webp"), ("gif", "gif"), ("bmp", "bmp"), ("tiff", "tiff")];
+        self.kinds.iter().find_map(|(k, data)| {
+            let kind = k.strip_prefix("image/")?;
+            Some((ends.iter().find(|e| e.0 == kind)?.1, data))
+        })
+    }
+
     /// Whether every one of the words is somewhere in it.
     pub fn matches(&self, words: &str) -> bool {
         let text = self.get(TEXT[0]).map(|t| String::from_utf8_lossy(t).to_lowercase()).unwrap_or_default();
@@ -138,7 +160,19 @@ mod tests {
         assert_eq!((c.title.as_str(), c.about.as_str()), ("a b.txt, tmp", "2 files"));
         let png = Picture { w: 2, h: 1, px: vec![255; 8] }.png().unwrap();
         let c = Clip::new(vec![("image/png".into(), png)]).unwrap();
-        assert_eq!((c.about.as_str(), c.picture.map(|p| p.w)), ("2 x 1", Some(2)));
+        assert_eq!((c.about.as_str(), c.picture.as_ref().map(|p| p.w)), ("2 x 1", Some(2)));
+        assert_eq!((c.image().map(|i| i.0), c.link()), (Some("png"), None));
         assert_eq!(unescape("100%"), "100%");
+    }
+
+    #[test]
+    fn what_can_be_opened() {
+        let link = |t: &str| Clip::text(t).unwrap().link();
+        assert_eq!(link(" https://a.example/b?c=d\n"), Some("https://a.example/b?c=d".into()));
+        for no in ["https://", "see https://a.example", "javascript:x", "--help", "file:///etc/passwd"] {
+            assert_eq!(link(no), None, "{no}");
+        }
+        let files = Clip::new(vec![("text/uri-list".into(), "# x\r\nfile:///a%20b\r\n".into())]).unwrap();
+        assert_eq!(files.link(), Some("file:///a%20b".into()));
     }
 }

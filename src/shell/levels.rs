@@ -333,6 +333,7 @@ impl Shell {
         }
         all.push(switch(What::Awake, t!("Stay awake"), self.timers.awake()));
         all.push(switch(What::Quiet, t!("Do not disturb"), self.notices.notes.is_quiet()));
+        all.push(switch(What::Game, t!("Game mode"), self.game.on));
         if let Some(p) = &self.profiles.now {
             all.push(more(What::Profile, t!("Power profile"), crate::words::known(&p.now.replace('-', " ")).into()));
         }
@@ -383,6 +384,10 @@ impl Shell {
             }
             What::Quiet => {
                 self.set_quiet(None);
+                Ok(())
+            }
+            What::Game => {
+                self.set_game(None);
                 Ok(())
             }
             What::Profile => {

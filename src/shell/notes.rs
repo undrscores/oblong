@@ -62,6 +62,8 @@ impl Shell {
             Said::Ready(bus) => self.notices.bus = Some(bus),
             Said::Failed(e) => eprintln!("oblong: no notifications: {e}"),
             Said::Note(n) => {
+                // (A key may have moved to another one just now: that one stays chosen, not its place.)
+                self.listed();
                 if self.notices.notes.showing(1).is_empty() {
                     self.notices.output = self.state.selmon.clone();
                 }
@@ -141,6 +143,30 @@ impl Shell {
         notes.quiet = on.unwrap_or(!notes.is_quiet());
         // (Asked for during a game: as it was asked.)
         notes.held = false;
+        self.dirty(Kind::Inbox);
+    }
+
+    /// The program that this is from says nothing any more, or does again. It is in oblong's config.
+    fn mute(&mut self, id: u32) {
+        let Some(n) = self.notices.notes.all.iter().find(|n| n.id == id) else { return };
+        let (name, was) = (if n.app.is_empty() { n.desktop.clone() } else { n.app.clone() }, n.clone());
+        if name.is_empty() {
+            return self.say(t!("it does not say which program it is from").into());
+        }
+        let muted = was.is_muted(&self.config.notifications);
+        let all = &mut self.config.notifications.mute;
+        if muted {
+            all.retain(|m| !notes::same(m, &was.app) && !notes::same(m, &was.desktop));
+        } else {
+            all.push(name.clone());
+        }
+        let value = all.iter().map(|m| crate::edit::quoted(m)).collect::<Vec<_>>().join(" ");
+        let done = self.write_own(&["notifications", "mute"], Some(value.as_str()).filter(|v| !v.is_empty()));
+        match done {
+            Err(e) => self.say(t!("{}. It is like this only for now", e)),
+            Ok(()) if muted => self.tell(t!("{} is not muted any more", name), None),
+            Ok(()) => self.tell(t!("{} is muted: its notifications are only in the list", name), None),
+        }
         self.dirty(Kind::Inbox);
     }
 
@@ -242,9 +268,12 @@ impl Shell {
         }
     }
 
-    pub(super) fn inbox_button(&mut self, p: (f32, f32), left: bool) {
+    pub(super) fn inbox_button(&mut self, p: (f32, f32), left: bool, middle: bool) {
         if let Some(l) = self.listed() {
             self.touch();
+            if let (Some(Hit::Note(id) | Hit::Button(id, _)), true) = (l.hit(p), middle) {
+                return self.mute(id);
+            }
             self.note_hit(l.hit(p), left, Kind::Inbox);
         }
     }
@@ -289,6 +318,7 @@ impl Shell {
             (Some(k), _) => (i.at, i.on) = (step(i.at, n, k).unwrap_or(i.at), None),
             _ if e == Keysym::c => self.note_hit(Some(Hit::Clear), true, Kind::Inbox),
             _ if e == Keysym::d => self.set_quiet(None),
+            (None, Some(id)) if e == Keysym::m => self.mute(id),
             // Its buttons, from the left.
             (None, Some(id)) => {
                 let Some(n) = e.key_char().and_then(|c| c.to_digit(10)?.checked_sub(1)) else { return };
