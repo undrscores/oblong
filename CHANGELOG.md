@@ -13,8 +13,8 @@ OLED monitors, and everything in one file.
 - **The wallpaper** of uwc from a list of your pictures, for every tag or for one, or by chance every so often.
 - **A game mode**, by itself while a game fills the screen.
 - **The computer** in the bar: processor, memory, how warm the video card is.
-- **A launcher** for programs, windows, places on the canvas, sums, timers and commands, and a list of all keys that you can search.
-- **Notifications** with a list of the missed ones, and do not disturb.
+- **A launcher** for programs, windows, places on the canvas, sums, timers, notes and commands, and a list of all keys that you can search.
+- **Notifications** with a list of the missed ones, do not disturb, and muting single programs.
 - **A lock screen**, a login screen for greetd, and dimming, locking and turning the screen off without use.
 - **Controls**: volume per program, microphone, brightness (the monitor's own), HDR, night light, networks, Bluetooth,
   power profiles, what plays.

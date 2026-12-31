@@ -26,6 +26,7 @@ pub enum What {
     Night,
     Awake,
     Quiet,
+    Game,
     /// The power profile.
     Profile,
     Network,

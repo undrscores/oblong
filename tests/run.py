@@ -454,6 +454,20 @@ def launcher():
     check("Escape", lambda: panels("launcher"), [])
     oblong("launcher"), oblong("launcher")
     stays("the key again puts it away", lambda: panels("launcher"), [])
+    oblong("launcher")
+    ready()
+    typed("note buy milk")
+    check("something to write down", lambda: l().get("applications"), ["buy milk"])
+    press("Return")
+    notes_ = lambda: open(DIR + "/Documents/notes.txt").read()
+    check("it is", notes_, "buy milk\n")
+    oblong("launcher")
+    ready()
+    typed("milk")
+    check("found again", lambda: l().get("applications"), ["buy milk"])
+    press("Delete")
+    check("Delete: away with it", lambda: (l().get("applications"), notes_()), ([], ""))
+    press("Escape")
     check("only its own file was written", lambda: sorted(os.listdir(DIR + "/state/oblong")), ["keys-shown", "launched"])
 
 
@@ -499,11 +513,11 @@ def controls():
     click(cell("vol"), 14)
     c = lambda: (panels("controls") or [{}])[0]
     row = lambda label: next((r for r in c().get("rows", []) if r["label"] == label), {})
-    check("a click: the controls", lambda: [r["label"] for r in c().get("rows", [])], ["Volume", "One", "Two", "Microphone", "Night light", "Stay awake", "Do not disturb"])
+    check("a click: the controls", lambda: [r["label"] for r in c().get("rows", [])], ["Volume", "One", "Two", "Microphone", "Night light", "Stay awake", "Do not disturb", "Game mode"])
     check("which speakers", lambda: (row("One").get("on"), row("Two").get("on")), (True, False))
     picture("controls")
     p = c()
-    left, top, high = (W - p["width"]) / 2, 28 + (H - 28 - p["height"]) / 2, (p["height"] - 12) / 7
+    left, top, high = (W - p["width"]) / 2, 28 + (H - 28 - p["height"]) / 2, (p["height"] - 12) / 8
     at = lambda i: top + 6 + (i + 0.5) * high
     end = left + p["width"] - 65
     move(left + 130, at(0))
@@ -622,6 +636,28 @@ def notes():
     press(1)
     check("Escape closes it", inbox, [])
 
+    oblong("dismiss")
+    config = lambda: open(DIR + "/config/oblong/config.kdl").read()
+    send("-a", "Noisy", "First")
+    check("one of a noisy program", lambda: summaries(), ["First"])
+    oblong("notifications")
+    poll(lambda: "oblong-inbox" in str(uwc("state")["keyboard_focus"]))
+    press(102), press(50)  # home, m
+    check("M: muted, in oblong's config", lambda: 'mute "Noisy"' in config())
+    press(1)
+    missed = lambda: next((t for t in bar() if "missed" in t), None)
+    before = settled(missed)
+    send("-a", "noisy", "-u", "critical", "Second")
+    check("in the list", lambda: summaries(False)[:1], ["Second"])
+    stays("but it does not show, and is not counted", lambda: (summaries(), missed()), ([], before))
+    oblong("notifications")
+    poll(lambda: "oblong-inbox" in str(uwc("state")["keyboard_focus"]))
+    picture("muted")
+    press(102), press(50)
+    check("M again: not any more", lambda: "mute" in config(), False)
+    press(111), press(111), press(1)
+    check("both away", lambda: [n for n in summaries(False) if n in ("First", "Second")], [])
+
     focused = lambda: next((w["title"] for w in uwc("state")["windows"] if w["focused"]), None)
     uwc("close " + str(next(w["id"] for w in uwc("state")["windows"] if w["title"] == "Other")))
     check("one window", lambda: len(uwc("state")["windows"]), 1)
@@ -712,7 +748,7 @@ def media():
     press = lambda c, n=1: [(key(c, True), key(c, False)) for _ in range(n)]
     up, down, enter, right, left = 103, 108, 28, 106, 105
     oblong("controls")
-    check("everything there is", labels, ["Volume", "Radio", "Microphone", "Playing", "Night light", "Stay awake", "Do not disturb",
+    check("everything there is", labels, ["Volume", "Radio", "Microphone", "Playing", "Night light", "Stay awake", "Do not disturb", "Game mode",
                                           "Power profile", "Network", "Bluetooth"])
     check("how loud that program is", lambda: row("Radio").get("text"), "50%")
     picture("media")
@@ -733,11 +769,11 @@ def media():
     check("another row above it", lambda: "Tune" in labels())
     press(left)
     check("the one before", lambda: said().count("Previous"), 2)
-    press(down, 4), press(right)
+    press(down, 5), press(right)
     check("another power profile", lambda: (row("Power profile").get("text"), "profile performance" in said()), ("performance", True))
     press(right)
     check("around", lambda: row("Power profile").get("text"), "power saver")
-    press(up), press(enter)
+    press(up, 2), press(enter)
     check("do not disturb", lambda: (row("Do not disturb").get("on"), json.loads(oblong("state").stdout)["quiet"]), (True, True))
     press(ESC)
 
@@ -1230,7 +1266,12 @@ def choose():
 
 def clipboard():
     """What programs copy, in a list; and what stays when they end."""
-    start()
+    def opener():
+        os.mkdir(DIR + "/bin")
+        write("bin/xdg-open", '#!/bin/sh\necho "$@" > $HOME/opened\n')
+        os.chmod(DIR + "/bin/xdg-open", 0o755)
+        env["PATH"] = DIR + "/bin:" + env["PATH"]
+    start(before=opener)
     program = started[-1]
     state = lambda: json.loads(oblong("state").stdout)["list"]
     rows = lambda: [r["text"] for r in (state() or {"rows": []})["rows"]]
@@ -1289,6 +1330,17 @@ def clipboard():
     press(ESC)
     oblong("screenshot", "screen")
     check("a screenshot is copied too", lambda: paste("-t", "image/png")[:4], b"\x89PNG")
+    open_()
+    check("and in the list", rows, ["Picture"])
+    key(shift, True), press(enter), key(shift, False)
+    folder = DIR + "/Pictures/Screenshots"
+    check("Shift+Enter saves a picture", lambda: [open(f"{folder}/{f}", "rb").read(4) for f in os.listdir(folder) if f.startswith("Picture")], [b"\x89PNG"])
+    copy(b"https://a.example/b?c=d")
+    check("an address", lambda: kept()[:1], ["https://a.example/b?c=d"])
+    open_()
+    key(shift, True), press(enter), key(shift, False)
+    check("is opened", lambda: open(DIR + "/opened").read() if os.path.exists(DIR + "/opened") else None, "https://a.example/b?c=d\n")
+    check("and the list is gone", state, None)
     copy(b"hunter2", "-t", "x-kde-passwordManagerHint")
     stays("no secrets", lambda: [r for r in kept() if "hunter2" in r], [])
 
@@ -1671,7 +1723,7 @@ def light():
     check("never black", lambda: monitor()["hdr"]["white"], 40)
     oblong("controls")
     labels = lambda: [(r["label"], r.get("on")) for r in (panels("controls") or [{}])[0].get("rows", [])]
-    rest = [("Stay awake", False), ("Do not disturb", False)]
+    rest = [("Stay awake", False), ("Do not disturb", False), ("Game mode", False)]
     check("the controls", labels, [("Brightness", None), ("HDR", True), ("Night light", False), *rest])
     kept = lambda: open(DIR + "/state/oblong/hdr-brightness").read() if os.path.exists(DIR + "/state/oblong/hdr-brightness") else ""
     check("written down", kept, f"{monitor()['name']} 203 40\n")
@@ -1888,6 +1940,19 @@ def wallpaper():
     press(102), press(108), press(108), press(28)  # "no wallpaper"
     check("none ends that", lambda: (px(1000, 600), 'every "never"' in config()), ((0x40, 0x60, 0x40), True))
     stays("and stays", lambda: px(1000, 600), (0x40, 0x60, 0x40), 2)
+    press(1)
+    os.mkdir(DIR + "/pics/Red")
+    Image.new("RGB", (64, 64), (200, 0, 0)).save(f"{DIR}/pics/Red/red.png")
+    oblong("wallpaper")
+    poll(lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
+    check("a folder in it is a set", lambda: rows()[3:], [("All pictures", True), ("Red", False), ("blue", False), ("green", False), ("red", False)])
+    picture("wallpaper-sets")
+    press(102), [press(108) for _ in range(4)], press(28)
+    check("only that one", lambda: rows()[3:], [("All pictures", False), ("Red", True), ("red", False)])
+    check("in oblong's config", lambda: 'set "Red"' in config())
+    press(1)
+    oblong("wallpaper", "random")
+    check("and by chance too", lambda: px(1000, 600), (200, 0, 0))
 
 
 def game():
@@ -1924,6 +1989,13 @@ def game():
     check("by hand", now, (True, True, 0))
     oblong("game", "off")
     check("your own do not disturb is still there", now, (False, True, 1))
+    oblong("quiet", "off"), oblong("controls")
+    poll(lambda: "oblong-controls" in str(uwc("state")["keyboard_focus"]))
+    switch = lambda: next(((r["label"], r["on"]) for r in panels("controls")[0]["rows"] if r["label"] == "Game mode"), None)
+    check("in the controls", switch, ("Game mode", False))
+    n = [r["label"] for r in panels("controls")[0]["rows"]].index("Game mode")
+    [(key(108, True), key(108, False)) for _ in range(n)], key(28, True), key(28, False)
+    check("which turn it on", lambda: (switch(), now()[0]), (("Game mode", True), True))
 
 
 def extras():

@@ -70,6 +70,7 @@ launcher {                      // `oblong launcher`. It also calculates (12.5 *
     lines 10                    // how many applications show at once
     terminal "auto"             // for programs without a window: a command, or "auto": $TERMINAL, or one that is there
     timeout "30s"               // it goes away when it is not used for this long
+    notes "$DOCUMENTS/notes.txt" // where "note buy milk" is written down, one on a line
 }
 
 controls {                      // `oblong controls`, or a click on the volume
@@ -98,6 +99,7 @@ notifications {                 // those you missed: `oblong notifications`, or 
     urgent-timeout "30s"        // and an urgent one; none shows for longer, it is in the list then
     most 4                      // how many show at once
     history 50                  // how many are kept
+    mute                        // programs whose notifications only go into the list, without a sign: mute "Discord". M in the list does it too
 }
 
 lock {                          // the lock screen: `oblong lock`. It is somewhere else every minute
@@ -163,6 +165,7 @@ calendar {                      // `oblong calendar`, or a click on the clock
 wallpaper {                     // `oblong wallpaper` lists its pictures; the one you choose becomes uwc's background-image
     folder "$PICTURES/Wallpapers" // PNG and JPEG
     every "never"               // "10m": another one of them every so often, by chance; each once before one comes again
+    set ""                      // only those of this folder in it, as "Nature"; "": all of them. The list has them to choose from
 }
 
 clipboard {                     // `oblong clipboard`: what you copied. In memory, gone when you log out; only what you pin is saved

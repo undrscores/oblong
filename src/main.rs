@@ -21,6 +21,7 @@ mod entry;
 mod greet;
 mod icon;
 mod ipc;
+mod jots;
 mod kdl;
 mod keys;
 mod launcher;

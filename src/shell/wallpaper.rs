@@ -26,6 +26,8 @@ const BYTES: u64 = 64 << 20;
 pub struct Wallpapers {
     /// Those that there were when the list was opened, or a key asked for the next one.
     pub files: Vec<PathBuf>,
+    /// The folders with pictures in that folder, and how many.
+    pub sets: Vec<(String, usize)>,
     pub small: HashMap<PathBuf, Arc<Picture>>,
     /// Small pictures arrive in the shell this way.
     pub arrived: Option<Sender<(PathBuf, Picture)>>,
@@ -76,6 +78,26 @@ fn pictures(folder: &Path) -> Vec<PathBuf> {
     let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
     let mut all: Vec<_> = entries.map(|e| e.path()).filter(known).collect();
     all.sort_by_key(|p| p.to_string_lossy().to_lowercase());
+    all
+}
+
+/// The folders in it that have pictures. (Not those in them in turn.)
+fn sets(folder: &Path) -> Vec<(String, usize)> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path());
+    let named =
+        |p: PathBuf| Some((p.file_name()?.to_str().filter(|n| !n.starts_with('.'))?.to_string(), pictures(&p).len()));
+    let mut all: Vec<_> = entries.filter(|p| p.is_dir()).filter_map(named).filter(|s| s.1 > 0).collect();
+    all.sort_by_key(|s| s.0.to_lowercase());
+    all
+}
+
+/// Those of one set; without one, all.
+fn of_set(folder: &Path, set: &str) -> Vec<PathBuf> {
+    if !set.is_empty() {
+        return pictures(&folder.join(set));
+    }
+    let mut all = pictures(folder);
+    all.extend(sets(folder).iter().flat_map(|s| pictures(&folder.join(&s.0))));
     all
 }
 
@@ -147,7 +169,8 @@ impl Shell {
     /// Looks for the pictures, and asks uwc which one shows: the answer is [`Self::wallpaper_is`].
     pub(super) fn ask_wallpaper(&mut self, step: Option<isize>) -> Result<(), String> {
         let folder = shots::folder(&self.config.wallpaper.folder);
-        self.wallpapers.files = pictures(&folder);
+        self.wallpapers.files = of_set(&folder, &self.config.wallpaper.set);
+        self.wallpapers.sets = sets(&folder);
         if step.is_some() && self.wallpapers.files.is_empty() {
             return Err(t!("there are no pictures in {}", folder.display()));
         }
@@ -163,7 +186,7 @@ impl Shell {
     /// Another one by chance, for every tag that has none of its own. Only for now: uwc's config stays as it is.
     pub(super) fn random_wallpaper(&mut self) -> Result<(), String> {
         let folder = shots::folder(&self.config.wallpaper.folder);
-        let all = pictures(&folder);
+        let all = of_set(&folder, &self.config.wallpaper.set);
         // (What shows now has had its turn.)
         let current = PathBuf::from(&self.wallpapers.current);
         if self.wallpapers.had.is_empty() && all.contains(&current) {
@@ -201,17 +224,35 @@ impl Shell {
     pub(super) fn wallpaper_by_chance(&mut self) {
         let on = self.config.wallpaper.every.is_none();
         let every = on.then(|| Duration::from_secs(10 * 60));
-        if let Err(e) = self.write_every(if on { "\"10m\"" } else { "\"never\"" }) {
+        if let Err(e) = self.write_own(&["wallpaper", "every"], Some(if on { "\"10m\"" } else { "\"never\"" })) {
             self.wallpaper_note(t!("{}. It is like this only for now", e));
         }
         self.config.wallpaper.every = every;
         self.dirty(Kind::List);
     }
 
-    fn write_every(&self, value: &str) -> Result<(), String> {
+    /// Only the pictures of this folder from now on, or (empty) all of them.
+    pub(super) fn wallpaper_set(&mut self, to: &str) {
+        let value = edit::quoted(to);
+        if let Err(e) = self.write_own(&["wallpaper", "set"], (!to.is_empty()).then_some(&value[..])) {
+            self.wallpaper_note(t!("{}. It is like this only for now", e));
+        }
+        self.config.wallpaper.set = to.into();
+        // (What comes by chance is one of these at once.)
+        self.wallpapers.due = None;
+        self.wallpapers.files = of_set(&shots::folder(&self.config.wallpaper.folder), to);
+        self.make_small();
+        self.dirty(Kind::List);
+    }
+
+    /// One setting in oblong's config; None: as it comes.
+    pub(super) fn write_own(&self, setting: &[&str], value: Option<&str>) -> Result<(), String> {
         let file = self.file.as_ref().ok_or(t!("oblong has no config file"))?;
         let was = crate::config::read_text(file)?.unwrap_or_default();
-        let new = edit::set(&was, &way(&["wallpaper", "every"]), value)?;
+        let new = match value {
+            Some(v) => edit::set(&was, &way(setting), v)?,
+            None => edit::unset(&was, &way(setting))?,
+        };
         let check = |f: &Path| {
             let text = crate::config::read_text(f)?.unwrap_or_default();
             Config::default().with(&text).map(drop)
@@ -391,6 +432,25 @@ mod tests {
             assert_eq!(round, all);
         }
         assert_eq!((any(&all[..1], &mut had, 5), any(&[], &mut had, 5)), (Some(&all[0]), None));
+    }
+
+    #[test]
+    fn folders_are_sets() {
+        let dir = std::env::temp_dir().join(format!("oblong-sets-{}", std::process::id()));
+        for name in ["b", "Nature", ".hidden", "empty"] {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        for name in ["top.png", "Nature/1.jpg", "Nature/2.jpg", "b/3.png", ".hidden/4.png", "empty/x.txt"] {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        assert_eq!(sets(&dir), [("b".to_string(), 1), ("Nature".into(), 2)]);
+        let names = |set: &str| {
+            let of = |p: &PathBuf| p.strip_prefix(&dir).unwrap().to_string_lossy().into_owned();
+            of_set(&dir, set).iter().map(of).collect::<Vec<_>>()
+        };
+        assert_eq!(names(""), ["top.png", "b/3.png", "Nature/1.jpg", "Nature/2.jpg"]);
+        assert_eq!((names("Nature").len(), names("gone").len()), (2, 0));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

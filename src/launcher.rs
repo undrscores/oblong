@@ -38,6 +38,8 @@ pub const OWN: [(&str, &str, &str); 21] = [
 const OURS: &str = "oblong:";
 /// Before uwc's command in the `id` of a window or a place on the canvas.
 const UWC: &str = "uwc:";
+/// Before the text in the `id` of one that was written down.
+const JOT: &str = "note:";
 
 /// What is typed is something by itself.
 #[derive(Clone, PartialEq, Debug)]
@@ -56,6 +58,11 @@ fn special(typed: &str) -> Option<Special> {
     }
     if let Ok(timer @ Request::Timer(Some(_))) = Request::parse(typed) {
         return Some(Special { text: typed.into(), about: t!("start it"), then: Then::Ask(timer) });
+    }
+    let note = |w: &str| ["note", t!("note")].contains(&w.to_lowercase().as_str());
+    if let Some((_, what)) = typed.split_once(' ').filter(|(w, _)| note(w)) {
+        let what = what.trim().to_string();
+        return Some(Special { text: what.clone(), about: t!("write it down"), then: Then::Jot(what) });
     }
     let text = crate::calc::answer(typed)?;
     Some(Special { then: Then::Copy(text.clone()), text, about: t!("copy it") })
@@ -82,6 +89,9 @@ pub enum Then {
     /// This command, in a shell.
     Run(String),
     Copy(String),
+    /// Write this down, or take it away again.
+    Jot(String),
+    Unjot(String),
     /// Of oblong itself.
     Ask(Request),
     /// A command for uwc.
@@ -115,6 +125,11 @@ pub fn places(s: &State, monitor: &str) -> Vec<App> {
     windows.chain(zones).chain(bookmarks).collect()
 }
 
+fn jot(text: String) -> App {
+    let keywords = format!("note {}", t!("note"));
+    App { id: format!("{JOT}{text}"), about: t!("note").into(), name: text, keywords, ..Default::default() }
+}
+
 fn row(c: &Config) -> f32 {
     (c.font_size * 2.0).round()
 }
@@ -125,8 +140,8 @@ pub fn size(c: &Config) -> (u32, u32) {
 }
 
 impl Launcher {
-    /// `canvas`: the windows and the places that can be gone to, from [`places`].
-    pub fn new(canvas: Vec<App>) -> Self {
+    /// `canvas`: the windows and the places that can be gone to, from [`places`]. `jots`: what was written down.
+    pub fn new(canvas: Vec<App>, jots: Vec<String>) -> Self {
         let own = OWN.iter().map(|(name, words, command)| App {
             id: format!("{OURS}{command}"),
             name: crate::words::get(name).to_string(),
@@ -134,7 +149,8 @@ impl Launcher {
             keywords: format!("{words} {name}"),
             ..Default::default()
         });
-        Self::with(apps::all().into_iter().chain(own).chain(canvas).collect(), Used::read())
+        let jots = jots.into_iter().rev().map(jot);
+        Self::with(apps::all().into_iter().chain(own).chain(canvas).chain(jots).collect(), Used::read())
     }
 
     fn with(apps: Vec<App>, used: Used) -> Self {
@@ -151,7 +167,7 @@ impl Launcher {
         };
         // (They are found, but not in the way of the applications.)
         if self.typed.trim().is_empty() {
-            self.found.retain(|i| ![OURS, UWC].iter().any(|p| self.apps[*i].id.starts_with(p)));
+            self.found.retain(|i| ![OURS, UWC, JOT].iter().any(|p| self.apps[*i].id.starts_with(p)));
         }
         (self.at, self.top) = (0, 0);
     }
@@ -197,6 +213,9 @@ impl Launcher {
         if let Some(command) = app.id.strip_prefix(UWC) {
             return Then::Uwc(command.into());
         }
+        if let Some(text) = app.id.strip_prefix(JOT) {
+            return Then::Copy(text.into());
+        }
         self.used.started(&app.id);
         match app.id.strip_prefix(OURS).map(Request::parse) {
             Some(Ok(r)) => Then::Ask(r),
@@ -204,11 +223,25 @@ impl Launcher {
         }
     }
 
+    /// What is chosen was written down: away with it.
+    fn unjot(&mut self) -> Then {
+        let id = self.app(self.at).map(|a| a.id.clone()).unwrap_or_default();
+        let Some(text) = id.strip_prefix(JOT) else { return Then::Stay };
+        if let Some(i) = self.apps.iter().position(|a| a.id == id) {
+            self.apps.remove(i);
+        }
+        let at = self.at;
+        self.search();
+        self.at = at.min(self.len().saturating_sub(1));
+        Then::Unjot(text.into())
+    }
+
     pub fn key(&mut self, e: &KeyEvent, held: Modifiers, lines: usize) -> Then {
         if let Some(k) = key(e.keysym, held, true) {
             match k {
                 Key::Close => return Then::Close,
                 Key::Choose => return self.start(),
+                Key::Remove => return self.unjot(),
                 Key::Up => self.go(self.at.saturating_sub(lines), lines),
                 Key::Down => self.go(self.at + lines, lines),
                 k => self.go(step(self.at, self.len(), k).unwrap_or(self.at), lines),
@@ -372,6 +405,20 @@ mod tests {
     }
 
     #[test]
+    fn what_was_written_down_is_found() {
+        let mut l = Launcher::with(vec![jot("buy milk".into()), jot("call home".into())], Used::default());
+        assert_eq!(l.names(9), Vec::<&str>::new());
+        press(&mut l, Keysym::a, "note", false);
+        assert_eq!(l.names(9).len(), 2, "all of them");
+        press(&mut l, Keysym::u, "\u{15}", true);
+        press(&mut l, Keysym::a, "milk", false);
+        assert_eq!(press(&mut l, Keysym::Return, "\r", false), Then::Copy("buy milk".into()));
+        assert_eq!(press(&mut l, Keysym::Delete, "\u{7f}", false), Then::Unjot("buy milk".into()));
+        assert_eq!((l.names(9).len(), l.apps.len()), (0, 1));
+        assert_eq!(press(&mut l, Keysym::Delete, "\u{7f}", false), Then::Stay, "nothing is chosen");
+    }
+
+    #[test]
     fn what_is_typed_can_be_something() {
         let mut l = Launcher::with(vec![App { name: "2+2 game".into(), ..Default::default() }], Used::default());
         let mut typed = |text: &str| {
@@ -383,6 +430,8 @@ mod tests {
         assert_eq!(typed("2+2"), (vec!["4".into(), "2+2 game".into()], Then::Copy("4".into())));
         assert_eq!(typed("> echo hi "), (vec!["echo hi".into()], Then::Run("echo hi".into())));
         assert_eq!(typed(">").1, Then::Stay);
+        assert_eq!(typed("note buy milk "), (vec!["buy milk".into()], Then::Jot("buy milk".into())));
+        assert_eq!(typed("notebook").1, Then::Stay);
         assert!(matches!(typed("timer 10m tea").1, Then::Ask(Request::Timer(Some(_)))));
         for (_, _, command) in OWN {
             assert!(Request::parse(command).is_ok(), "{command}");

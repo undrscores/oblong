@@ -297,7 +297,7 @@ impl Shell {
                 Ok(_) => return,
                 Err(e) => return drop(done.map(|d| d.send((None, Err(e))))),
             };
-            let saved = if c.save { save(&c.folder, &png).map(Some) } else { Ok(None) };
+            let saved = if c.save { save(&c.folder, t!("Screenshot"), "png", &png).map(Some) } else { Ok(None) };
             let _ = done.map(|d| d.send((c.copy.then_some(png), saved)));
         });
     }
@@ -324,7 +324,7 @@ impl Shell {
     }
 }
 
-/// `$PICTURES` is the folder for pictures, `$VIDEOS` that for films, `~` is home.
+/// `$PICTURES` is the folder for pictures, `$VIDEOS` that for films, `$DOCUMENTS` that for documents, `~` is home.
 pub(super) fn folder(name: &str) -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
     let named = |variable: &str, or: &str| {
@@ -337,6 +337,8 @@ pub(super) fn folder(name: &str) -> PathBuf {
         name.replace("$PICTURES", &named("XDG_PICTURES_DIR=", "Pictures"))
     } else if name.contains("$VIDEOS") {
         name.replace("$VIDEOS", &named("XDG_VIDEOS_DIR=", "Videos"))
+    } else if name.contains("$DOCUMENTS") {
+        name.replace("$DOCUMENTS", &named("XDG_DOCUMENTS_DIR=", "Documents"))
     } else {
         name.into()
     };
@@ -351,14 +353,14 @@ pub(super) fn free(folder: &std::path::Path, what: &str, end: &str) -> PathBuf {
     names.map(|n| folder.join(format!("{n}.{end}"))).find(|f| !f.exists()).expect("there is always a next one")
 }
 
-fn save(to: &str, png: &[u8]) -> Result<PathBuf, String> {
+pub(super) fn save(to: &str, what: &str, end: &str, data: &[u8]) -> Result<PathBuf, String> {
     let folder = folder(to);
     let wrong = |e: std::io::Error| format!("{}: {e}", folder.display());
     std::fs::create_dir_all(&folder).map_err(wrong)?;
-    let file = free(&folder, t!("Screenshot"), "png");
+    let file = free(&folder, what, end);
     // (Under its own name when it is all there: other programs watch this folder.)
     let part = file.with_extension("part");
-    std::fs::write(&part, png).and_then(|()| std::fs::rename(&part, &file)).map_err(wrong)?;
+    std::fs::write(&part, data).and_then(|()| std::fs::rename(&part, &file)).map_err(wrong)?;
     Ok(file)
 }
 
