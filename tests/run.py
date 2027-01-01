@@ -1136,6 +1136,43 @@ def lists():
     check("no NetworkManager: it says so", lambda: "NetworkManager" in oblong("network").stderr)
 
 
+def private():
+    """Who sees the screen does not see the notifications, unless that is wanted."""
+    def bus():
+        spawn(["dbus-daemon", "--session", "--nofork", "--print-address", f"--address=unix:path={DIR}/run/bus"], stdout=log)
+        env.update(DBUS_SESSION_BUS_ADDRESS=f"unix:path={DIR}/run/bus")
+        poll(lambda: os.path.exists(DIR + "/run/bus"))
+    start('notifications { timeout "2m"; urgent-timeout "5m"; }', before=bus)
+    # (uwc fades what comes: a picture would have half of it.)
+    uwc('rule { match namespace="oblong-*"; layer-ms 0; }')
+    poll(lambda: subprocess.run(["notify-send", "-u", "critical", "Secret"], env=env, capture_output=True, timeout=TIMEOUT).returncode == 0)
+    at, back = (W - 12 - 3, 28 + 10 + 4), (0x40, 0x60, 0x40)
+    check("it is on the screen", lambda: px(*at), BLACK)
+    folder = DIR + "/Pictures/Screenshots"
+    def in_picture(n):
+        oblong("screenshot", "screen")
+        def last():
+            try:
+                names = sorted(os.listdir(folder), key=lambda f: os.stat(f"{folder}/{f}").st_mtime_ns)
+                with Image.open(f"{folder}/{names[n - 1]}") as im:
+                    return im.convert("RGB").getpixel(at)
+            except (OSError, IndexError):
+                return None
+        return poll(last)
+    count = iter(range(1, 1000))
+    check("not in a picture", lambda: in_picture(next(count)), back)
+    check("still on the screen", lambda: px(*at), BLACK)
+    oblong("set", "notifications { private false; }")
+    check("in a picture when that is wanted", lambda: in_picture(next(count)), BLACK)
+    oblong("set", "notifications { private true; }")
+    check("and not again", lambda: in_picture(next(count)), back)
+    # uwc forgets such rules when it reads its config again.
+    rev = uwc("state")["config_rev"]
+    uwc("reload")
+    check("uwc has read its config again", lambda: uwc("state")["config_rev"] > rev)
+    check("nor after that", lambda: in_picture(next(count)), back)
+
+
 def shots():
     """Screenshots: of a part, a window and all of it; and with a monitor that is turned."""
     start('bar { show "hold-mod"; }')
@@ -2395,11 +2432,86 @@ def settings():
     stays("a file that is no text stays as it is", lambda: open(DIR + "/config/oblong/config.kdl", "rb").read(), broken)
     press("Escape", "Escape")
     check("closed", of, None)
-    # A config that is not ours to change.
-    os.chmod(DIR + "/config/oblong", 0o500)
-    if os.access(DIR + "/config/oblong", os.W_OK):
-        print("  (root can write everywhere: the read-only config is not tried)")
-    os.chmod(DIR + "/config/oblong", 0o700)
+
+
+def fixed():
+    """Configs that are not ours to change (Home Manager's): what is changed goes into files of our own, over them."""
+    def links():
+        # (As it is there: a link to a file in a directory that nobody writes in.)
+        os.makedirs(DIR + "/store")
+        for link, text in (("config/oblong/config.kdl", "bar { height 30; }\nwallpaper { every \"never\"; }\n"), ("uwc.kdl", open(DIR + "/uwc.kdl").read())):
+            to = "store/" + link.replace("/", "-")
+            write(to, text)
+            os.path.lexists(f"{DIR}/{link}") and os.remove(f"{DIR}/{link}")
+            os.symlink(f"{DIR}/{to}", f"{DIR}/{link}")
+        os.chmod(DIR + "/store", 0o500)
+        atexit.register(lambda d=DIR: os.path.exists(d + "/store") and os.chmod(d + "/store", 0o700))
+    start(None, links)
+    if os.access(DIR + "/store", os.W_OK):
+        return print("  (root can write everywhere: the read-only config is not tried)")
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
+    move(640, 5)
+    read = lambda name: open(f"{DIR}/{name}").read() if os.path.exists(f"{DIR}/{name}") else None
+    config, theirs = read("config/oblong/config.kdl"), read("uwc.kdl")
+    ours, for_uwc = (lambda: read("state/oblong/changes.kdl")), (lambda: read("state/oblong/uwc.kdl"))
+    of = lambda: next((w for w in uwc("state")["windows"] if w["app_id"] == "oblong-settings"), None)
+    height = lambda: panels("bar")[0]["height"]
+    def typed(text):
+        subprocess.run(["xdotool", "type", text], env=env, check=True)
+    def press(*names):
+        subprocess.run(["xdotool", "key", *names], env=env, check=True)
+    def open_():
+        spawn([OBLONG, "settings"])
+        check("the window has the keyboard", lambda: (w := of()) and w["focused"] and uwc("state")["keyboard_focus"] == {"window": w["id"]})
+    check("the bar is as the config says", height, 30)
+    open_()
+    typed("bar height")
+    press("Right")
+    check("a change is in our own file", ours, "bar {\n    height 31\n}\n")
+    check("and counts", height, 31)
+    press("Delete")
+    check("without it the config counts again", height, 30)
+    press("Delete")
+    check("as it comes, though the config says something else", height, 28)
+    press("ctrl+z")
+    check("undone", height, 30)
+    press("Right")
+    check("once more", height, 31)
+    # uwc's config does not include ours yet: the window says which line it needs.
+    press("ctrl+u")
+    typed("corner radius")
+    comes = uwc("get corner-radius")["value"]
+    press("Right")
+    check("a change of uwc is only for now", lambda: uwc("get corner-radius")["value"], comes + 1)
+    picture("fixed-uwc")
+    stays("and in no file", for_uwc, None)
+    press("Escape", "Escape")
+    check("closed", of, None)
+    # Somebody adds that line.
+    os.chmod(DIR + "/store", 0o700)
+    theirs += 'include "~/state/oblong/uwc.kdl" optional=true\n'
+    write("uwc.kdl", theirs)
+    os.chmod(DIR + "/store", 0o500)
+    check("uwc has read it", lambda: uwc("get corner-radius")["value"], comes)
+    open_()
+    typed("corner radius")
+    press("Right")
+    check("now it stays", for_uwc, f"options {{\n    corner-radius {comes + 1:g}\n}}\n")
+    check("and counts for uwc", lambda: uwc("get corner-radius")["value"], comes + 1)
+    press("ctrl+u")
+    typed("tile cycle")
+    press("Return")
+    check("every key goes to the window", lambda: uwc("state")["shortcuts_inhibited"])
+    press("super+shift+F7")
+    keys = lambda what: [b["keys"] for b in uwc("binds")["binds"] if b["what"] == what]
+    check("a key too", lambda: keys("tile cycle"), ["Super+Shift+F7"])
+    press("Escape", "Escape")
+    check("closed again", of, None)
+    check("nobody touched the configs", lambda: (read("config/oblong/config.kdl"), read("uwc.kdl")), (config, theirs))
+    check("doctor says where it is", lambda: "changes.kdl, over yours" in oblong("doctor").stdout)
+    # Started again it is still so, and a mistake in there does not take the rest away for good.
+    write("state/oblong/changes.kdl", "bar { height 33; }\n")
+    check("a change by hand counts at once", height, 33)
 
 
 def binds():
@@ -2496,7 +2608,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, lists, tools, shots, reading, reminders, rules, presets, clipboard, choose, lock, monitors, plugging, greet, greetfont, idle, power, again, config, language, wallpaper, extras, game, keys, replaced, settings, binds, scale]
+ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, private, lists, tools, shots, reading, reminders, rules, presets, clipboard, choose, lock, monitors, plugging, greet, greetfont, idle, power, again, config, language, wallpaper, extras, game, keys, replaced, settings, fixed, binds, scale]
 
 
 def one(name):

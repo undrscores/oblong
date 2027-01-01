@@ -8,13 +8,14 @@ mod look;
 mod model;
 mod window;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym, Modifiers};
 
 use crate::config::{self, rgba, Config, Rgba};
 use crate::edit::{self, Way};
+use crate::files::{self, Files};
 use crate::keys::{key, step, Key};
 use crate::uwc::{News, State, Uwc};
 use crate::words;
@@ -50,6 +51,14 @@ enum Catch {
     Sure(Bind, String),
 }
 
+/// A file, what was in it before it was changed, and whether it was.
+#[derive(Clone)]
+struct Did {
+    file: PathBuf,
+    was: String,
+    changed: bool,
+}
+
 struct Settings {
     config: Config,
     accent: Rgba,
@@ -83,8 +92,8 @@ struct Settings {
     /// Written: does uwc say so too?
     expect: Option<(Way, String)>,
     /// A monitor may show nothing now: how its config was, for when nobody says that it is right.
-    confirm: Option<(Instant, String)>,
-    undo: Vec<(App, String)>,
+    confirm: Option<(Instant, Did)>,
+    undo: Vec<(App, Did)>,
     quit: bool,
 }
 
@@ -137,17 +146,23 @@ impl Settings {
         }
     }
 
-    fn text(&self, app: App) -> String {
-        self.read(app).unwrap_or_default()
+    fn files(&self, app: App) -> Option<Files> {
+        let make = if app == App::Oblong { Files::oblong } else { Files::uwc };
+        self.file(app).map(|f| make(f))
     }
 
-    /// What is in a file, to change it: one that is there but cannot be read is not an empty one.
-    fn read(&self, app: App) -> Result<String, edit::Wrong> {
-        let Some(file) = self.file(app) else { return Ok(String::new()) };
-        match std::fs::read_to_string(file) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", file.display()).into()),
-            text => Ok(text.unwrap_or_default()),
-        }
+    /// Everything that is set there.
+    fn text(&self, app: App) -> String {
+        self.files(app).map_or(String::new(), |f| f.text())
+    }
+
+    fn main_text(&self, app: App) -> String {
+        self.file(app).and_then(|f| config::read_text(f).ok().flatten()).unwrap_or_default()
+    }
+
+    /// Whether `way` is set in the file itself, which our changes go over.
+    fn is_under(&self, app: App, way: &Way) -> bool {
+        edit::get(&self.main_text(app), way).is_some()
     }
 
     /// Everything as it is now.
@@ -155,7 +170,7 @@ impl Settings {
         let (own, uwc) = (self.text(App::Oblong), self.text(App::Uwc));
         // (With a mistake in it, oblong goes on with what was there before, and so does this.)
         let file = self.oblong_file.as_deref();
-        if let Ok(c) = config::under(file).and_then(|c| c.with(&own)) {
+        if let Ok(c) = config::read(file) {
             words::set(&c.language);
             self.config = c;
         }
@@ -521,10 +536,15 @@ impl Settings {
     fn give(&mut self, bind: &Bind, to: Option<&str>) {
         self.catch = None;
         let binds = self.binds.clone();
-        let change = |text: &str| binds.moved(text, bind, to);
-        self.note = match self.edit(App::Uwc, change) {
-            Ok(_) => {
-                self.keep_too(App::Uwc, change);
+        // (`binds` without `defaults=true` means: only these. Ours then has to say so as well.)
+        let only = binds::only_in(&self.main_text(App::Uwc));
+        let change = |text: &str| {
+            let new = binds.moved(text, bind, to)?;
+            Ok(if only { new.replace("binds defaults=true {", "binds {") } else { new })
+        };
+        self.note = match self.edit(App::Uwc, binds::any_in, change) {
+            Ok(did) => {
+                self.keep_too(&did.file, change);
                 None
             }
             Err(e) if e.read_only => {
@@ -563,13 +583,13 @@ impl Settings {
         let risky =
             way[0].name == "monitor" && way.last().is_some_and(|w| w.name != "vrr" && !w.name.starts_with("hdr"));
         let mut good = true;
-        match self.edit(app, set) {
-            Ok(was) => {
+        match self.edit(app, |t| edit::get(t, &way).is_some(), set) {
+            Ok(did) => {
                 if risky {
-                    let was = self.confirm.take().map_or(was, |c| c.1);
-                    self.confirm = Some((Instant::now() + KEEP, was));
+                    let did = self.confirm.take().map_or(did, |c| c.1);
+                    self.confirm = Some((Instant::now() + KEEP, did));
                 } else {
-                    self.keep_too(app, set);
+                    self.keep_too(&did.file, set);
                 }
                 self.expect = (app == App::Uwc).then_some((way, value));
             }
@@ -592,7 +612,10 @@ impl Settings {
             }
             _ => false,
         };
-        let text = if done {
+        let text = if app == App::Uwc {
+            // (With that line there is a file that we can change.)
+            t!("{}. To change it here and keep it, put this at its end once: {}", why, files::include())
+        } else if done {
             t!("{}. It is like this only for now; to keep it, put this there: {}", why, line)
         } else {
             t!("{}. To have it, put this there: {}", why, line)
@@ -600,34 +623,50 @@ impl Settings {
         self.note = Some((text, true));
     }
 
-    /// Changes a file. Returns what was in it.
-    fn edit(&mut self, app: App, how: impl Fn(&str) -> Result<String, String>) -> Result<String, edit::Wrong> {
-        let was = self.read(app)?;
+    /// Changes a file: ours if the config is not for us to change, or if that is where `set` finds it.
+    fn edit(
+        &mut self,
+        app: App,
+        set: impl Fn(&str) -> bool,
+        how: impl Fn(&str) -> Result<String, String>,
+    ) -> Result<Did, edit::Wrong> {
+        let files = self.files(app).ok_or("there is no place for a config")?;
+        self.edit_file(app, files.target(set), how)
+    }
+
+    fn edit_file(
+        &mut self,
+        app: App,
+        file: &Path,
+        how: impl Fn(&str) -> Result<String, String>,
+    ) -> Result<Did, edit::Wrong> {
+        // (One that is there but cannot be read is not an empty one.)
+        let was = config::read_text(file)?.unwrap_or_default();
         let new = how(&was)?;
-        self.write(app, &was, &new)?;
-        Ok(was)
+        let did = Did { file: file.into(), changed: new != was, was };
+        if did.changed {
+            self.write(app, file, &new)?;
+            self.undo.push((app, did.clone()));
+        }
+        Ok(did)
     }
 
     /// What has nothing to do with the picture stays if that goes back.
-    fn keep_too(&mut self, app: App, how: impl Fn(&str) -> Result<String, String>) {
-        if let Some((_, was)) = self.confirm.as_mut().filter(|_| app == App::Uwc) {
-            if let Ok(new) = how(was) {
-                *was = new;
+    fn keep_too(&mut self, file: &Path, how: impl Fn(&str) -> Result<String, String>) {
+        if let Some((_, did)) = self.confirm.as_mut().filter(|c| c.1.file == file) {
+            if let Ok(new) = how(&did.was) {
+                did.was = new;
             }
         }
     }
 
-    fn write(&mut self, app: App, was: &str, new: &str) -> Result<(), edit::Wrong> {
-        if was == new {
-            return Ok(());
-        }
-        let file = self.file(app).ok_or("there is no place for a config")?.clone();
-        let (checker, under) = (self.checker.clone(), config::under(self.oblong_file.as_deref()));
-        edit::write(&file, new, |file| match app {
-            App::Oblong => under?.with(new).map(|_| ()),
-            App::Uwc => check(&checker, file),
+    fn write(&mut self, app: App, file: &Path, new: &str) -> Result<(), edit::Wrong> {
+        let (checker, files) = (self.checker.clone(), self.files(app));
+        edit::write(file, new, |to| match (app, files) {
+            (App::Oblong, Some(files)) => files.check(file, new),
+            (App::Oblong, None) => Ok(()),
+            (App::Uwc, _) => check(&checker, to),
         })?;
-        self.undo.push((app, was.into()));
         if app == App::Uwc {
             // (It would notice by itself, but not at a time that is known here.)
             self.uwc.send("reload");
@@ -647,10 +686,10 @@ impl Settings {
         if let Kind::Key(bind) = &i.kind {
             let (bind, binds, name) = (bind.clone(), self.binds.clone(), i.name.clone());
             let change = |text: &str| binds.back(text, &bind);
-            self.note = Some(match self.edit(App::Uwc, change) {
-                Ok(was) if was == self.text(App::Uwc) => (t!("{}: this key is not in your config", name), false),
-                Ok(_) => {
-                    self.keep_too(App::Uwc, change);
+            self.note = Some(match self.edit(App::Uwc, binds::any_in, change) {
+                Ok(did) if !did.changed => (t!("{}: this key is not in your config", name), false),
+                Ok(did) => {
+                    self.keep_too(&did.file, change);
                     (t!("{} is as it comes", name), false)
                 }
                 Err(e) => (e.what, true),
@@ -659,14 +698,25 @@ impl Settings {
         }
         let (app, way, name, default) = (i.app, i.way.clone(), i.name.clone(), i.default.clone());
         let to = if default.is_empty() { String::new() } else { format!(": {}", i.show(&default)) };
-        let unset = |text: &str| edit::unset(text, &way);
-        match self.edit(app, unset) {
-            Ok(was) if was == self.text(app) => self.note = Some((t!("{} is not in your config", name), false)),
-            Ok(_) => {
+        let is_set = |t: &str| edit::get(t, &way).is_some();
+        // (What the config says cannot be taken out of it: then ours says what it is without.)
+        let files = self.files(app);
+        let ours = files.as_ref().is_some_and(|f| f.is_ours(f.target(is_set)));
+        let hidden = ours && self.is_under(app, &way) && !default.is_empty();
+        let back = files.as_ref().and_then(|f| f.changes.as_ref()).and_then(|f| config::read_text(f).ok().flatten());
+        let fixed = hidden && !back.is_some_and(|t| is_set(&t));
+        let unset = |text: &str| if fixed { edit::set(text, &way, &default) } else { edit::unset(text, &way) };
+        match self.edit(app, is_set, unset) {
+            Ok(did) if !did.changed => self.note = Some((t!("{} is not in your config", name), false)),
+            Ok(did) => {
                 if way[0].name != "monitor" {
-                    self.keep_too(app, unset);
+                    self.keep_too(&did.file, unset);
                 }
-                self.note = Some((t!("{} is as it comes", name) + &to, false));
+                self.note = if hidden && !fixed {
+                    Some((t!("{} is as your config says", name), false))
+                } else {
+                    Some((t!("{} is as it comes", name) + &to, false))
+                };
             }
             Err(e) if e.read_only => self.only_now(app, &way, &default, &e.what),
             Err(e) => self.note = Some((e.what, true)),
@@ -678,11 +728,11 @@ impl Settings {
     fn back(&mut self) {
         self.save();
         self.confirm = None;
-        let Some((app, text)) = self.undo.pop() else {
+        let Some((app, did)) = self.undo.pop() else {
             self.note = Some((t!("There is nothing to undo.").into(), false));
             return;
         };
-        match self.edit(app, |_| Ok(text.clone())) {
+        match self.edit_file(app, &did.file, |_| Ok(did.was.clone())) {
             Ok(_) => {
                 self.undo.pop();
                 self.note = Some((t!("Undone.").into(), false));
@@ -693,10 +743,10 @@ impl Settings {
     }
 
     fn confirmed(&mut self, right: bool) {
-        let Some((_, was)) = self.confirm.take() else { return };
+        let Some((_, did)) = self.confirm.take() else { return };
         self.note = None;
         if !right {
-            if let Err(e) = self.edit(App::Uwc, |_| Ok(was.clone())) {
+            if let Err(e) = self.edit_file(App::Uwc, &did.file, |_| Ok(did.was.clone())) {
                 self.note = Some((e.what, true));
             }
             self.refresh();
@@ -735,7 +785,7 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 /// What the uwc that runs says about a config. (If it cannot be asked: it will say so itself.)
-pub fn check(uwc: &PathBuf, file: &std::path::Path) -> Result<(), String> {
+pub fn check(uwc: &PathBuf, file: &Path) -> Result<(), String> {
     let Ok(out) = std::process::Command::new(uwc).arg("-t").arg("-c").arg(file).output() else { return Ok(()) };
     if out.status.success() {
         return Ok(());

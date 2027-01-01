@@ -3,19 +3,20 @@
 
 use super::*;
 use crate::edit;
+use crate::files::Files;
 use crate::rules;
 
 #[derive(Default)]
 pub struct Rules {
-    /// uwc's config, and what is in it.
-    file: Option<PathBuf>,
+    /// uwc's config, and what is in it and in what goes over it.
+    files: Option<Files>,
     pub text: String,
 }
 
 impl Rules {
     pub fn is(&mut self, file: Option<&PathBuf>) {
-        self.file = file.cloned();
-        self.text = file.and_then(|f| crate::config::read_text(f).ok().flatten()).unwrap_or_default();
+        self.files = file.map(|f| Files::uwc(f));
+        self.text = self.files.as_ref().map_or(String::new(), Files::text);
     }
 }
 
@@ -37,13 +38,17 @@ impl Shell {
     /// not for us to change. The error is for the list.
     pub(super) fn set_rule(&mut self, app: &str, name: &str, value: Option<&str>, or: &str) -> Result<(), String> {
         let new = rules::set(&self.rules.text, app, name, value)?;
-        let done = self.rules.file.as_ref().ok_or(t!("uwc has no config file").to_string()).and_then(|file| {
+        let done = self.rules.files.as_ref().ok_or(t!("uwc has no config file").to_string()).and_then(|files| {
+            let has = |text: &str| rules::get(text, app, name).is_some();
+            let file = files.target(has);
             // (Somebody may have changed it since it was read.)
             let was = crate::config::read_text(file)?.unwrap_or_default();
-            let new = rules::set(&was, app, name, value)?;
+            // (Taken out of ours, what the other one says would count again.)
+            let under = files.is_ours(file) && has(&crate::config::read_text(&files.main)?.unwrap_or_default());
+            let new = rules::set(&was, app, name, value.or(Some(or).filter(|o| under && !o.is_empty())))?;
             let checker = crate::uwc::program_of(&self.uwc);
             edit::write(file, &new, |f| crate::settings::check(&checker, f)).map_err(|w| w.what)?;
-            Ok(new)
+            Ok(files.text())
         });
         match done {
             Ok(now) => {

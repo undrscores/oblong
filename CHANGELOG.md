@@ -18,7 +18,8 @@ OLED monitors, and everything in one file.
   notes, emoji and commands, and a list of all keys that you can search.
 - **Presets**: which windows are open and where, saved under a name and brought back.
 - **Rules for a program** from a list: its tag, floating, on top, without editing uwc's config.
-- **Notifications** with a list of the missed ones, do not disturb, and muting single programs.
+- **Notifications** with a list of the missed ones, do not disturb, and muting single programs; who sees your shared
+  screen does not see them.
 - **A lock screen**, a login screen for greetd, and dimming, locking and turning the screen off without use.
 - **Controls**: volume per program, microphone, brightness (the monitor's own), HDR, night light, networks, Bluetooth,
   power profiles, what plays.
@@ -47,8 +48,8 @@ It is one program with a font of your system and few dependencies: no dot files 
 - **Presets** do not choose the monitor that a window opens on.
 - **Dutch, German, French and Spanish** are there besides English, but nobody who grew up with them has read them yet.
   What options are called and what they do is in English, as in the file, and so is what uwc says itself.
-- **The settings window** cannot write files that something else makes (Home Manager), and has no window
-  rules, mouse buttons or bar items of your own: those are in the files.
+- **The settings window** has no window rules, mouse buttons or bar items of your own: those are in the files. Where
+  something else makes uwc's config (Home Manager), that needs one line at its end before changes of it can be kept.
 - **The config may change** before 1.0.
 
 ### If it fails

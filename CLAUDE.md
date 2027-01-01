@@ -33,7 +33,7 @@ rectangles, kind to OLED monitors, everything configurable, other programs are l
   `presets.rs` and `shell/presets.rs` windows that are saved and brought back; `rules.rs` and `shell/rules.rs` rules for a program in uwc's config;
   `ocr.rs` the text in a picture; `stats.rs` processor, memory and video card (in threads); `shell/wallpaper.rs` the wallpapers;
   `looks.rs` the font that is written down for the login screen;
-  `uwc.rs` uwc's socket; `ipc.rs` ours; `config.rs` the config; `kdl.rs` is uwc's parser; `words.rs` other languages; `wayland.rs` the handlers.
+  `files.rs` which file a change goes into (ours, where the config is not for us to change); `uwc.rs` uwc's socket; `ipc.rs` ours; `config.rs` the config; `kdl.rs` is uwc's parser; `words.rs` other languages; `wayland.rs` the handlers.
 - Text for the screen goes through `t!("...")`, and into every file in `lang/` (a test says which are missing or left
   over). Not translated: the config, commands, errors on stderr, `oblong doctor`.
 - `settings/` is the settings window (its own process): `model.rs` what is in it, `binds.rs` the keys of uwc, `look.rs`

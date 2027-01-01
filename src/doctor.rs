@@ -97,17 +97,35 @@ fn check_config(r: &mut Report, file: Option<&Path>) -> Config {
         Some((f, Ok(text))) => match under.with(&text) {
             Ok(c) => {
                 r.say(Is::Good, "config", &f.display().to_string());
-                return c;
+                return with_changes(r, c, f);
             }
             Err(e) => r.say(Is::Bad, "config", &format!("{}: {e}", f.display())),
         },
         Some((f, Err(e))) if e.kind() != std::io::ErrorKind::NotFound => {
             r.say(Is::Bad, "config", &format!("{}: {e}", f.display()));
         }
-        Some((f, _)) => r.say(Is::Good, "config", &format!("none, which is fine: it would be {}", f.display())),
+        Some((f, _)) => {
+            r.say(Is::Good, "config", &format!("none, which is fine: it would be {}", f.display()));
+            return with_changes(r, under, f);
+        }
         None => r.say(Is::Less, "config", "HOME is not set, so it cannot be found"),
     }
     under
+}
+
+/// What oblong changed itself, where the config is not for it to change.
+fn with_changes(r: &mut Report, c: Config, file: &Path) -> Config {
+    let Some(f) = crate::files::changes(file).filter(|f| f.exists()) else { return c };
+    match crate::config::over(&c, &f) {
+        Ok(c) => {
+            r.say(Is::Good, "config", &format!("{}, over yours", f.display()));
+            c
+        }
+        Err(e) => {
+            r.say(Is::Bad, "config", &format!("{}: {e}", f.display()));
+            c
+        }
+    }
 }
 
 fn check_uwc(r: &mut Report) -> Vec<crate::uwc::Monitor> {
