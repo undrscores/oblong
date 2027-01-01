@@ -13,7 +13,7 @@ use crate::uwc::State;
 use crate::{presets, symbols, words};
 
 /// Commands of oblong that can be found too: what they are called, other words for it, and the command.
-pub const OWN: [(&str, &str, &str); 24] = [
+pub const OWN: [(&str, &str, &str); 25] = [
     ("Lock the screen", "", "lock"),
     ("Power menu", "shut down restart reboot log out off", "power"),
     ("Volume, brightness and more", "controls sound speakers microphone", "controls"),
@@ -36,6 +36,7 @@ pub const OWN: [(&str, &str, &str); 24] = [
     ("Calendar", "month week date", "calendar"),
     ("Map of the canvas", "overview windows", "canvas"),
     ("Rules for a program", "window always tag float open", "rules"),
+    ("Programs that run", "task manager kill end stop process cpu memory busy", "tasks"),
     ("Presets", "saved windows layout session canvas", "presets"),
     ("Wallpaper", "background picture image", "wallpaper"),
 ];

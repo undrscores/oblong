@@ -13,7 +13,7 @@ OLED monitors, and everything in one file.
 - **The wallpaper** of uwc from a list of your pictures, for every tag or for one, or by chance every so often,
   each tag out of a folder of its own if you like.
 - **A game mode**, by itself while a game fills the screen.
-- **The computer** in the bar: processor, memory, how warm the video card is.
+- **The computer** in the bar: processor, memory, how warm the video card is; and a list of what runs, to end a program.
 - **A launcher** for programs, windows, places on the canvas, sums, units, timers, reminders,
   notes, emoji and commands, and a list of all keys that you can search.
 - **Presets**: which windows are open and where, with the places on the canvas, saved under a name and brought back.

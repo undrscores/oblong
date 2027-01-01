@@ -251,7 +251,11 @@ impl Facts<'_> {
                 let panel = Some(Action::Oblong(Request::Controls));
                 (text, [panel, volume(Change::Mute(None)), volume(Change::By(step)), volume(Change::By(-step))])
             }
-            _ => (self.custom.get(name).cloned().unwrap_or_default(), [None, None, None, None]),
+            _ => {
+                let own = crate::stats::ITEMS.contains(&name) && item.run.is_none();
+                let list = own.then_some(Action::Oblong(Request::Tasks { by_memory: name == "memory" }));
+                (self.custom.get(name).cloned().unwrap_or_default(), [list, None, None, None])
+            }
         };
         if text.is_empty() {
             return Vec::new();

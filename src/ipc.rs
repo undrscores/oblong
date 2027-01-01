@@ -13,7 +13,7 @@ use crate::reminders::Reminder;
 use crate::shell::Of;
 
 /// Every command, for `--help`.
-pub const COMMANDS: [(&str, &str); 43] = [
+pub const COMMANDS: [(&str, &str); 44] = [
     ("bar [show|hide]", "have the bar on the screen always, or not (without a word: the other of the two)"),
     ("launcher", "start an application, or put the launcher away"),
     ("controls", "volume, speakers, microphone, brightness, HDR and night light, or put them away"),
@@ -50,6 +50,7 @@ pub const COMMANDS: [(&str, &str); 43] = [
     ("keys", "what every key does: type to search"),
     ("wallpaper [next|previous|random]", "the pictures of your wallpaper folder; or another one at once"),
     ("rules", "a program of a window that is open: on which tag it opens, whether it floats and so on, from now on"),
+    ("tasks [memory]", "the programs that run, those first that take most of the processor or of the memory, to end one"),
     ("presets", "the list of what was saved with `preset save`, to bring one back"),
     ("preset [NAME]", "bring back the windows, zones, bookmarks and view that were saved under this name; alone it prints the presets"),
     ("preset save NAME", "remember which windows are open and where, and the places on the canvas"),
@@ -138,6 +139,9 @@ pub enum Request {
     ReadText,
     Rules,
     Presets,
+    Tasks {
+        by_memory: bool,
+    },
     Preset(presets::Do),
     /// Of a part that is chosen first; None: end it, or of the monitor.
     Record(Option<Of>),
@@ -192,6 +196,7 @@ impl Request {
             ("wallpaper", _) => return Err("`wallpaper` takes next, previous, random or nothing".into()),
             ("screenshot", "text") => Self::ReadText,
             ("rules", "") => Self::Rules,
+            ("tasks", "" | "memory") => Self::Tasks { by_memory: rest.trim() == "memory" },
             ("presets", "") => Self::Presets,
             ("preset", "") => Self::Preset(presets::Do::List),
             ("preset", words) => {

@@ -52,6 +52,7 @@ mod shot;
 mod sound;
 mod stats;
 mod symbols;
+mod tasks;
 mod tray;
 mod uwc;
 mod watch;

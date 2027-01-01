@@ -80,6 +80,7 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     shell.clips.load(crate::apps::dir("XDG_STATE_HOME", ".local/state").map(|d| d.join("oblong/pinned")));
     shell.clips.arrived = Some(hear(&handle, Shell::copied)?);
     shell.wallpapers.arrived = Some(hear(&handle, Shell::small_wallpaper)?);
+    shell.lists.tasks.to = Some(hear(&handle, Shell::tasks_are)?);
     shell.shots.manager = globals.bind(&qh, 1..=2, ()).ok();
     shell.shots.done = Some(hear(&handle, Shell::shot_done)?);
     shell.shots.read = Some(hear(&handle, Shell::text_read)?);

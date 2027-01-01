@@ -2470,6 +2470,68 @@ def settings():
     check("closed", of, None)
 
 
+def tasks():
+    """What runs, and ending it."""
+    def files():
+        write("stubborn.py", "import signal, time\nsignal.signal(signal.SIGTERM, lambda *a: None)\nx = bytearray(200 << 20)\nprint('on', flush=True)\nwhile True: time.sleep(60)\n")
+        shutil.copy(shutil.which("sleep"), DIR + "/busybee")
+    start("", before=files)
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
+    press = lambda *names: subprocess.run(["xdotool", "key", *names], env=env, check=True)
+    typed = lambda text: subprocess.run(["xdotool", "type", text], env=env, check=True)
+    state = lambda: json.loads(oblong("state").stdout)["list"] or {"rows": [], "title": None}
+    rows = lambda: {r["text"]: r["right"].replace("\u2007", " ").split() for r in state()["rows"]}
+    first, second = spawn([DIR + "/busybee", "600"]), spawn([DIR + "/busybee", "601"])
+    hog = spawn([sys.executable, DIR + "/stubborn.py"], stdout=subprocess.PIPE)
+    hog.stdout.readline()
+    check("there is something to click", lambda: any(t.startswith("cpu") for t in bar()))
+    click(cell("cpu"), 10)
+    check("a click on the processor in the bar: what runs", lambda: (state()["title"], any(r.split(" (")[0] == "uwc" for r in rows())), ("Programs, by processor", True))
+    check("two of one program are one", lambda: "busybee (2)" in rows())
+    check("with how much memory it has", lambda: 195 <= int(rows()["stubborn.py"][1].rstrip("M")) <= 260)
+    check("it has the keyboard", lambda: "oblong-list" in str(uwc("state")["keyboard_focus"]))
+    press("Right")
+    size_ = lambda t: float(t[:-1]) * (1024 if t[-1] == "G" else 1)
+    check("by memory", lambda: (s := [size_(r["right"].replace("\u2007", " ").split()[1]) for r in state()["rows"]]) == sorted(s, reverse=True) and len(s) > 3)
+    picture("tasks")
+    typed("busyb")
+    check("typed: only that", lambda: list(rows()), ["busybee (2)"])
+    press("Delete")
+    check("it is asked first", lambda: "Once more" in state()["note"])
+    picture("tasks-sure")
+    stays("and nothing has happened", lambda: (first.poll(), second.poll()), (None, None))
+    press("BackSpace"), press("Delete")
+    check("another key in between: asked again", lambda: "Once more" in state()["note"])
+    stays("still there", lambda: (first.poll(), second.poll()), (None, None), 0.3)
+    press("Delete")
+    check("ended, both of them", lambda: (first.poll(), second.poll()), (-15, -15))
+    check("and gone from the list", lambda: list(rows()), [])
+    press("ctrl+u"), typed("stubborn")
+    check("the other one", lambda: list(rows()), ["stubborn.py"])
+    press("Delete"), press("Delete")
+    check("asked to stop", lambda: "Shift+Delete" in state()["note"])
+    stays("but it does not", hog.poll, None)
+    press("shift+Delete")
+    stays("not without asking either", hog.poll, None, 0.3)
+    press("shift+Delete")
+    check("then it is not asked", hog.poll, -9)
+    press("ctrl+u"), typed("uwc"), press("Home")
+    # (There are more of it while other sections run.)
+    check("uwc itself", lambda: any(r.split(" (")[0] == "uwc" for r in rows()))
+    press("Delete")
+    check("that is another question", lambda: "session may need uwc" in state()["note"])
+    press("Escape")
+    check("away", panels, [p for p in panels() if p["panel"] == "bar"])
+    one = window("One", 100, 120, 300, 200)
+    window("Two", 600, 120, 300, 200)
+    oblong("tasks", "memory")
+    check("from the command, by memory", lambda: state()["title"], "Programs, by memory")
+    oblong("tasks")
+    check("again in the other order", lambda: state()["title"], "Programs, by processor")
+    oblong("tasks")
+    check("and away", lambda: state()["title"], None)
+
+
 def fixed():
     """Configs that are not ours to change (Home Manager's): what is changed goes into files of our own, over them."""
     def links():
@@ -2644,7 +2706,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, private, lists, tools, shots, reading, reminders, rules, presets, clipboard, choose, lock, monitors, plugging, greet, greetfont, idle, power, again, config, language, wallpaper, extras, game, keys, replaced, settings, fixed, binds, scale]
+ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, private, lists, tools, shots, reading, reminders, rules, presets, clipboard, choose, lock, monitors, plugging, greet, greetfont, idle, power, again, config, language, wallpaper, extras, game, tasks, keys, replaced, settings, fixed, binds, scale]
 
 
 def one(name):
