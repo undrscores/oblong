@@ -532,7 +532,8 @@ impl Shell {
         match e {
             network::Event::State(s) => {
                 self.lists.net = s;
-                if self.lists.net.is_none() && self.lists.open.as_ref().is_some_and(|l| l.what == What::Network) {
+                let ours = |l: &Listing| matches!(l.what, What::Network | What::Account(_));
+                if self.lists.net.is_none() && self.lists.open.as_ref().is_some_and(ours) {
                     self.close_list();
                 }
                 if let Some(l) = self.lists.open.as_mut().filter(|l| l.what == What::Network && l.typing.is_none()) {
@@ -954,7 +955,9 @@ impl Shell {
     /// NetworkManager and BlueZ look for what is there only while somebody wants to see it.
     fn look_around(&mut self) {
         let open = |w: &What| self.lists.open.as_ref().is_some_and(|l| l.what == *w);
-        let now = (open(&What::Network), open(&What::Bluetooth));
+        // (Also while one of them is told an account: it goes back to the list.)
+        let account = self.lists.open.as_ref().is_some_and(|l| matches!(l.what, What::Account(_)));
+        let now = (open(&What::Network) || account, open(&What::Bluetooth));
         let was = std::mem::replace(&mut self.lists.looking, now);
         if let Some(n) = self.lists.network.as_ref().filter(|_| was.0 != now.0) {
             n.ask(network::Do::Look(now.0));
