@@ -42,7 +42,7 @@ It is one program with a font of your system and few dependencies: no dot files 
   all processes of the lock screen are killed at once the screen stays blank: log in on Ctrl+Alt+F3, where `loginctl
   terminate-session` ends the session, with everything in it.
 - **It never makes the computer sleep**, on purpose.
-- **Networks** that want more than a password have to be set up with `nmtui` once.
+- **Networks** that want a certificate of your own have to be set up with `nmtui` once.
 - **Brightness of a monitor** needs DDC/CI, which some monitors have off; in HDR mode it is how bright white is.
 - **Films** need wf-recorder or gpu-screen-recorder, and the text in a screenshot needs tesseract.
 - **Presets** do not choose the monitor that a window opens on.

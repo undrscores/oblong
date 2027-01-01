@@ -7,13 +7,25 @@ testers.runNixOSTest {
 
   nodes.machine =
     { lib, pkgs, ... }:
+    let
+      # Of a school: who signs, and the server that has the names and passwords.
+      school = pkgs.runCommand "school" { nativeBuildInputs = [ pkgs.openssl ]; } ''
+        mkdir $out && cd $out
+        openssl req -x509 -newkey rsa:2048 -nodes -days 36500 -keyout ca.key -out ca.pem -subj "/CN=School CA"
+        openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj "/CN=radius.school.example"
+        echo "subjectAltName=DNS:radius.school.example" > names
+        openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 36500 -extfile names -out server.pem
+        echo '"ann@school.example" PEAP' > users
+        echo '"ann@school.example" MSCHAPV2 "correct horse" [2]' >> users
+      '';
+    in
     {
       imports = modules ++ [ ./machine.nix ];
       boot.kernelModules = [
         "mac80211_hwsim"
         "hci_vhci"
       ];
-      boot.extraModprobeConfig = "options mac80211_hwsim radios=3";
+      boot.extraModprobeConfig = "options mac80211_hwsim radios=4";
       networking = {
         firewall.enable = false;
         # (nixpkgs turns it off in virtual machines, as if there never were radios.)
@@ -24,6 +36,7 @@ testers.runNixOSTest {
             "eth*"
             "wlan1"
             "wlan2"
+            "wlan3"
           ];
         };
         interfaces.wlan1.ipv4.addresses = [
@@ -52,6 +65,22 @@ testers.runNixOSTest {
           };
         };
       };
+      services.hostapd.radios.wlan3.networks.wlan3 = {
+        ssid = "School";
+        authentication.mode = "none";
+        settings = {
+          wpa = 2;
+          wpa_key_mgmt = "WPA-EAP";
+          rsn_pairwise = "CCMP";
+          ieee8021x = true;
+          eap_server = true;
+          eap_user_file = "${school}/users";
+          ca_cert = "${school}/ca.pem";
+          server_cert = "${school}/server.pem";
+          private_key = "${school}/server.key";
+        };
+      };
+      security.pki.certificateFiles = [ "${school}/ca.pem" ];
       services.dnsmasq = {
         enable = true;
         settings = {
@@ -165,6 +194,32 @@ testers.runNixOSTest {
     choose("Home")
     machine.send_key("delete")
     row("Home", '(.right | test("known") | not)')
+    # A school: a name too, and its server has to be the right one.
+    choose("School")
+    machine.send_key("ret")
+    oblong('.list.title == "School"')
+    answer("ann@school.example")
+    oblong('.list.rows | any(.right == "ann@school.example")')
+    answer("correct horse")
+    choose("Name of the server")
+    machine.send_key("ret")
+    oblong(".list.letters == 14")
+    machine.send_key("ctrl-u")
+    answer("other.example")
+    choose("Connect")
+    machine.send_key("ret")
+    wrong = "School: it did not connect: are the name, the password and its server right?"
+    oblong(f'.list.title == "School" and .list.note == "{wrong}"', 120)
+    machine.screenshot("school")
+    choose("Name of the server")
+    machine.send_key("ret")
+    oblong(".list.letters == 13")
+    machine.send_key("ctrl-u")
+    answer("school.example")
+    choose("Connect")
+    machine.send_key("ret")
+    oblong('.list.note == "School: it lets you in, but gives no address"', 120)
+    machine.succeed("nmcli -g 802-1x.identity connection show School | grep ann@school.example")
     choose("Wi-Fi")
     machine.send_key("ret")
     row("Wi-Fi", ".on == false")
