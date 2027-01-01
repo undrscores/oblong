@@ -27,11 +27,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1798759050,
-        "narHash": "sha256-ISHHl9LYTOSr7K1G9Ki49l0ci46lPGURGLsO4XnQ6QA=",
+        "lastModified": 1798762926,
+        "narHash": "sha256-tikMO4/wfJDq2udbnuFOLUjFZ9liE29CEyrt2m0iHUI=",
         "owner": "undrscores",
         "repo": "uwc",
-        "rev": "0066fd9d2e1831eb8a10f1c027ff0625ec1dc702",
+        "rev": "c2a60ac60018b26406cccce63580ec8c1f9f9457",
         "type": "github"
       },
       "original": {
