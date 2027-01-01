@@ -67,7 +67,7 @@ const MESSAGE: Duration = Duration::from_secs(12);
 /// The bar's contents move by one step in this time (`shift`).
 const STEP: u64 = 120;
 /// For uwc: what stands for the screen while a part of it is chosen has to be there at once, and to be gone at once.
-const FROZEN: &str = r#"rule { match namespace="oblong-shot"; layer-ms 0 }"#;
+const FROZEN: &str = r#"rule { match namespace="oblong-screenshot"; layer-ms 0 }"#;
 /// One step of a wheel. A touchpad sends many small ones.
 const NOTCH: f64 = 15.0;
 
@@ -1266,6 +1266,11 @@ fn steps(left: &mut f64, by: f64) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rule_is_for_the_screen_that_stands_still() {
+        assert!(FROZEN.contains(&format!("namespace=\"{}\"", Kind::Shot.name())));
+    }
 
     #[test]
     fn a_touchpad_scrolls_in_steps() {
