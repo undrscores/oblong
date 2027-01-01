@@ -110,27 +110,32 @@ pub fn write(file: &Path, all: &[Reminder]) {
 mod tests {
     use super::*;
 
+    /// (Not by its name: where Nix builds there is no list of time zones.)
+    fn utc(at: &str) -> Zoned {
+        at.parse::<civil::DateTime>().unwrap().to_zoned(jiff::tz::TimeZone::UTC).unwrap()
+    }
+
     /// A Thursday.
     fn now() -> Zoned {
-        "2026-12-31T14:30:00[UTC]".parse().unwrap()
+        utc("2026-12-31T14:30:00")
     }
 
     #[test]
     fn times_and_days() {
         for (typed, when, text) in [
-            ("15:00 call mom", "2026-12-31T15:00:00[UTC]", "call mom"),
-            ("9:00 bins", "2027-01-01T09:00:00[UTC]", "bins"),
-            ("tomorrow 9:00 bins", "2027-01-01T09:00:00[UTC]", "bins"),
-            ("9:00 tomorrow bins", "2027-01-01T09:00:00[UTC]", "bins"),
-            ("fri 8:15", "2027-01-01T08:15:00[UTC]", ""),
-            ("Thursday 15:00 now", "2026-12-31T15:00:00[UTC]", "now"),
-            ("thu 9:00 next", "2027-01-07T09:00:00[UTC]", "next"),
-            ("2027-02-28 12:00 tax return", "2027-02-28T12:00:00[UTC]", "tax return"),
-            ("20m tea", "2026-12-31T14:50:00[UTC]", "tea"),
+            ("15:00 call mom", "2026-12-31T15:00:00", "call mom"),
+            ("9:00 bins", "2027-01-01T09:00:00", "bins"),
+            ("tomorrow 9:00 bins", "2027-01-01T09:00:00", "bins"),
+            ("9:00 tomorrow bins", "2027-01-01T09:00:00", "bins"),
+            ("fri 8:15", "2027-01-01T08:15:00", ""),
+            ("Thursday 15:00 now", "2026-12-31T15:00:00", "now"),
+            ("thu 9:00 next", "2027-01-07T09:00:00", "next"),
+            ("2027-02-28 12:00 tax return", "2027-02-28T12:00:00", "tax return"),
+            ("20m tea", "2026-12-31T14:50:00", "tea"),
         ] {
             let r = parse(typed, &now()).unwrap_or_else(|| panic!("{typed}"));
             let at = jiff::Timestamp::from_millisecond(r.at).unwrap().to_zoned(jiff::tz::TimeZone::UTC);
-            assert_eq!((at, r.text.as_str()), (when.parse().unwrap(), text), "{typed}");
+            assert_eq!((at, r.text.as_str()), (utc(when), text), "{typed}");
         }
         for typed in [
             "",
