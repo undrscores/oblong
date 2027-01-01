@@ -471,7 +471,7 @@ impl Shell {
             Request::Wallpaper(None) => self.toggle_wallpapers(&self.state.selmon.clone())?,
             Request::Wallpaper(Some(0)) => self.random_wallpaper()?,
             Request::Wallpaper(step) => self.ask_wallpaper(step)?,
-            Request::Screenshot(of, after) => self.shoot_in(of, after)?,
+            Request::Screenshot(of, edit, after) => self.shoot_in(of, edit, after)?,
             Request::Color => self.shoot(Of::Part, shots::For::Color)?,
             Request::Record(None) if self.recording() => self.stop_recording(),
             Request::Record(Some(_)) if self.recording() => return Err("it records already".into()),
@@ -710,6 +710,7 @@ impl Shell {
                     | Kind::List
                     | Kind::Outside
             ) && !(at.kind == Kind::Bar && same)
+                && !(at.kind == Kind::Shot && self.shot_rests())
             {
                 if let Some(p) = self.panels.iter_mut().find(|p| p.kind == at.kind && p.output == at.output) {
                     p.dirty = true;
@@ -744,6 +745,7 @@ impl Shell {
                 Kind::Power => self.power_moved(p),
                 Kind::List => self.list_moved(p),
                 Kind::Canvas => self.map_moved(p),
+                Kind::Shot => self.shot_moved(p),
                 _ => (),
             }
         }
@@ -846,7 +848,7 @@ impl Shell {
         }
         let (pressed, k) = (e.keysym, key(e.keysym, self.modifiers, false));
         if self.shot_open() {
-            return k.map_or((), |k| self.shot_key(k));
+            return self.shot_key(e, k);
         }
         if let Some(s) = &mut self.search {
             s.used = Instant::now();

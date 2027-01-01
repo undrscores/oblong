@@ -195,6 +195,38 @@ impl<'a> Paper<'a> {
         self.fill(Rect::new(r.x + r.w - w, r.y + w, w, r.h - 2.0 * w), c);
     }
 
+    /// For what is drawn on a screenshot; the shell itself has only rectangles.
+    pub fn arrow(&mut self, from: (f32, f32), to: (f32, f32), width: f32, c: Rgba) {
+        let s = self.scale;
+        let (x, y, long) = (to.0 - from.0, to.1 - from.1, (to.0 - from.0).hypot(to.1 - from.1));
+        if long <= 0.0 {
+            return;
+        }
+        let (ux, uy, half) = (x / long, y / long, width.max(1.0) * s / 2.0);
+        // (A short one is no more than its point.)
+        let head = (half * 7.0).min(long * s);
+        let (wide, long) = (head * 0.55, long * s);
+        let edge = head.hypot(wide);
+        let range = |a: f32, b: f32, max: i32| {
+            let at = |v: f32| (v as i32).clamp(0, max);
+            at((a.min(b) * s - wide - half - 1.0).floor())..at((a.max(b) * s + wide + half + 2.0).ceil())
+        };
+        for py in range(from.1, to.1, self.size.1) {
+            for px in range(from.0, to.0, self.size.0) {
+                let (dx, dy) = (px as f32 + 0.5 - from.0 * s, py as f32 + 0.5 - from.1 * s);
+                // Along it, and beside it.
+                let (along, beside) = (dx * ux + dy * uy, (dy * ux - dx * uy).abs());
+                let shaft = (beside - half).max(-along).max(along - (long - head));
+                let point = (((along - long) * wide + beside * head) / edge).max(long - head - along);
+                let covers = (0.5 - shaft.min(point)).clamp(0.0, 1.0);
+                if covers > 0.0 {
+                    let i = (py * self.size.0 + px) as usize * 4;
+                    over(&mut self.px[i..i + 4], c, (covers * 255.0) as u32);
+                }
+            }
+        }
+    }
+
     /// This part of a picture that is laid over all of the paper.
     pub fn cover(&mut self, p: &Picture, part: Rect) {
         self.image(p, Rect::new(0.0, 0.0, self.size.0 as f32 / self.scale, self.size.1 as f32 / self.scale), part);

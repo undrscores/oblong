@@ -7,6 +7,7 @@ use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_frame_v1::{se
 use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1;
 
 use super::*;
+use crate::marks::{self, Marks};
 use crate::shot::{self, Choice, Picture};
 
 /// What a picture is wanted of.
@@ -28,10 +29,14 @@ pub enum For {
     Text,
     /// Not a part: what color one point of it has.
     Color,
+    /// To draw on it first.
+    Edit,
 }
 
 /// How long the choice stays without use: it covers everything.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// And a picture that is drawn on.
+const EDITING: Duration = Duration::from_secs(600);
 
 /// A picture that uwc is making.
 struct Frame {
@@ -58,6 +63,14 @@ struct Choosing {
     pool: SlotPool,
 }
 
+/// Where one is drawn on.
+struct Editing {
+    of: Taken,
+    marks: Marks,
+    used: Instant,
+    pool: SlotPool,
+}
+
 #[derive(Default)]
 pub struct Shots {
     pub manager: Option<ZwlrScreencopyManagerV1>,
@@ -66,11 +79,12 @@ pub struct Shots {
     pub read: Option<Sender<Result<String, String>>>,
     of: Option<(Of, For)>,
     /// To be made then.
-    due: Option<(Instant, Of)>,
+    due: Option<(Instant, Of, For)>,
     waits: usize,
     frames: Vec<Frame>,
     got: Vec<(String, Picture)>,
     open: Option<Choosing>,
+    editing: Option<Editing>,
 }
 
 /// The picture, as it is copied, and where it is, if it is saved. Or what went wrong.
@@ -78,27 +92,29 @@ pub type Done = (Option<Vec<u8>>, Result<Option<PathBuf>, String>);
 
 impl Shell {
     /// Now, or after a while: to open a menu first.
-    pub(super) fn shoot_in(&mut self, of: Of, after: Duration) -> Result<(), String> {
+    pub(super) fn shoot_in(&mut self, of: Of, edit: bool, after: Duration) -> Result<(), String> {
+        let what = if edit { For::Edit } else { For::Picture };
         if after.is_zero() {
-            return self.shoot(of, For::Picture);
+            return self.shoot(of, what);
         }
-        self.shots.due = Some((Instant::now() + after, of));
+        self.shots.due = Some((Instant::now() + after, of, what));
         Ok(())
     }
 
     pub(super) fn turn_shots(&mut self, now: Instant, wake: &mut Wake) {
-        if let Some((_, of)) = self.shots.due.take_if(|d| d.0 <= now) {
-            if let Err(e) = self.shoot(of, For::Picture) {
+        if let Some((_, of, what)) = self.shots.due.take_if(|d| d.0 <= now) {
+            if let Err(e) = self.shoot(of, what) {
                 self.say(e);
             }
         }
-        if let Some((at, _)) = self.shots.due {
+        if let Some((at, ..)) = self.shots.due {
             wake.at(at);
         }
     }
 
     pub(super) fn shoot(&mut self, of: Of, what: For) -> Result<(), String> {
-        if self.shots.open.take().is_some() || self.shots.waits > 0 {
+        // (What was drawn is not lost because of a key that was pressed again.)
+        if self.shots.editing.is_some() || self.shots.open.take().is_some() || self.shots.waits > 0 {
             return Ok(());
         }
         let Some(manager) = &self.shots.manager else { return Err(t!("uwc gives no pictures of the screen").into()) };
@@ -139,8 +155,11 @@ impl Shell {
                 self.shots.open = Some(Choosing { what, all, used: Instant::now(), from: None, pool });
             }
             Of::Screen => {
-                let Some((_, p)) = all.into_iter().next() else { return };
-                self.keep(p, what);
+                let Some((output, p)) = all.into_iter().next() else { return };
+                match size(self, &output) {
+                    Some((w, h)) if what == For::Edit => self.edit(output, p, Rect::new(0.0, 0.0, w, h)),
+                    _ => self.keep(p, what),
+                }
             }
             Of::Window => {
                 let Some(w) = self.state.windows.iter().find(|w| w.focused) else { return };
@@ -150,6 +169,10 @@ impl Shell {
                 let cut = p.cut(r, size);
                 if cut.px.is_empty() {
                     return self.say(t!("{} is not on the screen", w.title));
+                }
+                if what == For::Edit {
+                    let (on, p, all) = (w.monitor.clone(), p.clone(), Rect::new(0.0, 0.0, size.0, size.1));
+                    return self.edit(on, p, r.cut(&all));
                 }
                 self.keep(cut, what);
             }
@@ -184,6 +207,11 @@ impl Shell {
 
     pub(super) fn shot_places(&mut self, now: Instant, wake: &mut Wake) -> Vec<String> {
         self.shots.open.take_if(|o| now >= o.used + PATIENCE);
+        self.shots.editing.take_if(|e| now >= e.used + EDITING);
+        if let Some(e) = &self.shots.editing {
+            wake.at(e.used + EDITING);
+            return vec![e.of.output.clone()];
+        }
         let Some(o) = &self.shots.open else { return Vec::new() };
         wake.at(o.used + PATIENCE);
         // (The one with the pointer last: the last one has the keyboard.)
@@ -193,10 +221,54 @@ impl Shell {
     }
 
     pub(super) fn shot_open(&self) -> bool {
-        self.shots.open.is_some()
+        self.shots.open.is_some() || self.shots.editing.is_some()
     }
 
-    pub(super) fn shot_key(&mut self, key: Key) {
+    /// Nothing changes there when the pointer moves.
+    pub(super) fn shot_rests(&self) -> bool {
+        self.shots.editing.as_ref().is_some_and(|e| !e.marks.is_drawing())
+    }
+
+    pub(super) fn shot_moved(&mut self, to: (f32, f32)) {
+        if let Some(e) = &mut self.shots.editing {
+            e.marks.moved(to);
+        }
+    }
+
+    /// Opens a picture of a monitor to draw on this part of it.
+    fn edit(&mut self, output: String, bright: Picture, part: Rect) {
+        self.shots.open = None;
+        let Ok(pool) = SlotPool::new(4096, &self.shm) else { return };
+        let of = Taken { output, dark: bright.dark(), bright };
+        self.shots.editing = Some(Editing { of, marks: Marks::new(part), used: Instant::now(), pool });
+        self.dirty(Kind::Shot);
+    }
+
+    fn edited(&mut self, what: Option<marks::Do>) {
+        self.dirty(Kind::Shot);
+        let Some(e) = self.shots.editing.take_if(|_| what.is_some()) else { return };
+        let all = self.state.monitor(&e.of.output).map(|m| (m.width, m.height));
+        if let Some(all) = all.filter(|_| what == Some(marks::Do::Save)) {
+            let p = e.marks.done(&e.of.bright, all, &mut self.fonts, &self.config, self.accent);
+            self.keep(p, For::Picture);
+        }
+    }
+
+    pub(super) fn shot_key(&mut self, e: &KeyEvent, key: Option<Key>) {
+        if let Some(editing) = &mut self.shots.editing {
+            editing.used = Instant::now();
+            let what = editing.marks.key(e, self.modifiers);
+            return self.edited(what);
+        }
+        if let Some(o) = self.shots.open.as_mut().filter(|_| e.keysym == Keysym::e) {
+            o.what = match o.what {
+                For::Picture => For::Edit,
+                For::Edit => For::Picture,
+                other => other,
+            };
+            return self.dirty(Kind::Shot);
+        }
+        let Some(key) = key else { return };
         match key {
             Key::Close => self.shots.open = None,
             Key::Choose => {
@@ -210,6 +282,13 @@ impl Shell {
                             self.keep(t.bright, what);
                         }
                     }
+                    For::Edit => {
+                        let all = self.state.monitor(&on).map(|m| Rect::new(0.0, 0.0, m.width, m.height));
+                        let taken = o.all.into_iter().find(|t| t.output == on);
+                        if let Some((all, t)) = all.zip(taken) {
+                            self.edit(on, t.bright, all);
+                        }
+                    }
                     For::Recording => self.begin_recording(&on, None),
                     For::Color => self.pick(&o),
                 }
@@ -219,6 +298,18 @@ impl Shell {
     }
 
     pub(super) fn shot_button(&mut self, at: &At, left: bool, down: bool) {
+        if let Some(e) = &mut self.shots.editing {
+            e.used = Instant::now();
+            let what = match (left, down) {
+                (true, true) => e.marks.press(at.p),
+                (true, false) => {
+                    e.marks.release(at.p);
+                    None
+                }
+                _ => return,
+            };
+            return self.edited(what);
+        }
         let Some(o) = &mut self.shots.open else { return };
         o.used = Instant::now();
         if !left {
@@ -233,12 +324,15 @@ impl Shell {
             let Some(o) = self.shots.open.take() else { return };
             let what = o.what;
             match what {
-                For::Picture | For::Text => (),
+                For::Picture | For::Text | For::Edit => (),
                 For::Recording => return self.begin_recording(&at.output, choice.map(|c| c.part)),
                 For::Color => return self.pick(&o),
             }
-            let picture = o.all.iter().find(|t| t.output == at.output);
+            let picture = o.all.into_iter().find(|t| t.output == at.output);
             if let Some(((c, size), t)) = choice.zip(size).zip(picture) {
+                if what == For::Edit {
+                    return self.edit(t.output, t.bright, c.part.cut(&Rect::new(0.0, 0.0, size.0, size.1)));
+                }
                 self.keep(t.bright.cut(c.part, size), what);
             }
         }
@@ -278,7 +372,16 @@ impl Shell {
             let choice = self.choice(&output);
             let color = self.shots.open.as_ref().filter(|o| o.what == For::Color).map(|o| self.color_at(o));
             let on = self.at.as_ref().filter(|a| a.kind == Kind::Shot && a.output == output).map(|a| a.p);
+            if let Some(e) = self.shots.editing.as_mut().filter(|e| e.of.output == output) {
+                let p = &mut self.panels[i];
+                p.scale = e.of.bright.w as f32 / p.size.0.max(1.0);
+                let all = Rect::new(0.0, 0.0, p.size.0, p.size.1);
+                let (config, accent, of) = (&self.config, self.accent, (&e.of.bright, &e.of.dark));
+                p.draw(&mut e.pool, &mut self.fonts, qh, |paper| e.marks.draw(paper, of, config, accent, all));
+                continue;
+            }
             let Some(o) = &mut self.shots.open else { return };
+            let edit = o.what == For::Edit;
             let Some(t) = o.all.iter().find(|t| t.output == output) else { continue };
             let p = &mut self.panels[i];
             // As sharp as it was, whatever the scale is said to be.
@@ -287,7 +390,7 @@ impl Shell {
             let (config, accent) = (&self.config, self.accent);
             p.draw(&mut o.pool, &mut self.fonts, qh, |paper| match color {
                 Some(color) => shot::draw_color(paper, &t.bright, color.zip(on), config, accent, all),
-                None => shot::draw(paper, (&t.bright, &t.dark), choice, config, accent, all),
+                None => shot::draw(paper, (&t.bright, &t.dark), choice, edit, config, accent, all),
             });
         }
     }

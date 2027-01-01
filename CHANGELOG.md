@@ -23,7 +23,7 @@ OLED monitors, and everything in one file.
 - **A lock screen**, a login screen for greetd, and dimming, locking and turning the screen off without use.
 - **Controls**: volume per program, microphone, brightness (the monitor's own), HDR, night light, networks, Bluetooth,
   power profiles, what plays.
-- **Screenshots, the text in them, films, a color from the screen, clipboard history**, and a list to choose from when a program wants
+- **Screenshots, drawing on them, the text in them, films, a color from the screen, clipboard history**, and a list to choose from when a program wants
   to see the screen.
 - **A settings window** for oblong and uwc, their keys too, that changes one line in your config and leaves the rest as you wrote it.
 

@@ -24,6 +24,7 @@ binds defaults=true {
     Ctrl+Shift+Print title="Film a part of the screen" { spawn "oblong" "record" "part"; }
     Alt+Print title="Copy the text in a part or a window" { spawn "oblong" "screenshot" "text"; }
     Mod+Shift+Print title="Copy the color of a point" { spawn "oblong" "color"; }
+    Alt+Shift+Print title="Screenshot to draw on first" { spawn "oblong" "screenshot" "edit"; }
     // (uwc's own list when oblong does not run.)
     Mod+F1 title="All keys" { spawn-sh "oblong keys || uwc msg action show-binds"; }
     Mod+comma title="Settings" { spawn "oblong" "settings"; }

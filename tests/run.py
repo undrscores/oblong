@@ -1261,6 +1261,80 @@ def shots():
         check("the same as grim's", lambda: (off()[0] == im.size, off()[2]), (True, []))
 
 
+def marks():
+    """Drawing on a screenshot before it is saved."""
+    start('bar { show "hold-mod"; }\nscreenshot { mark-color "#ff0000"; mark-width 4; }\ncolors { background "#010203"; }')
+    uwc("rule { match namespace=\"oblong-*\"; layer-ms 0 }")
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
+    window("One", 100, 100, 300, 200)
+    BACK, WINDOW, RED, GONE = (0x40, 0x60, 0x40), (0x88, 0x44, 0x22), (255, 0, 0), (1, 2, 3)
+    half = lambda c: tuple(v // 2 for v in c)
+    check("a window", lambda: px(200, 200), WINDOW)
+    folder = DIR + "/Pictures/Screenshots"
+    names = lambda: [f for f in os.listdir(folder) if f.endswith(".png")] if os.path.isdir(folder) else []
+    press = lambda *names: subprocess.run(["xdotool", "key", *names], env=env, check=True)
+    ready = lambda: poll(lambda: "oblong-screenshot" in str(uwc("state")["keyboard_focus"]))
+    def drag(a, b, hold=None):
+        move(*a)
+        subprocess.run(["xdotool", "mousedown", "1"], env=env)
+        move((a[0] + b[0]) // 2, (a[1] + b[1]) // 2), move(*b)
+        hold and hold()
+        subprocess.run(["xdotool", "mouseup", "1"], env=env)
+    def taken():
+        poll(lambda: len(names()) == 1)
+        with Image.open(f"{folder}/{names()[0]}") as im:
+            im = im.convert("RGB")
+        os.remove(f"{folder}/{names()[0]}")
+        return im
+    move(900, 600)
+    oblong("screenshot")
+    check("the choice", lambda: px(200, 200), WINDOW)
+    ready()
+    press("e")
+    drag((50, 50), (450, 350))
+    check("with E it is not taken, but stays", lambda: (px(60, 60), px(600, 200), names()), (BACK, half(BACK), []))
+    drag((110, 110), (200, 200), lambda: check("a box, while it is drawn", lambda: (px(111, 150), px(150, 150)), (RED, WINDOW)))
+    press("r")
+    drag((300, 150), (350, 200))
+    check("a part that is hidden", lambda: px(325, 175), GONE)
+    press("a")
+    drag((220, 280), (280, 280))
+    check("an arrow", lambda: px(240, 280), RED)
+    press("t"), click(220, 120)
+    subprocess.run(["xdotool", "type", "Hi bart"], env=env, check=True)
+    red = lambda im, box: sum(c == RED for c in im.crop(box).getdata())
+    check("text, where the letters are no tools", lambda: red(shot(), (220, 100, 300, 140)) > 20)
+    press("Return")
+    picture("marks")
+    press("z")
+    check("undone", lambda: red(shot(), (220, 100, 300, 140)), 0)
+    press("c")
+    drag((105, 105), (600, 340))
+    check("cropped", lambda: (px(60, 60), px(440, 330)), (half(BACK), BACK))
+    oblong("screenshot")
+    stays("the key again does not throw it away", lambda: (len(panels("shot")), px(325, 175)), (1, GONE), 0.3)
+    press("Return")
+    im = taken()
+    at = lambda x, y: im.getpixel((x - 105, y - 105))
+    check("saved as it was", lambda: (im.size, at(111, 150), at(150, 150), at(325, 175), at(240, 280)), ((345, 235), RED, WINDOW, GONE, RED))
+    check("nothing of what was hidden is left", lambda: set(im.crop((196, 46, 244, 94)).getdata()), {GONE})
+    check("the screen goes on", lambda: panels("shot"), [])
+    check("it is copied", lambda: "image/png" in subprocess.run(["wl-paste", "-l"], env=env, capture_output=True, text=True).stdout)
+    oblong("screenshot", "window", "edit")
+    check("a window, at once", lambda: (px(200, 200), px(60, 60)), (WINDOW, half(BACK)))
+    ready()
+    press("Escape")
+    check("Escape: nothing", lambda: (panels("shot"), names()), ([], []))
+    oblong("screenshot", "screen", "edit")
+    check("the screen", lambda: len(panels("shot")), 1)
+    ready()
+    drag((600, 400), (700, 500))
+    check("a box on it", lambda: px(601, 450), RED)
+    picture("marks-screen")
+    press("Return")
+    check("all of it", lambda: taken().size, (W, H))
+
+
 def reading():
     """The text in a part of the screen: by a command, and by tesseract if it is there."""
     start('screenshot { text-program "cat > $HOME/part.png; echo; echo one; echo two"; }')
@@ -2706,7 +2780,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, private, lists, tools, shots, reading, reminders, rules, presets, clipboard, choose, lock, monitors, plugging, greet, greetfont, idle, power, again, config, language, wallpaper, extras, game, tasks, keys, replaced, settings, fixed, binds, scale]
+ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, private, lists, tools, shots, reading, reminders, rules, presets, clipboard, choose, lock, monitors, plugging, greet, greetfont, idle, power, again, config, language, wallpaper, extras, game, marks, tasks, keys, replaced, settings, fixed, binds, scale]
 
 
 def one(name):
