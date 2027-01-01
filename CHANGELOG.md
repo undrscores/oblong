@@ -32,7 +32,7 @@ It is one program with a font of your system and few dependencies: no dot files 
 
 ### Known limits
 
-- **It is for uwc only**, and for the uwc in `flake.lock` or a later one (protocol 8). With an older one parts are
+- **It is for uwc only**, and for the uwc in `flake.lock` or a later one (protocol 9). With an older one parts are
   missing, and it says which.
 - **Not tried on a real computer yet**: several monitors, a fingerprint reader or a second factor at the lock screen,
   the login screen on NVIDIA, real Wi-Fi and Bluetooth hardware, power profiles, a laptop's battery, aarch64. The
@@ -48,7 +48,7 @@ It is one program with a font of your system and few dependencies: no dot files 
 - **Presets** do not choose the monitor that a window opens on.
 - **Dutch, German, French and Spanish** are there besides English, but nobody who grew up with them has read them yet.
   What options are called and what they do is in English, as in the file, and so is what uwc says itself.
-- **The settings window** has no window rules, mouse buttons or bar items of your own: those are in the files. Where
+- **The settings window** has no window rules or bar items of your own: those are in the files. Where
   something else makes uwc's config (Home Manager), that needs one line at its end before changes of it can be kept.
 - **The config may change** before 1.0.
 

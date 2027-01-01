@@ -2765,6 +2765,68 @@ def binds():
     check("without a key it is gone", theirs, at_first)
 
 
+def mousebinds():
+    """Another button of the mouse, the wheel, and a key of a mode, in the settings window."""
+    start()
+    move(640, 5)
+    press = lambda *names: subprocess.run(["xdotool", "key", *names], env=env, check=True)
+    typed = lambda text: subprocess.run(["xdotool", "type", text], env=env, check=True)
+    theirs = lambda: open(DIR + "/uwc.kdl").read()
+    at_first = theirs()
+    of = lambda action, mode=None: [b["keys"] for b in uwc("binds")["binds"] if b["action"] == action and b["mode"] == mode]
+    me = lambda: next((w for w in uwc("state")["windows"] if w["app_id"] == "oblong-settings"), None)
+    check("the display has the keyboard", lambda: subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env).returncode, 0)
+    spawn([OBLONG, "settings", "keys"])
+    check("the window has the keyboard", lambda: (w := me()) and uwc("state")["keyboard_focus"] == {"window": w["id"]})
+    move(640, 400)
+    where = lambda: [me()[k] for k in ("x", "y", "width", "height")]
+    zoomed = lambda: uwc("state")["monitors"][0]["viewport"]["zoom"]
+    held = lambda: uwc("state")["shortcuts_inhibited"]
+    def used(mod, button, moves=0):
+        subprocess.run(["xdotool", "keydown", mod, "mousedown", str(button), "mousemove_relative", "--", str(moves), "0", "mouseup", str(button), "keyup", mod], env=env, check=True)
+    def start_of(what):
+        press("ctrl+u")
+        typed(what)
+        press("Return")
+        check(f"{what}: waits", held)
+        time.sleep(0.2)   # (uwc has to hear that the mouse is asked for, which nothing shows)
+    was = where()
+    start_of("drag pan")
+    used("ctrl", 4)
+    stays("the wheel is no button to hold", lambda: (held(), theirs()), (True, at_first), 0.3)
+    picture("mousebinds")
+    used("super", 1, 30)
+    check("Super and the left button: it is asked, that moves windows", held, False)
+    stays("which did not happen", where, was, 0.3)
+    press("Escape", "Return")
+    check("again", held)
+    time.sleep(0.2)
+    used("ctrl", 3)
+    check("in uwc's config", lambda: "Ctrl+MouseRight { drag-pan; }\n    Mod+MouseMiddle { none; }" in theirs())
+    check("uwc knows", lambda: of("drag-pan"), ["Ctrl+MouseRight"])
+    check("and has the keys", held, False)
+    press("Delete")
+    check("as it comes", theirs, at_first)
+    start_of("view back")
+    used("ctrl", 5)
+    check("on the wheel", lambda: "Ctrl+WheelDown" in of("view-back"))
+    check("no longer waits", held, False)
+    press("ctrl+z")
+    check("undone", theirs, at_first)
+    time.sleep(0.5)   # (a wheel that turns on after it was picked does nothing until it rests: uwc has 400 ms for that)
+    move(640, 401), used("super", 5)
+    check("the mouse is uwc's again", lambda: zoomed() < 1)
+    uwc("zoom 1"), uwc("panto 0 0")
+    start_of("resize window left mode")
+    press("b")
+    check("a letter alone, in a mode", lambda: of("resize-window left", "resize")[:1], ["B"])
+    check("the others are still there", lambda: (of("resize-window right", "resize"), of("leave-mode", "resize")), (["L", "Right"], ["Return"]))
+    picture("mousebinds-mode")
+    check("the keys are uwc's again", held, False)
+    press("Delete")
+    check("the mode as it comes", theirs, at_first)
+
+
 def scale():
     """A clock with seconds, and a scale that is not whole."""
     start('bar { clock format="%H:%M:%S"; }')
@@ -2780,7 +2842,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, private, lists, tools, shots, reading, reminders, rules, presets, clipboard, choose, lock, monitors, plugging, greet, greetfont, idle, power, again, config, language, wallpaper, extras, game, marks, tasks, keys, replaced, settings, fixed, binds, scale]
+ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, private, lists, tools, shots, reading, reminders, rules, presets, clipboard, choose, lock, monitors, plugging, greet, greetfont, idle, power, again, config, language, wallpaper, extras, game, marks, tasks, keys, replaced, settings, fixed, binds, mousebinds, scale]
 
 
 def one(name):

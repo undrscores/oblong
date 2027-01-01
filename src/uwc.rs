@@ -275,6 +275,8 @@ pub enum News {
     Described(Box<crate::settings::Described>),
     /// Its keys, to who asked with `binds`.
     Binds(Box<crate::settings::Binds>),
+    /// What was used on the mouse, to who asked with `pick-button`.
+    Button(String),
 }
 
 /// Keys that belong together, as one line.
@@ -353,6 +355,9 @@ enum Line {
     },
     Described(Box<crate::settings::Described>),
     Binds(Box<crate::settings::Binds>),
+    PickedButton {
+        button: String,
+    },
     /// (Answers to commands are lines too.)
     #[serde(other)]
     Other,
@@ -367,6 +372,7 @@ fn news(line: &[u8]) -> Option<News> {
         Line::Option { name, value } if name == "background-image-mode" => Some(News::Mode(value.as_str()?.into())),
         Line::Described(d) => Some(News::Described(d)),
         Line::Binds(b) => Some(News::Binds(b)),
+        Line::PickedButton { button } => Some(News::Button(button)),
         _ => None,
     }
 }

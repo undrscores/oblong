@@ -153,6 +153,7 @@ pub fn run(file: Option<PathBuf>, open: &str) -> Result<(), Box<dyn std::error::
         let next = app.settings.tick(now);
         app.dirty |= next.is_some();
         app.all_keys(&qh);
+        app.settings.pick();
         app.draw(&qh);
         events.dispatch(next.map(|n| n.saturating_duration_since(now).max(Duration::from_millis(1))), &mut app)?;
     }

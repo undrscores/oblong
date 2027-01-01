@@ -19,8 +19,8 @@ use crate::files::{self, Files};
 use crate::keys::{key, step, Key};
 use crate::uwc::{News, State, Uwc};
 use crate::words;
-use binds::Bind;
 pub use binds::Binds;
+use binds::{Bind, With};
 use field::Field;
 pub use model::Described;
 use model::{App, Item, Kind, PAGES};
@@ -85,6 +85,8 @@ struct Settings {
     field: Option<Field>,
     choice: Option<usize>,
     catch: Option<Catch>,
+    /// uwc tells what is done with the mouse, for that.
+    picks: bool,
     note: Option<(String, bool)>,
 
     /// Changed, and not yet in the file.
@@ -118,6 +120,7 @@ impl Settings {
             field: None,
             choice: None,
             catch: None,
+            picks: false,
             note: None,
             waits: None,
             expect: None,
@@ -237,6 +240,10 @@ impl Settings {
                     Some(_) => self.act(),
                     None => (),
                 }
+            }
+            News::Button(b) => {
+                self.picks = false;
+                self.used(&b);
             }
             News::Described(d) => {
                 self.options = *d;
@@ -488,7 +495,21 @@ impl Settings {
     /// The next key that is pressed is for this one.
     fn catch(&mut self, bind: Bind) {
         self.save();
-        let mut text = t!("Press the key for it, with Super, Ctrl or Alt.   Escape: as it was").to_string();
+        let mouse = self.state.protocol >= 9;
+        let text = match bind.with() {
+            With::Button if mouse => {
+                t!("Hold Super, Ctrl or Alt and press the button of the mouse for it, here.   Escape: as it was")
+            }
+            With::Button => {
+                t!("This is for a button of the mouse, and this uwc is too old to tell which.   Escape: as it was")
+            }
+            _ if bind.mode.is_some() => t!("Press the key for it.   Escape: as it was"),
+            With::Any if mouse => {
+                t!("Press the key for it, or use the mouse here, with Super, Ctrl or Alt.   Escape: as it was")
+            }
+            _ => t!("Press the key for it, with Super, Ctrl or Alt.   Escape: as it was"),
+        };
+        let mut text = text.to_string();
         if bind.key.is_some() {
             text = text + "   " + t!("Delete: no key");
         }
@@ -501,13 +522,47 @@ impl Settings {
         matches!(self.catch, Some(Catch::Wait(_)))
     }
 
+    /// Lets uwc tell what is done with the mouse over this window, for as long as it is waited for.
+    fn pick(&mut self) {
+        let waits = match &self.catch {
+            Some(Catch::Wait(b)) => b.with() != With::Key && self.state.protocol >= 9,
+            _ => false,
+        };
+        let me = |w: &&crate::uwc::Window| w.focused && w.app_id == "oblong-settings";
+        let id = self.state.windows.iter().find(me).map(|w| w.id).filter(|_| waits);
+        if id.is_some() != self.picks {
+            self.picks = id.is_some();
+            self.uwc.send(&format!("pick-button {}", id.map_or("off".into(), |i| i.to_string())));
+        }
+    }
+
+    /// A button or the wheel, when a key was waited for.
+    fn used(&mut self, button: &str) {
+        let Some(Catch::Wait(bind)) = self.catch.clone() else { return };
+        let held = |m| button.contains(m);
+        if button.starts_with("Shift+") && !held("MouseBack") && !held("MouseForward") {
+            let text = t!("Programs need that one: hold Super, Ctrl or Alt with it.   Escape: as it was");
+            return self.note = Some((text.into(), true));
+        }
+        if bind.with() == With::Button && held("Wheel") {
+            let text =
+                t!("This goes on for as long as a button is held: the wheel cannot do that.   Escape: as it was");
+            return self.note = Some((text.into(), true));
+        }
+        let key = self.binds.on_mouse(button);
+        self.settle(&bind, &[key]);
+    }
+
     /// The key that was waited for: what is on it, and what it gives with the modifiers that are held.
     fn caught(&mut self, on_it: Keysym, gives: Keysym, held: Modifiers) {
         let Some(Catch::Wait(bind)) = self.catch.clone() else { return };
         if gives.is_modifier_key() || on_it.is_modifier_key() {
             return;
         }
-        if !held.logo && !held.ctrl && !held.alt && !binds::alone(gives) && !binds::alone(on_it) {
+        let bare = !held.logo && !held.ctrl && !held.alt;
+        let ends = [Keysym::Escape, Keysym::Delete, Keysym::KP_Delete, Keysym::BackSpace].contains(&gives);
+        // (In a mode nobody types: there a letter alone is a key.)
+        if bare && (ends || (bind.mode.is_none() && !binds::alone(gives) && !binds::alone(on_it))) {
             match gives {
                 Keysym::Escape => (self.catch, self.note) = (None, None),
                 Keysym::Delete | Keysym::KP_Delete | Keysym::BackSpace if bind.key.is_some() => self.give(&bind, None),
@@ -518,17 +573,26 @@ impl Settings {
             }
             return;
         }
+        if bind.with() == With::Button {
+            let text = t!("This is for a button of the mouse, with Super, Ctrl or Alt.   Escape: as it was");
+            return self.note = Some((text.into(), true));
+        }
         let keys = self.binds.pressed(on_it, gives, held);
+        self.settle(&bind, &keys);
+    }
+
+    /// It is to be on the first of these, which are all the same one.
+    fn settle(&mut self, bind: &Bind, keys: &[String]) {
         let Some(to) = keys.first() else { return };
-        if keys.iter().any(|k| self.binds.same(k, &bind)) {
+        if keys.iter().any(|k| self.binds.same(k, bind)) {
             (self.catch, self.note) = (None, None);
-        } else if let Some((to, other)) = self.binds.on(&keys, &bind) {
+        } else if let Some((to, other)) = self.binds.on(keys, bind) {
             let key = self.binds.shown(to);
             let text = t!("{} is of \"{}\", which will have no key.   Enter: yes   Escape: as it was", key, other);
             self.note = Some((text, true));
-            self.catch = Some(Catch::Sure(bind, to.clone()));
+            self.catch = Some(Catch::Sure(bind.clone(), to.clone()));
         } else {
-            self.give(&bind, Some(to));
+            self.give(bind, Some(to));
         }
     }
 
@@ -542,20 +606,14 @@ impl Settings {
             let new = binds.moved(text, bind, to)?;
             Ok(if only { new.replace("binds defaults=true {", "binds {") } else { new })
         };
-        self.note = match self.edit(App::Uwc, binds::any_in, change) {
+        let any = |t: &str| binds::any_in(t, bind.mode.as_deref());
+        self.note = match self.edit(App::Uwc, any, change) {
             Ok(did) => {
                 self.keep_too(&did.file, change);
                 None
             }
             Err(e) if e.read_only => {
-                let mut line = to.map_or(String::new(), |t| bind.line(t) + "; ");
-                if let Some(k) = &bind.key {
-                    line += &format!("{k} {{ none; }} ");
-                }
-                Some((
-                    t!("{}. To have it, put this there: {}", e.what, format!("binds defaults=true {{ {line}}}")),
-                    true,
-                ))
+                Some((t!("{}. To have it, put this there: {}", e.what, self.binds.told(bind, to)), true))
             }
             Err(e) => Some((e.what, true)),
         };
@@ -686,7 +744,8 @@ impl Settings {
         if let Kind::Key(bind) = &i.kind {
             let (bind, binds, name) = (bind.clone(), self.binds.clone(), i.name.clone());
             let change = |text: &str| binds.back(text, &bind);
-            self.note = Some(match self.edit(App::Uwc, binds::any_in, change) {
+            let any = |t: &str| binds::any_in(t, bind.mode.as_deref());
+            self.note = Some(match self.edit(App::Uwc, any, change) {
                 Ok(did) if !did.changed => (t!("{}: this key is not in your config", name), false),
                 Ok(did) => {
                     self.keep_too(&did.file, change);
