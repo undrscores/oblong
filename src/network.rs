@@ -677,12 +677,12 @@ fn connect(s: &Service, net: &Net, typed: Option<&Typed>) -> Result<(), (String,
     // Whether it works shows later.
     let until = Instant::now() + PATIENCE;
     // (From 70 on it is let in, and waits for an address. Not when that is still the network before this one.)
-    let (mut begun, mut inside) = (false, false);
+    let mut inside = false;
+    let on = || get(device.as_str(), DEVICE, "ActiveConnection").and_then(|v| OwnedObjectPath::try_from(v).ok());
     loop {
         std::thread::sleep(Duration::from_millis(200));
         let now = state(device.as_str(), DEVICE).is_some_and(|s| (70..=100).contains(&s));
-        begun |= !now;
-        inside |= begun && now;
+        inside |= now && on().is_some_and(|a| a == active);
         match state(active.as_str(), ACTIVE) {
             Some(2) => return Ok(()),
             Some(0 | 1) if Instant::now() < until => (),
