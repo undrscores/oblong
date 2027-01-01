@@ -159,12 +159,11 @@ pub fn between(a: (f32, f32), b: (f32, f32)) -> Rect {
     Rect::new(a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs())
 }
 
-const HELP: &str = "Drag over a part, or click a window.   Enter: all of it   Escape: nothing";
-
 pub fn draw(
     p: &mut Paper,
     (bright, dark): (&Picture, &Picture),
     choice: Option<Choice>,
+    edit: bool,
     c: &Config,
     uwc: Rgba,
     all: Rect,
@@ -188,8 +187,13 @@ pub fn draw(
         let px = bright.cut(Rect { h: part.h, ..part }, (all.w, all.h));
         label(p, &format!("{} x {}", px.w, px.h), part.x, part.y + part.h + pad / 2.0);
     } else {
-        let w = p.width(HELP, font);
-        label(p, HELP, (all.w - w) / 2.0 - pad, all.h - 3.0 * high);
+        let help = if edit {
+            t!("Drag over a part, or click a window, to draw on it.   Enter: all of it   E: not draw on it   Escape: nothing")
+        } else {
+            t!("Drag over a part, or click a window.   Enter: all of it   E: draw on it first   Escape: nothing")
+        };
+        let w = p.width(help, font);
+        label(p, help, (all.w - w) / 2.0 - pad, all.h - 3.0 * high);
     }
 }
 

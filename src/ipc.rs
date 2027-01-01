@@ -41,7 +41,7 @@ pub const COMMANDS: [(&str, &str); 44] = [
     ("clipboard", "what you copied: type to search, Enter copies it again"),
     (
         "screenshot",
-        "... of a part or a window that you choose; or: screenshot screen, screenshot window; with 3s: later",
+        "... of a part or a window that you choose; or: screenshot screen, screenshot window; with edit: draw on it first; with 3s: later",
     ),
     ("screenshot text", "copy the text in a part or a window that you choose (tesseract reads it)"),
     ("record [screen|part]", "make a film of the screen, or of a part that you choose; once more ends it"),
@@ -135,7 +135,8 @@ pub enum Request {
     Keys,
     /// None: the list of them; or so many further than the one that shows.
     Wallpaper(Option<isize>),
-    Screenshot(Of, Duration),
+    /// Of what, whether it is drawn on first, and after how long.
+    Screenshot(Of, bool, Duration),
     ReadText,
     Rules,
     Presets,
@@ -213,13 +214,14 @@ impl Request {
                 let mut words: Vec<_> = words.split_whitespace().collect();
                 let after = words.last().and_then(|w| time(w));
                 words.truncate(words.len() - usize::from(after.is_some()));
+                let edit = words.pop_if(|w| *w == "edit").is_some();
                 let of = match words[..] {
                     [] => Of::Part,
                     ["screen"] => Of::Screen,
                     ["window"] => Of::Window,
-                    _ => return Err("screenshot, screenshot screen or screenshot window; and a time, like 3s".into()),
+                    _ => return Err("screenshot, screenshot screen or screenshot window; then edit, to draw on it; and a time, like 3s".into()),
                 };
-                Self::Screenshot(of, after.unwrap_or_default())
+                Self::Screenshot(of, edit, after.unwrap_or_default())
             }
             ("record", "") => Self::Record(None),
             ("record", "screen") => Self::Record(Some(Of::Screen)),
@@ -366,7 +368,9 @@ mod tests {
         assert_eq!(Request::parse("volume +5"), Ok(Request::Level(Level::Volume, Change::By(0.05))));
         assert_eq!(Request::parse("brightness 50%"), Ok(Request::Level(Level::Brightness, Change::To(0.5))));
         let s = Duration::from_secs;
-        assert_eq!(Request::parse("screenshot window 3s"), Ok(Request::Screenshot(Of::Window, s(3))));
+        assert_eq!(Request::parse("screenshot window 3s"), Ok(Request::Screenshot(Of::Window, false, s(3))));
+        assert_eq!(Request::parse("screenshot edit"), Ok(Request::Screenshot(Of::Part, true, s(0))));
+        assert_eq!(Request::parse("screenshot screen edit 3s"), Ok(Request::Screenshot(Of::Screen, true, s(3))));
         assert_eq!(
             Request::parse("timer 10m  green tea"),
             Ok(Request::Timer(Some((s(600), "10m".into(), "green tea".into()))))

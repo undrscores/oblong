@@ -106,6 +106,7 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | Mod+V | what you copied: type to find it, Enter copies it again. Right (or a right click) pins one: it stays on top, also after a restart. Shift+Enter (or a middle click) opens an address or a file, and saves a picture. Delete forgets one, Shift+Delete all that is not pinned |
 | Print | a screenshot: click a window, draw a part, or Enter for the whole monitor. It is saved and copied; a click on the line that says so opens it |
 | Shift+Print, Mod+Print | of this monitor or of the window, at once |
+| Alt+Shift+Print, or E while you choose | to draw on it first: crop, box, arrow, text, or a part that is made unreadable (one color, not blurred); a letter or a click takes a tool, Z undoes. Enter saves and copies, Escape is nothing |
 | Ctrl+Print, with Shift | a film of this monitor, or of a part that you draw: "rec" is in the bar, and the same key or a click on it ends it |
 | Alt+Print | copies the text in a part that you draw, or in a window that you click |
 | Mod+Shift+Print | copies the color of the point that you click |

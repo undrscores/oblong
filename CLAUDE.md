@@ -26,7 +26,7 @@ rectangles, kind to OLED monitors, everything configurable, other programs are l
   that need more rights and `power.rs` the power menu (both used by `shell/power.rs`); `shell/game.rs` game mode; `shell/idle.rs` what happens when nobody
   is there, `session.rs` logind;
   `list.rs` a panel with a list, `shell/lists.rs` what is in them: `tray.rs`, `network.rs`, `bluetooth.rs` (each a thread;
-  `icon.rs` reads the pictures of the tray, `objects.rs` is what the last two share), and `clipboard.rs` (`shell/clips.rs`); `shot.rs` pictures, `shell/shots.rs`
+  `icon.rs` reads the pictures of the tray, `objects.rs` is what the last two share), and `clipboard.rs` (`shell/clips.rs`); `shot.rs` pictures, `marks.rs` drawing on them, `shell/shots.rs`
   taking them, `shell/record.rs` films; `shell/services.rs` what other programs tell (`media.rs`: players, `profiles.rs`,
   `battery.rs`) and the calendar (`calendar.rs`); `shell/timers.rs` timers and staying awake; `shell/stays.rs` what goes on
   when oblong is started again; `calc.rs` sums; `jots.rs` what is written down in the launcher; `reminders.rs` what is said at a time; `symbols.rs` emoji and signs by name (symbols.tsv);

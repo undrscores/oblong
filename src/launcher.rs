@@ -13,7 +13,7 @@ use crate::uwc::State;
 use crate::{presets, symbols, words};
 
 /// Commands of oblong that can be found too: what they are called, other words for it, and the command.
-pub const OWN: [(&str, &str, &str); 25] = [
+pub const OWN: [(&str, &str, &str); 26] = [
     ("Lock the screen", "", "lock"),
     ("Power menu", "shut down restart reboot log out off", "power"),
     ("Volume, brightness and more", "controls sound speakers microphone", "controls"),
@@ -23,6 +23,7 @@ pub const OWN: [(&str, &str, &str); 25] = [
     ("Keys", "shortcuts binds hotkeys help keyboard", "keys"),
     ("Screenshot", "picture of a part or a window", "screenshot"),
     ("Screenshot of the screen", "picture monitor", "screenshot screen"),
+    ("Screenshot to draw on", "picture edit annotate arrow redact crop", "screenshot edit"),
     ("Copy text from the screen", "read ocr picture", "screenshot text"),
     ("Record the screen", "video film stop recording", "record"),
     ("Record a part of the screen", "video film", "record part"),
