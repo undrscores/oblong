@@ -16,7 +16,7 @@ OLED monitors, and everything in one file.
 - **The computer** in the bar: processor, memory, how warm the video card is.
 - **A launcher** for programs, windows, places on the canvas, sums, units, timers, reminders,
   notes, emoji and commands, and a list of all keys that you can search.
-- **Presets**: which windows are open and where, saved under a name and brought back.
+- **Presets**: which windows are open and where, with the places on the canvas, saved under a name and brought back.
 - **Rules for a program** from a list: its tag, floating, on top, without editing uwc's config.
 - **Notifications** with a list of the missed ones, do not disturb, and muting single programs; who sees your shared
   screen does not see them.

@@ -3,7 +3,7 @@
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::Rgba;
 
@@ -39,7 +39,7 @@ pub struct Watcher {
 }
 
 /// A place on the canvas of a tag that has a name.
-#[derive(Deserialize, Default, Clone, PartialEq, Debug)]
+#[derive(Deserialize, Serialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Zone {
     pub name: String,
@@ -245,6 +245,9 @@ impl State {
         }
         if self.protocol < 8 {
             all.push("tags have no wallpapers of their own by chance");
+        }
+        if self.protocol < 9 {
+            all.push("presets come back without bookmarks and zoom");
         }
         (!all.is_empty()).then(|| all.join("; "))
     }

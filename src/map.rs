@@ -221,8 +221,8 @@ pub struct Look<'a> {
     pub fit: Option<Fit>,
     /// Under the pointer, or chosen with the keyboard.
     pub chosen: Option<Hit>,
-    /// The name of a new zone, while it is typed.
-    pub naming: Option<&'a str>,
+    /// A name that is asked for, and what was typed.
+    pub naming: Option<(&'a str, &'a str)>,
 }
 
 pub fn draw(p: &mut Paper, s: &State, m: &Monitor, c: &Config, uwc: Rgba, size: (f32, f32), look: &Look) {
@@ -296,12 +296,11 @@ pub fn draw(p: &mut Paper, s: &State, m: &Monitor, c: &Config, uwc: Rgba, size: 
         p.fill(Rect::new(r.x + line, r.y + line, w, size * 1.4).cut(r), color(ground));
         p.text(&label, Rect::new(r.x + line + 4.0, r.y + line, w - 8.0, size * 1.4), size, c.colors.on(ground, uwc));
     }
-    if let Some(name) = look.naming {
+    if let Some((hint, name)) = look.naming {
         let r = Rect::new(PAD, PAD, size.0 - 2.0 * PAD, font * 1.4 + 2.0 * c.padding);
         p.fill(r, color(Color::Background));
         p.outline(r, line, color(Color::Accent));
         let inside = Rect::new(r.x + c.padding, r.y, r.w - 2.0 * c.padding, r.h);
-        let hint = t!("Name of what the screen shows now: ");
         let w = p.width(hint, font);
         p.text(hint, inside, font, color(Color::Dim));
         let typed = Rect { x: inside.x + w, w: (inside.w - w).max(0.0), ..inside };

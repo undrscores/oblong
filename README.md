@@ -110,7 +110,7 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | Mod+Shift+Print | copies the color of the point that you click |
 | Mod+Shift+C, or a click on the small map or the zoom in the bar | the map of the canvas: windows, the zones and bookmarks of uwc, and what the screen shows |
 | on the map, with the pointer | click a window, a place or the name of a zone to go there; drag a window to move it, onto a tag to send it there; drag beside the windows, or anywhere with the right button, to move the view; scroll to zoom |
-| on the map, with the keyboard | Tab goes from one to the next and Enter goes there; arrows or HJKL move the view, 1-9 show a tag, Alt+1-9 a bookmark, A shows everything. Z gives what the screen shows now a name: a zone. X takes it away |
+| on the map, with the keyboard | Tab goes from one to the next and Enter goes there; arrows or HJKL move the view, 1-9 show a tag, Alt+1-9 a bookmark, A shows everything. Z gives what the screen shows now a name: a zone. X takes it away. S saves all of it as a [preset](#presets), P lists those |
 | in every panel | arrows, HJKL or Tab choose, Enter does it, Delete or X takes away, Escape closes. Where text is typed, letters do that with Ctrl |
 
 ![The map of the canvas](docs/canvas.png)
@@ -175,11 +175,13 @@ canvas is on the settings page about the background.
 ## Presets
 
 `save work` in the launcher (or `oblong preset save work`) remembers every window: its program, tag, place, size, and
-whether it is pinned, on top, maximized or fullscreen. `work` (or `oblong preset work`, for a key of your own) brings
+whether it is pinned, on top, maximized or fullscreen; the zones and bookmarks of the canvas; and what the screen shows
+of it. On the map S does the same. `work` (or `oblong preset work`, for a key of your own) brings
 them back: windows that are open go to their places, the other programs are started, and their windows go where they were
 when they open. What is in the windows is up to the programs. Other windows are left alone, and with several monitors a
-window goes to its place on the monitor that it opens on. Delete in the launcher, or `oblong preset forget work`, takes
-one away.
+window goes to its place on the monitor that it opens on. P on the map (or `oblong presets`) is the list of them: Enter
+brings one back, and Delete takes it away. Zones and bookmarks that you made since then stay, unless they have the same
+name or number.
 
 ## Game mode
 

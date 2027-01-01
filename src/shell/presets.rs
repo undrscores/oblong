@@ -3,10 +3,13 @@
 use std::collections::HashSet;
 
 use super::*;
-use crate::presets::{self, Do, Placed};
+use crate::presets::{self, Do, Placed, Preset};
 
 /// So long a program has to open its window.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// A window that comes takes the screen to it, and it goes back to where it was. Later than this somebody has gone
+/// elsewhere.
+const LOOK: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub struct Bringing {
@@ -15,6 +18,8 @@ pub struct Bringing {
     /// Windows that are not for them: they were there before, or have their place.
     not: HashSet<u32>,
     until: Option<Instant>,
+    /// What the screen is to show in the end.
+    look: Vec<String>,
 }
 
 impl Shell {
@@ -22,14 +27,15 @@ impl Shell {
         let mut all = presets::read();
         let unknown = |name: &str| t!("there is no preset \"{}\"", name);
         match what {
-            Do::List => return Ok(all.iter().map(|(name, w)| format!("{name} ({})\n", w.len())).collect()),
+            Do::List => return Ok(all.iter().map(|(name, w)| format!("{name} ({})\n", w.windows.len())).collect()),
             Do::Save(name) => {
                 let apps = apps::all();
                 let now = presets::now(&self.state, |id| apps::of_window(&apps, id).map(|a| a.id.clone()));
                 if now.is_empty() {
                     return Err(t!("no window is open").into());
                 }
-                self.tell(t!("\"{}\" is saved, with {} windows. Type its name in the launcher", name, now.len()), None);
+                let n = now.windows.len();
+                self.tell(t!("\"{}\" is saved, with {} windows. Type its name in the launcher", name, n), None);
                 all.insert(name, now);
                 presets::write(&all);
             }
@@ -42,12 +48,16 @@ impl Shell {
         Ok(String::new())
     }
 
-    fn bring(&mut self, all: Vec<Placed>) {
+    fn bring(&mut self, preset: Preset) {
+        let protocol = self.state.protocol;
+        preset.places(protocol).iter().for_each(|c| self.uwc.send(c));
+        let (look, all) = (preset.look(protocol), preset.windows);
         let there = presets::assign(&all, &self.state.windows);
         self.bringing = Bringing {
             waits: Vec::new(),
             not: self.state.windows.iter().map(|w| w.id).collect(),
             until: Some(Instant::now() + PATIENCE),
+            look: look.clone(),
         };
         let apps = apps::all();
         for (p, id) in all.into_iter().zip(there) {
@@ -67,6 +77,7 @@ impl Shell {
             }
             self.bringing.waits.push(p);
         }
+        look.iter().for_each(|c| self.uwc.send(c));
     }
 
     pub(super) fn turn_presets(&mut self, now: Instant, wake: &mut Wake) {
@@ -80,6 +91,9 @@ impl Shell {
             self.bringing.not.insert(w.id);
             let p = self.bringing.waits.remove(i);
             p.commands(w, &self.state).iter().for_each(|c| self.uwc.send(c));
+            if until.saturating_duration_since(now) > PATIENCE - LOOK {
+                self.bringing.look.iter().for_each(|c| self.uwc.send(c));
+            }
         }
         if now >= until {
             let late: Vec<_> = self.bringing.waits.drain(..).map(|p| p.app_id).collect();

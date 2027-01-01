@@ -50,6 +50,8 @@ enum What {
     Programs,
     /// Of the windows with this app-id.
     Rules(String),
+    /// Windows that were saved.
+    Presets,
 }
 
 impl What {
@@ -100,6 +102,7 @@ enum Act {
     RuleTag(Option<u32>),
     /// Its place in [`rules::SWITCHES`].
     RuleSwitch(usize),
+    Preset(String),
     /// (There is nothing to do with it.)
     Key(String),
 }
@@ -116,7 +119,9 @@ impl Act {
             (Self::Line(a), Self::Line(b)) => a == b,
             (Self::Wallpaper(a), Self::Wallpaper(b)) => a == b,
             (Self::WallpaperSet(a), Self::WallpaperSet(b)) => a == b,
-            (Self::Key(a), Self::Key(b)) | (Self::Program(a), Self::Program(b)) => a == b,
+            (Self::Key(a), Self::Key(b))
+            | (Self::Program(a), Self::Program(b))
+            | (Self::Preset(a), Self::Preset(b)) => a == b,
             (Self::RuleTag(a), Self::RuleTag(b)) => a == b,
             (Self::RuleSwitch(a), Self::RuleSwitch(b)) => a == b,
             _ => std::mem::discriminant(self) == std::mem::discriminant(other),
@@ -308,6 +313,11 @@ impl Shell {
             self.make_small();
         }
         Ok(())
+    }
+
+    /// The list of the presets.
+    pub(super) fn toggle_presets(&mut self, output: &str) {
+        self.toggle_list(What::Presets, output);
     }
 
     pub(super) fn toggle_rules(&mut self, output: &str) -> Result<(), String> {
@@ -653,6 +663,13 @@ impl Shell {
                 }));
                 app.clone()
             }
+            What::Presets => {
+                all.extend(crate::presets::read().into_iter().map(|(name, p)| {
+                    let right = t!("{} windows", p.windows.len());
+                    (Row { right, ..Row::new(&name) }, Act::Preset(name))
+                }));
+                t!("Presets").into()
+            }
             What::Choice(typed) => {
                 let Some(c) = &self.lists.choice else { return (String::new(), all) };
                 let typed = typed.to_lowercase();
@@ -684,6 +701,7 @@ impl Shell {
                     Some((t!("put pictures in {}", self.config.wallpaper.folder), false))
                 }
                 What::Programs if rows.is_empty() => Some((t!("no window is open").into(), false)),
+                What::Presets if rows.is_empty() => Some((t!("none yet: S on the map saves one").into(), false)),
                 What::Rules(_) => Some((t!("for windows that open from now on").into(), false)),
                 What::Keys(_) if self.lists.keys.is_empty() => Some((t!("one moment").into(), false)),
                 What::Clipboard(_) | What::Keys(_) | What::Choice(_) if rows.is_empty() => {
@@ -716,6 +734,7 @@ impl Shell {
             Act::Clip(ref c) if c.link().is_some() => t!("Right: pin it, Shift+Enter: open it"),
             Act::Clip(ref c) if c.image().is_some() => t!("Right: pin it, Shift+Enter: save it"),
             Act::Clip(_) => t!("Right: pin it, Delete: forget it, with Shift: all"),
+            Act::Preset(_) => t!("Enter: bring it back, Delete: forget it"),
             Act::Key(_) => t!("Escape: away with it"),
             _ => "",
         };
@@ -953,6 +972,10 @@ impl Shell {
                 let c = c.clone();
                 self.clips.remove(&c);
             }
+            Some(Act::Preset(name)) => {
+                let name = name.clone();
+                let _ = self.preset(crate::presets::Do::Forget(name));
+            }
             Some(Act::Device(d)) if d.known => {
                 let forget = bluetooth::Do::Forget(d.clone());
                 if let Some(t) = &self.lists.bluetooth {
@@ -1044,6 +1067,12 @@ impl Shell {
                 self.change_rule(name, (!on).then_some(value), not);
             }
             Act::Key(_) => self.close_list(),
+            Act::Preset(name) => {
+                self.close_list();
+                if let Err(e) = self.preset(crate::presets::Do::Bring(name)) {
+                    self.say(e);
+                }
+            }
             Act::Wallpaper(to) => self.set_wallpaper(to.as_deref()),
             Act::WallpaperOnly => self.wallpaper_only(),
             Act::WallpaperSet(to) => self.wallpaper_set(&to),

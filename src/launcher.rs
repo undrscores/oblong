@@ -13,7 +13,7 @@ use crate::uwc::State;
 use crate::{presets, symbols, words};
 
 /// Commands of oblong that can be found too: what they are called, other words for it, and the command.
-pub const OWN: [(&str, &str, &str); 23] = [
+pub const OWN: [(&str, &str, &str); 24] = [
     ("Lock the screen", "", "lock"),
     ("Power menu", "shut down restart reboot log out off", "power"),
     ("Volume, brightness and more", "controls sound speakers microphone", "controls"),
@@ -36,6 +36,7 @@ pub const OWN: [(&str, &str, &str); 23] = [
     ("Calendar", "month week date", "calendar"),
     ("Map of the canvas", "overview windows", "canvas"),
     ("Rules for a program", "window always tag float open", "rules"),
+    ("Presets", "saved windows layout session canvas", "presets"),
     ("Wallpaper", "background picture image", "wallpaper"),
 ];
 /// Before the command in the `id` of those.
@@ -168,10 +169,10 @@ pub fn reminders(all: &[Reminder]) -> impl Iterator<Item = App> + '_ {
 }
 
 pub fn presets(all: &presets::Presets) -> impl Iterator<Item = App> + '_ {
-    all.iter().map(|(name, windows)| App {
+    all.iter().map(|(name, preset)| App {
         id: format!("{PRESET}{name}"),
         name: name.clone(),
-        about: t!("preset, {} windows", windows.len()),
+        about: t!("preset, {} windows", preset.windows.len()),
         keywords: format!("preset {}", t!("save")),
         ..Default::default()
     })
