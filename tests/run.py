@@ -1396,6 +1396,8 @@ def reading():
         return print("  --   no tesseract: not tried")
     # Its own launcher is something to read: light on dark.
     write("config/oblong/config.kdl", "")
+    # (Now, and not while something is typed: the panels are made again.)
+    oblong("reload")
     uwc("rule { match namespace=\"oblong-*\"; layer-ms 0 }")
     subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
     oblong("launcher")
