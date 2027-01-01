@@ -9,6 +9,9 @@ use super::model::{App, Item, Kind, PAGES};
 use crate::edit::{self, way};
 use crate::kdl::{self, Node};
 
+/// Its trigger, how it is written, and what comes after its key.
+type Read<'a> = (Trigger, Node, String, &'a One);
+
 /// The answer to `binds`.
 #[derive(Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(default)]
@@ -44,13 +47,37 @@ pub struct Bind {
     rest: String,
     /// Whether the config itself has something for its key.
     own: bool,
+    /// The mode of uwc that it works in; None: always.
+    pub mode: Option<String>,
+}
+
+/// What can set a bind off.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum With {
+    /// Also the mouse.
+    Any,
+    Key,
+    /// It is done while a button of the mouse is held.
+    Button,
 }
 
 impl Bind {
+    pub fn with(&self) -> With {
+        let node = parts(&self.line("X")).map(|p| p.0);
+        let drags = |n: &Node| n.kids.first().is_some_and(|k| k.name.starts_with("drag-"));
+        // (uwc has only keys in a mode, and says more than a title only of keys.)
+        let only_key = |n: &Node| self.mode.is_some() || n.props.iter().any(|p| p.0 != "title");
+        match node {
+            Some(n) if drags(&n) => With::Button,
+            Some(n) if only_key(&n) => With::Key,
+            _ => With::Any,
+        }
+    }
+
     /// A new one that runs a command.
     pub fn command(command: &str) -> Self {
         let rest = format!("{{ spawn-sh {}; }}", edit::quoted(command));
-        Self { key: None, first: None, rest, own: false }
+        Self { key: None, first: None, rest, own: false, mode: None }
     }
 
     pub fn line(&self, key: &str) -> String {
@@ -65,6 +92,20 @@ struct Trigger([bool; 4], u32, bool);
 const MODS: [(&str, usize); 7] =
     [("Super", 0), ("Logo", 0), ("Win", 0), ("Alt", 1), ("Ctrl", 2), ("Control", 2), ("Shift", 3)];
 
+/// The mouse, as uwc writes it. In a trigger they are numbers that no key has.
+const MOUSE: [&str; 9] = [
+    "MouseLeft",
+    "MouseRight",
+    "MouseMiddle",
+    "MouseBack",
+    "MouseForward",
+    "WheelUp",
+    "WheelDown",
+    "WheelLeft",
+    "WheelRight",
+];
+const ON_THE_MOUSE: u32 = 0xf000_0000;
+
 fn lower(k: u32) -> u32 {
     if (0x41..=0x5a).contains(&k) {
         k + 0x20
@@ -73,7 +114,7 @@ fn lower(k: u32) -> u32 {
     }
 }
 
-/// None: a button of the mouse, or nothing that is known.
+/// None: nothing that is known.
 fn trigger(key: &str, mod_key: &str, release: Option<bool>) -> Option<Trigger> {
     let of = |m: &str| {
         let m = if m == "Mod" { mod_key } else { m };
@@ -83,6 +124,9 @@ fn trigger(key: &str, mod_key: &str, release: Option<bool>) -> Option<Trigger> {
     let mut mods = [false; 4];
     for m in before.split('+').filter(|m| !m.is_empty()) {
         mods[of(m)?] = true;
+    }
+    if let Some(i) = MOUSE.iter().position(|m| *m == last) {
+        return Some(Trigger(mods, ON_THE_MOUSE + i as u32, false));
     }
     let tap = of(last).map(|m| ["Super_L", "Alt_L", "Control_L", "Shift_L"][m]);
     let name = tap.unwrap_or(last);
@@ -120,9 +164,16 @@ fn only_these(nodes: &[Node]) -> bool {
     sections(nodes).next().is_some() && !sections(nodes).any(over)
 }
 
-/// Whether a file has keys at all.
-pub fn any_in(text: &str) -> bool {
-    sections(&kdl::parse(text).unwrap_or_default()).next().is_some()
+/// Whether a file has keys at all, or this mode.
+pub fn any_in(text: &str, mode: Option<&str>) -> bool {
+    let nodes = kdl::parse(text).unwrap_or_default();
+    mode.map_or_else(|| sections(&nodes).next().is_some(), |m| in_mode(&nodes, m).is_some())
+}
+
+/// The `mode "NAME" { }` that counts: the last one.
+fn in_mode<'a>(nodes: &'a [Node], name: &str) -> Option<&'a Node> {
+    let is = |n: &&Node| n.name == "mode" && n.args.first().and_then(kdl::Val::as_str) == Some(name);
+    nodes.iter().rfind(is)
 }
 
 /// Whether the keys in a file are the only ones.
@@ -131,14 +182,14 @@ pub fn only_in(text: &str) -> bool {
 }
 
 impl Binds {
-    /// Those that always work, with their key and the rest of them.
-    fn read<'a>(&self, all: &'a [One]) -> Vec<(Trigger, Node, String, &'a One)> {
+    /// Those of a mode, or that always work, with their key and the rest of them.
+    fn read<'a>(&self, all: &'a [One], mode: Option<&str>) -> Vec<Read<'a>> {
         let one = |o: &'a One| {
             let (n, rest) = parts(&o.config)?;
             Some((trigger_of(&n, &self.mod_key)?, n, rest, o))
         };
         let mut seen = Vec::new();
-        let all = all.iter().filter(|o| o.mode.is_none()).filter_map(one);
+        let all = all.iter().filter(|o| o.mode.as_deref() == mode).filter_map(one);
         // (Of two for one key the first works.)
         all.filter(|b| {
             !seen.contains(&b.0) && {
@@ -152,7 +203,7 @@ impl Binds {
     /// What is on such a key now, other than `but`, and as which of them.
     pub fn on<'a>(&self, keys: &'a [String], but: &Bind) -> Option<(&'a String, String)> {
         let mine = but.key.as_ref().and_then(|k| self.trigger(k, but));
-        let all = self.read(&self.binds);
+        let all = self.read(&self.binds, but.mode.as_deref());
         keys.iter().find_map(|k| {
             let wanted = self.trigger(k, but).filter(|t| Some(*t) != mine)?;
             Some((k, all.iter().find(|b| b.0 == wanted)?.3.what.clone()))
@@ -175,11 +226,6 @@ impl Binds {
         }
         let nodes = kdl::parse(text).unwrap_or_default();
         let own: Vec<_> = sections(&nodes).flat_map(|n| &n.kids).filter_map(|n| trigger_of(n, &self.mod_key)).collect();
-        let now = self.read(&self.binds);
-        let under = if only_these(&nodes) { Vec::new() } else { self.read(&self.under) };
-        let stays = |u: &(Trigger, Node, String, &One)| now.iter().any(|b| b.0 == u.0 && b.2 == u.2);
-        // The ones that lost their key: they may have another now.
-        let mut lost: Vec<_> = under.iter().filter(|u| !stays(u)).collect();
         let mut all = vec![Item {
             app: App::Uwc,
             way: way(&["binds"]),
@@ -192,38 +238,123 @@ impl Binds {
             about: t!("what it runs is typed first, and then you press the key for it").into(),
             more: String::new(),
         }];
-        let mut add =
-            |key: Option<&Node>, first: Option<&(Trigger, Node, String, &One)>, rest: &str, one: &One, own| {
-                let value = if key.is_some() { one.shown.clone() } else { String::new() };
-                let mut what = one.what.chars();
-                all.push(Item {
-                    app: App::Uwc,
-                    way: way(&["binds", &key.or(first.map(|f| &f.1)).map_or(String::new(), |n| n.name.clone())]),
-                    page: page(),
-                    group: one.group.clone(),
-                    name: what.next().map_or(String::new(), |c| c.to_uppercase().chain(what).collect()),
-                    default: first
-                        .map_or_else(|| if own { String::new() } else { value.clone() }, |f| f.3.shown.clone()),
-                    value,
-                    about: one.action.clone(),
-                    more: String::new(),
-                    kind: Kind::Key(Box::new(Bind {
-                        key: key.map(|n| n.name.clone()),
-                        first: first.map(|f| f.1.name.clone()),
-                        rest: rest.into(),
-                        own,
-                    })),
-                });
-            };
-        for (t, n, rest, one) in &now {
-            let own = own.contains(t) && !under.iter().any(|u| u.0 == *t && u.2 == *rest);
+        let mut modes = vec![None];
+        for o in self.binds.iter().chain(&self.under).filter(|o| o.mode.is_some()) {
+            if !modes.contains(&o.mode.as_deref()) {
+                modes.push(o.mode.as_deref());
+            }
+        }
+        for mode in modes {
+            let now = self.read(&self.binds, mode);
+            let under = if mode.is_none() && only_these(&nodes) { Vec::new() } else { self.read(&self.under, mode) };
+            self.rows(&mut all, mode, (&now, &under), |t| mode.is_some() || own.contains(t));
+        }
+        all
+    }
+
+    /// Those of one mode. `own`: whether the config has something for a key.
+    fn rows(
+        &self,
+        all: &mut Vec<Item>,
+        mode: Option<&str>,
+        (now, under): (&[Read], &[Read]),
+        own: impl Fn(&Trigger) -> bool,
+    ) {
+        let stays = |u: &Read| now.iter().any(|b| b.0 == u.0 && b.2 == u.2);
+        // The ones that lost their key: they may have another now.
+        let mut lost: Vec<_> = under.iter().filter(|u| !stays(u)).collect();
+        let mut add = |key: Option<&Node>, first: Option<&Read>, rest: &str, one: &One, own| {
+            let value = if key.is_some() { one.shown.clone() } else { String::new() };
+            let mut what = one.what.chars();
+            all.push(Item {
+                app: App::Uwc,
+                way: way(&[
+                    mode.unwrap_or("binds"),
+                    &key.or(first.map(|f| &f.1)).map_or(String::new(), |n| n.name.clone()),
+                ]),
+                page: page(),
+                group: mode.map_or_else(|| one.group.clone(), |m| t!("In the mode {}", m)),
+                name: what.next().map_or(String::new(), |c| c.to_uppercase().chain(what).collect()),
+                default: first.map_or_else(|| if own { String::new() } else { value.clone() }, |f| f.3.shown.clone()),
+                value,
+                about: one.action.clone(),
+                more: String::new(),
+                kind: Kind::Key(Box::new(Bind {
+                    key: key.map(|n| n.name.clone()),
+                    first: first.map(|f| f.1.name.clone()),
+                    rest: rest.into(),
+                    own,
+                    mode: mode.map(Into::into),
+                })),
+            });
+        };
+        for (t, n, rest, one) in now {
+            let own = own(t) && !under.iter().any(|u| u.0 == *t && u.2 == *rest);
             let first = if own { lost.iter().position(|u| u.2 == *rest).map(|i| lost.remove(i)) } else { None };
             add(Some(n), first, rest, one, own);
         }
         for u in lost {
             add(None, Some(u), &u.2, u.3, false);
         }
-        all
+    }
+
+    /// The config with a bind of a mode on another key. A mode in the config takes the place of the one that uwc comes
+    /// with: so all of it goes there.
+    fn moved_in(&self, mode: &str, text: &str, bind: &Bind, to: Option<&str>) -> Result<String, String> {
+        let from = bind.key.as_ref().and_then(|k| self.trigger(k, bind));
+        let new = to.and_then(|k| self.trigger(k, bind));
+        let quoted = edit::quoted(mode);
+        let mut text = text.to_string();
+        if !any_in(&text, Some(mode)) {
+            let all = self.read(&self.binds, Some(mode));
+            let all: String = all.iter().map(|b| format!("    {} {}\n", b.1.name, b.2)).collect();
+            text = edit::at_the_end(&text, &format!("mode {quoted} {{\n{all}}}"));
+        }
+        let find = |text: &str, which: Option<Trigger>| -> Result<Option<Node>, String> {
+            let nodes = kdl::parse(text)?;
+            let kids = in_mode(&nodes, mode).map(|n| n.kids.clone()).unwrap_or_default();
+            Ok(kids.into_iter().find(|n| which.is_some() && trigger_of(n, &self.mod_key) == which))
+        };
+        // Whatever was on the new key: that is of this one now.
+        while let Some(n) = find(&text, new.filter(|n| Some(*n) != from))? {
+            text = edit::take(&text, &n);
+        }
+        match (find(&text, from)?, to) {
+            (Some(n), Some(to)) => text = edit::put(&text, n.at.all.start..n.at.args.start, to),
+            (None, Some(to)) => {
+                let nodes = kdl::parse(&text)?;
+                let Some(n) = in_mode(&nodes, mode) else { return Err(format!("mode {quoted}?")) };
+                let line = bind.line(to);
+                text = edit::into_block(&text, n, |before| format!("{}{line}", before.unwrap_or("")));
+            }
+            (Some(n), None) => text = edit::take(&text, &n),
+            (None, None) => (),
+        }
+        // All of it as it comes: then it need not be there.
+        let nodes = kdl::parse(&text)?;
+        let Some(n) = in_mode(&nodes, mode) else { return Ok(text) };
+        let same = |kid: &Node, u: &Read| {
+            trigger_of(kid, &self.mod_key) == Some(u.0) && text[kid.at.args.start..kid.at.all.end].trim() == u.2
+        };
+        let under = self.read(&self.under, Some(mode));
+        let all = !under.is_empty() && n.kids.len() == under.len();
+        if all && under.iter().all(|u| n.kids.iter().any(|k| same(k, u))) {
+            text = edit::take(&text, n);
+        }
+        Ok(text)
+    }
+
+    /// What has to be in the config for it, to say to somebody.
+    pub fn told(&self, bind: &Bind, to: Option<&str>) -> String {
+        if let Some(m) = &bind.mode {
+            let text = self.moved_in(m, "", bind, to).unwrap_or_default();
+            return text.split_whitespace().collect::<Vec<_>>().join(" ").replace("; }", "; };");
+        }
+        let mut line = to.map_or(String::new(), |t| bind.line(t) + "; ");
+        if let Some(k) = &bind.key {
+            line += &format!("{k} {{ none; }} ");
+        }
+        format!("binds defaults=true {{ {line}}}")
     }
 
     /// The config with this bind on another key (None: on none).
@@ -232,6 +363,9 @@ impl Binds {
         let new = to.and_then(|k| self.trigger(k, bind));
         if from.is_some() && from == new {
             return Ok(text.into());
+        }
+        if let Some(m) = &bind.mode {
+            return self.moved_in(m, text, bind, to);
         }
         // Whatever the file says about the new key: that is of this one now.
         let mut text = self.without(text, |t, _| Some(t) == new)?;
@@ -247,7 +381,7 @@ impl Binds {
         text = self.without(&text, |t, _| Some(t) == from)?;
         // Without the file there is something on the old key, or there may be.
         let includes = nodes.iter().any(|n| n.name == "include");
-        let under = !only_these(&nodes) && self.read(&self.under).iter().any(|u| Some(u.0) == from);
+        let under = !only_these(&nodes) && self.read(&self.under, None).iter().any(|u| Some(u.0) == from);
         if let Some(key) = bind.key.as_ref().filter(|_| under || includes || written.is_none()) {
             let release = from.is_some_and(|f| f.2) && trigger(key, &self.mod_key, None).is_some_and(|t| !t.2);
             text = add(&text, &format!("{key}{} {{ none; }}", if release { " on-release=true" } else { "" }))?;
@@ -261,6 +395,13 @@ impl Binds {
         let first = bind.first.as_ref().and_then(|k| self.trigger(k, bind));
         if let Some((_, what)) = bind.first.as_ref().and_then(|f| self.on(std::slice::from_ref(f), bind)) {
             return Err(t!("Its key is of \"{}\" now: give that another one first.", what));
+        }
+        if let Some(m) = &bind.mode {
+            // (One of your own goes away; what is as it comes stays.)
+            return match (&bind.first, bind.own) {
+                (None, false) => Ok(text.into()),
+                (first, _) => self.moved_in(m, text, bind, first.as_deref()),
+            };
         }
         self.without(text, |t, n| Some(t) == key || (Some(t) == first && is_none(n)))
     }
@@ -337,6 +478,11 @@ pub fn alone(k: Keysym) -> bool {
 impl Binds {
     pub fn pressed(&self, on_it: Keysym, gives: Keysym, held: Modifiers) -> Vec<String> {
         pressed(on_it, gives, held, &self.mod_key)
+    }
+
+    /// What was done with the mouse, as uwc tells it, as it is written.
+    pub fn on_mouse(&self, button: &str) -> String {
+        button.split('+').map(|p| if p == self.mod_key { "Mod" } else { p }).collect::<Vec<_>>().join("+")
     }
 
     /// `Mod+D` as it is on the keyboard.
@@ -433,7 +579,7 @@ mod tests {
         assert!(rows(&one).contains(&"Terminal:  (Super+T)".into()), "{:?}", rows(&one));
         assert!(back(&one, "Terminal").unwrap_err().contains("close window"));
         let two = moved(&one, "Terminal", Some("Mod+Q"));
-        assert_eq!(rows(&two).len(), 3);
+        assert_eq!(rows(&two).len(), 4);
         assert!(!two.contains("none"), "{two}");
         assert_eq!(back(&one, "Close").unwrap(), "");
     }
@@ -452,6 +598,70 @@ mod tests {
         let two = moved(&one, "Spawn sh", Some("Mod+J"));
         assert_eq!(two, one.replace("Mod+H", "Mod+J"), "nothing was on its key");
         assert_eq!(moved(&one, "Spawn sh", None), "");
+    }
+
+    #[test]
+    fn the_mouse() {
+        let one = moved("", "Drag move", Some("Mod+Ctrl+MouseMiddle"));
+        assert!(one.contains("    Mod+Ctrl+MouseMiddle { drag-move; }\n    Mod+MouseLeft { none; }\n"), "{one}");
+        assert!(rows(&one).contains(&"Drag move: Super+Ctrl+MouseMiddle (Super+MouseLeft)".into()), "{:?}", rows(&one));
+        assert_eq!(back(&one, "Drag move").unwrap(), "");
+        // A key goes to the wheel, and takes what is there.
+        let two = moved("", "Close", Some("Mod+WheelUp"));
+        assert!(two.contains("Mod+WheelUp { close-window; }"), "{two}");
+        let b = binds(&two);
+        assert_eq!(b.on(&["Super+WheelUp".into()], &bind(&two, "Terminal")).unwrap().1, "close window");
+        assert!(b.on(&["Super+WheelDown".into()], &bind(&two, "Terminal")).is_none());
+        assert_eq!(b.on_mouse("Super+Shift+WheelUp"), "Mod+Shift+WheelUp");
+        let with = |rest: &str| Bind { rest: rest.into(), ..Bind::command("x") }.with();
+        assert_eq!(with("title=\"x\" { drag-resize; }"), With::Button);
+        assert_eq!(with("allow-when-locked=true { spawn \"x\"; }"), With::Key);
+        assert_eq!(with("title=\"x\" { spawn \"drag-x\"; }"), With::Any);
+    }
+
+    #[test]
+    fn the_keys_of_a_mode() {
+        let one = |key: &str, what: &str, mode: Option<&str>| One {
+            mode: mode.map(Into::into),
+            shown: key.into(),
+            what: what.into(),
+            config: format!("{key} {{ {what}; }}"),
+            ..Default::default()
+        };
+        let comes =
+            vec![one("H", "left", Some("resize")), one("Return", "leave", Some("resize")), one("Mod+H", "help", None)];
+        let with = |text: &str| {
+            let nodes = kdl::parse(text).unwrap();
+            let mut now = comes.clone();
+            if let Some(n) = in_mode(&nodes, "resize") {
+                now.retain(|o| o.mode.is_none());
+                now.extend(n.kids.iter().map(|k| one(&k.name, &k.kids[0].name, Some("resize"))));
+            }
+            Binds { mod_key: "Super".into(), binds: now, under: comes.clone(), ..Default::default() }
+        };
+        let of = |text: &str, name: &str| {
+            let all = with(text).items(text);
+            let i = all.into_iter().find(|i| i.name == name).unwrap();
+            let Kind::Key(b) = i.kind else { panic!() };
+            (*b, i.value, i.default)
+        };
+        let to = |text: &str, name: &str, k| with(text).moved(text, &of(text, name).0, k).unwrap();
+        let first = to("// x\n", "Left", Some("J"));
+        assert_eq!(first, "// x\n\nmode \"resize\" {\n    J { left; }\n    Return { leave; }\n}\n");
+        assert_eq!((of(&first, "Left").1, of(&first, "Left").2), ("J".into(), "H".into()));
+        assert!(!of(&first, "Leave").0.own);
+        assert_eq!(with(&first).back(&first, &of(&first, "Leave").0).unwrap(), first, "that was as it comes");
+        assert_eq!(with(&first).back(&first, &of(&first, "Left").0).unwrap(), "// x\n");
+        // The key of another one in the mode; what always works has nothing to do with it.
+        let b = with(&first);
+        assert_eq!(b.on(&["Return".into()], &of(&first, "Left").0).unwrap().1, "leave");
+        assert_eq!(b.on(&["Super+H".into()], &of(&first, "Left").0), None);
+        let two = to(&first, "Left", Some("Return"));
+        assert!(two.contains("{\n    Return { left; }\n}"), "{two}");
+        assert_eq!(of(&two, "Leave").1, "", "it has no key");
+        let three = to(&two, "Leave", Some("Q"));
+        assert!(three.contains("Return { left; }\n    Q { leave; }"), "{three}");
+        assert_eq!(to(&three, "Leave", None), two);
     }
 
     #[test]

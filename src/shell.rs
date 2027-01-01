@@ -362,6 +362,7 @@ impl Shell {
             }
             News::Mode(m) => self.wallpaper_mode(&m),
             News::Binds(all) => self.keys_are(all.lines),
+            News::Button(_) => (),
             News::Accent(c) => {
                 if std::mem::replace(&mut self.accent, c) != c {
                     self.redraw();
