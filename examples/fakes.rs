@@ -228,6 +228,7 @@ async fn activate(s: &ObjectServer, saved: &str, name: String, kind: &'static st
         let point = match name.as_str() {
             "Café" => "3",
             "Cellar" => "5",
+            "School" => "6",
             _ => "1",
         };
         set_wifi(s, &at, point).await;
@@ -291,8 +292,15 @@ impl Manager {
         #[zbus(object_server)] s: &ObjectServer,
     ) -> fdo::Result<(OwnedObjectPath, OwnedObjectPath)> {
         let ssid = s.interface::<_, Point>(&point).await?.get().await.ssid;
-        let password =
-            settings.get("802-11-wireless-security").and_then(|p| p.get("psk")?.downcast_ref::<String>().ok());
+        let of = |part: &str, name: &str| settings.get(part).and_then(|p| p.get(name)?.downcast_ref::<String>().ok());
+        let mut password = of("802-11-wireless-security", "psk");
+        if of("802-11-wireless-security", "key-mgmt").as_deref() == Some("wpa-eap") {
+            let all = ["identity", "password", "phase2-auth", "domain-suffix-match"].map(|n| of("802-1x", n));
+            password.clone_from(&all[1]);
+            let has = |n: &str| settings.get("802-1x").is_some_and(|p| p.contains_key(n));
+            let (system, file) = (has("system-ca-certs"), has("ca-cert"));
+            println!("login {} system={system} file={file}", all.map(|a| a.unwrap_or("-".into())).join(" "));
+        }
         // (Not allowed to save it for everybody: it has to say whose it is.)
         if settings.get("connection").is_none_or(|c| !c.contains_key("permissions")) {
             return Err(fdo::Error::AccessDenied("for everybody".into()));
@@ -378,7 +386,11 @@ impl Wireless {
     #[zbus(property)]
     fn access_points(&self) -> Vec<OwnedObjectPath> {
         drop(scan());
-        (1..=if CALLED.load(Relaxed) { 5 } else { 4 }).map(|i| path(format!("{ROOT}/AccessPoint/{i}"))).collect()
+        [1, 2, 3, 4, 6]
+            .into_iter()
+            .chain(CALLED.load(Relaxed).then_some(5))
+            .map(|i| path(format!("{ROOT}/AccessPoint/{i}")))
+            .collect()
     }
     #[zbus(property)]
     fn active_access_point(&self) -> OwnedObjectPath {
@@ -402,7 +414,9 @@ impl Point {
     }
     #[zbus(property)]
     fn rsn_flags(&self) -> u32 {
-        if self.locked {
+        if self.ssid == "School" {
+            0x288
+        } else if self.locked {
             0x188
         } else {
             0
@@ -470,6 +484,7 @@ fn network() -> zbus::Result<Connection> {
         .serve_at(ap(3), point("Café", 60, false))?
         .serve_at(ap(4), point("Neighbour", 40, true))?
         .serve_at(ap(5), point("Cellar", 70, true))?
+        .serve_at(ap(6), point("School", 50, true))?
         .serve_at(format!("{ROOT}/Settings/1"), saved("Neighbour", "802-11-wireless"))?
         .serve_at(format!("{ROOT}/Settings/2"), saved("Work", "vpn"))?
         .name("org.freedesktop.NetworkManager")?

@@ -58,6 +58,121 @@ pub enum Kind {
     Vpn,
 }
 
+/// How a name and a password get to the server of a school or an office.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Way {
+    #[default]
+    Peap,
+    TtlsPap,
+    TtlsMschap,
+}
+
+impl Way {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Peap => "PEAP, MSCHAPv2",
+            Self::TtlsPap => "TTLS, PAP",
+            Self::TtlsMschap => "TTLS, MSCHAPv2",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Peap => Self::TtlsPap,
+            Self::TtlsPap => Self::TtlsMschap,
+            Self::TtlsMschap => Self::Peap,
+        }
+    }
+}
+
+/// How to know that it is their server. Anybody can give a network the same name, and would get the password.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub enum Check {
+    /// Its certificate is from somebody whom the system trusts.
+    #[default]
+    System,
+    /// From whoever has this one.
+    File(String),
+    Nothing,
+}
+
+/// What such a network wants.
+#[derive(Default)]
+pub struct Login {
+    pub user: String,
+    pub password: Secret,
+    pub way: Way,
+    pub check: Check,
+    /// Typed; None: what comes after the @.
+    pub server: Option<String>,
+}
+
+impl Login {
+    pub fn server(&self) -> &str {
+        self.server.as_deref().unwrap_or_else(|| self.user.rsplit_once('@').map_or("", |u| u.1))
+    }
+
+    /// For the thread; this one stays, to be made right.
+    pub fn copy(&self) -> Self {
+        let mut password = Secret::new();
+        self.password.text().chars().for_each(|c| password.push(c));
+        Self {
+            user: self.user.clone(),
+            password,
+            way: self.way,
+            check: self.check.clone(),
+            server: self.server.clone(),
+        }
+    }
+
+    /// Why it cannot be tried like this.
+    pub fn lacks(&self) -> Option<String> {
+        if self.user.is_empty() {
+            return Some(t!("it needs your user name").into());
+        }
+        if self.password.letters() == 0 {
+            return Some(t!("it needs your password").into());
+        }
+        match &self.check {
+            // (Somebody else has a certificate that the system trusts too.)
+            Check::System if self.server().is_empty() => {
+                Some(t!("it needs the name of the server: the school or office has it on its site").into())
+            }
+            Check::File(f) if !std::path::Path::new(f).is_file() => Some(t!("there is no file {}", f)),
+            _ => None,
+        }
+    }
+
+    /// In NetworkManager's words.
+    fn settings(&self) -> Props {
+        let (eap, inner) = match self.way {
+            Way::Peap => ("peap", "mschapv2"),
+            Way::TtlsPap => ("ttls", "pap"),
+            Way::TtlsMschap => ("ttls", "mschapv2"),
+        };
+        let mut all = Props::from([
+            ("eap".into(), own(vec![eap])),
+            ("identity".into(), own(self.user.as_str())),
+            ("password".into(), own(self.password.text())),
+            ("phase2-auth".into(), own(inner)),
+        ]);
+        match &self.check {
+            Check::System => drop(all.insert("system-ca-certs".into(), own(true))),
+            // (Bytes, with a 0 at the end.)
+            Check::File(f) => drop(all.insert("ca-cert".into(), own(format!("file://{f}\0").into_bytes()))),
+            Check::Nothing => return all,
+        }
+        if !self.server().is_empty() {
+            all.insert("domain-suffix-match".into(), own(self.server()));
+        }
+        all
+    }
+}
+
+fn own<'a>(v: impl Into<Value<'a>>) -> OwnedValue {
+    v.into().try_to_owned().expect("no file descriptor")
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Net {
     pub kind: Kind,
@@ -114,6 +229,7 @@ pub enum Do {
     Look(bool),
     Wifi(bool),
     Connect(Box<Net>, Option<Secret>),
+    Login(Box<Net>, Box<Login>),
     /// Look for the wireless network that has this name and does not say so.
     Find(String),
     Disconnect(Box<Net>),
@@ -397,7 +513,11 @@ fn act(s: &Service, d: Do, to: &Sender<Event>) {
             return;
         }
         Do::Connect(net, typed) => {
-            let r = connect(s, &net, typed.as_ref());
+            let r = connect(s, &net, typed.as_ref().map(Typed::Password).as_ref());
+            (net, r)
+        }
+        Do::Login(net, l) => {
+            let r = connect(s, &net, Some(&Typed::Login(&l)));
             (net, r)
         }
         Do::Disconnect(net) => {
@@ -473,12 +593,32 @@ fn how(net: &Net) -> &'static str {
     }
 }
 
+/// What somebody typed for a network.
+enum Typed<'a> {
+    Password(&'a Secret),
+    Login(&'a Login),
+}
+
 /// Another password for a network that is known. The rest of how it is set up stays: you may have changed that.
-fn new_password(s: &Service, saved: &str, net: &Net, password: &str) -> zbus::Result<()> {
+fn new_password(s: &Service, saved: &str, net: &Net, typed: &Typed) -> zbus::Result<()> {
     let answer = s.call(saved, SETTINGS, "GetSettings", &())?;
     let mut all = answer.body().deserialize::<HashMap<String, Props>>()?;
-    with_password(&mut all, how(net), password);
+    with(&mut all, net, typed);
     s.call(saved, SETTINGS, "Update", &(all,)).map(drop)
+}
+
+fn with(all: &mut HashMap<String, Props>, net: &Net, typed: &Typed) {
+    match typed {
+        Typed::Password(p) => with_password(all, how(net), p.text()),
+        Typed::Login(l) => {
+            let security = all.entry(SECURITY.into()).or_default();
+            for old in ["psk", "psk-flags"] {
+                security.remove(old);
+            }
+            security.insert("key-mgmt".into(), own("wpa-eap"));
+            all.insert("802-1x".into(), l.settings());
+        }
+    }
 }
 
 fn with_password(all: &mut HashMap<String, Props>, how: &str, password: &str) {
@@ -491,7 +631,7 @@ fn with_password(all: &mut HashMap<String, Props>, how: &str, password: &str) {
 }
 
 /// The error, and whether it was likely the password.
-fn connect(s: &Service, net: &Net, typed: Option<&Secret>) -> Result<(), (String, bool)> {
+fn connect(s: &Service, net: &Net, typed: Option<&Typed>) -> Result<(), (String, bool)> {
     let failed = |e: zbus::Error| (plain(&e), false);
     let (device, point) = (object(net.device.as_ref()), object(net.point.as_ref()));
     // What the device does now ends with this.
@@ -510,21 +650,21 @@ fn connect(s: &Service, net: &Net, typed: Option<&Secret>) -> Result<(), (String
     let mut fresh = None;
     let answer = if net.known() || net.kind == Kind::Wired {
         if let (Some(t), Some(saved)) = (typed, &net.saved) {
-            new_password(s, saved, net, t.text()).map_err(failed)?;
+            new_password(s, saved, net, t).map_err(failed)?;
         }
         s.call(ROOT, NM, "ActivateConnection", &(object(net.saved.as_ref()), &device, &point)).map_err(failed)?
     } else {
-        let mut settings: HashMap<&str, HashMap<&str, Value>> = HashMap::new();
+        let mut settings: HashMap<String, Props> = HashMap::new();
         if let Some(me) = only_mine(s) {
-            settings.insert("connection", HashMap::from([("permissions", Value::from(vec![me]))]));
+            settings.insert("connection".into(), Props::from([("permissions".into(), own(vec![me]))]));
         }
         if net.hidden {
-            let name = Value::from(net.name.as_bytes().to_vec());
-            settings.insert("802-11-wireless", HashMap::from([("ssid", name), ("hidden", Value::from(true))]));
+            let name = own(net.name.as_bytes().to_vec());
+            let hidden = Props::from([("ssid".into(), name), ("hidden".into(), own(true))]);
+            settings.insert("802-11-wireless".into(), hidden);
         }
         if let Some(t) = typed {
-            let security = HashMap::from([("key-mgmt", Value::from(how(net))), ("psk", Value::from(t.text()))]);
-            settings.insert(SECURITY, security);
+            with(&mut settings, net, t);
         }
         let a = s.call(ROOT, NM, "AddAndActivateConnection", &(settings, &device, &point)).map_err(failed)?;
         fresh = a.body().deserialize::<(OwnedObjectPath, OwnedObjectPath)>().ok();
@@ -575,6 +715,10 @@ fn connect(s: &Service, net: &Net, typed: Option<&Secret>) -> Result<(), (String
         let ask = format!("nmcli --ask connection up \"{}\"", net.name);
         return Err((t!("it did not connect; if its password is not saved: {}", ask), false));
     }
+    if matches!(net.kind, Kind::Wifi { lock: Lock::Account, .. }) {
+        let why = t!("it did not connect: are the name, the password and its server right?");
+        return Err((why.into(), true));
+    }
     let locked = matches!(net.kind, Kind::Wifi { lock: Lock::Password | Lock::Sae, .. });
     let why = if locked { t!("it did not connect: is the password right?") } else { t!("it did not connect") };
     Err((why.into(), locked))
@@ -616,6 +760,41 @@ mod tests {
         with_password(&mut all, "wpa-psk", "secret");
         assert_eq!(all["ipv4"], ip);
         assert_eq!(all[SECURITY], HashMap::from([("key-mgmt".into(), v("wpa-psk")), ("psk".into(), v("secret"))]));
+    }
+
+    #[test]
+    fn a_login_checks_whose_server_it_is() {
+        let mut l = Login::default();
+        assert!(l.lacks().unwrap().contains("user name"));
+        l.user = "ann".into();
+        assert!(l.lacks().unwrap().contains("password"));
+        "secret".chars().for_each(|c| l.password.push(c));
+        assert!(l.lacks().unwrap().contains("server"));
+        l.user = "ann@uni.example".into();
+        assert_eq!((l.lacks(), l.server()), (None, "uni.example"));
+        let text = |p: &Props, n: &str| get::<String>(p, n);
+        let p = l.copy().settings();
+        assert_eq!(text(&p, "domain-suffix-match").unwrap(), "uni.example");
+        assert_eq!(
+            (get::<bool>(&p, "system-ca-certs"), text(&p, "phase2-auth").unwrap()),
+            (Some(true), "mschapv2".into())
+        );
+        assert_eq!(get::<Vec<String>>(&p, "eap").unwrap(), ["peap"]);
+        (l.server, l.way) = (Some("radius.uni.example".into()), Way::TtlsPap);
+        l.check = Check::File("/nowhere/ca.pem".into());
+        assert!(l.lacks().unwrap().contains("/nowhere/ca.pem"));
+        let p = l.settings();
+        assert_eq!(get::<Vec<u8>>(&p, "ca-cert").unwrap(), b"file:///nowhere/ca.pem\0");
+        assert_eq!(text(&p, "domain-suffix-match").unwrap(), "radius.uni.example");
+        assert!(!p.contains_key("system-ca-certs"));
+        // For one that is known: what it had before is gone, and the rest stays.
+        let ip = Props::from([("method".into(), own("manual"))]);
+        let old = Props::from([("ca-cert".into(), own("x"))]);
+        let mut all = HashMap::from([("ipv4".to_string(), ip.clone()), ("802-1x".into(), old)]);
+        l.check = Check::Nothing;
+        with(&mut all, &net(Kind::Wifi { strength: 1, lock: Lock::Account }, "x", Is::Off), &Typed::Login(&l));
+        assert_eq!((&all["ipv4"], text(&all[SECURITY], "key-mgmt").unwrap()), (&ip, "wpa-eap".into()));
+        assert!(!all["802-1x"].contains_key("ca-cert") && !all["802-1x"].contains_key("domain-suffix-match"));
     }
 
     #[test]

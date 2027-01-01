@@ -293,7 +293,8 @@ polkit takes only one. Without polkit there is nothing to ask, and restarting ma
 - **Networks** are NetworkManager's (`networking.networkmanager.enable = true;` on NixOS). The bar has the name of the
   wireless network and of tunnels that are on, "offline" when there is nothing, and nothing when a cable simply works. A
   network that does not say its name: "Hidden network" in the list asks for it. One that wants more than a password (at a
-  school, an office): set it up with `nmtui` once.
+  school, an office) asks for your user name too, and checks that it talks to the right server: the one after the @ of
+  your name, or as the site of the school says. One that wants a certificate of your own: `nmtui`, once.
 - **Bluetooth** is BlueZ's (`hardware.bluetooth.enable = true;`). It looks for new devices while the list is open. The bar
   only has it when a battery is nearly empty.
 - **The tray** has the pictures of programs, on the accent color when one wants attention. One that is black on black is

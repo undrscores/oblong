@@ -33,6 +33,13 @@ impl Entry {
         Self { typed: Secret::new(), used: Instant::now(), asking: None, asks: String::new(), note: None }
     }
 
+    /// With something in it already.
+    pub fn with(text: &str) -> Self {
+        let mut e = Self::new();
+        text.chars().for_each(|c| e.typed.push(c));
+        e
+    }
+
     pub fn said(&mut self, s: Said) {
         match s {
             Said::Right => (),

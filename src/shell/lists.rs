@@ -9,7 +9,7 @@ use crate::clipboard::Clip;
 use crate::entry::Entry;
 use crate::ipc::Choice;
 use crate::list::{Row, View};
-use crate::network::{self, Is, Lock, Net, Network};
+use crate::network::{self, Check, Is, Lock, Net, Network};
 use crate::rules;
 use crate::tasks::{pad, size, Task};
 use crate::tray::{self, Item, Tray};
@@ -42,6 +42,8 @@ enum What {
         back: bool,
     },
     Network,
+    /// What a network wants to know besides a password.
+    Account(Box<Net>),
     Bluetooth,
     /// What was typed: only what matches shows.
     Clipboard(String),
@@ -109,6 +111,7 @@ enum Act {
     Preset(String),
     /// Its name, and whether it is ours.
     Task(String, bool),
+    Login(Field),
     /// (There is nothing to do with it.)
     Key(String),
 }
@@ -131,13 +134,28 @@ impl Act {
             (Self::RuleTag(a), Self::RuleTag(b)) => a == b,
             (Self::RuleSwitch(a), Self::RuleSwitch(b)) => a == b,
             (Self::Task(a, ours), Self::Task(b, of)) => a == b && ours == of,
+            (Self::Login(a), Self::Login(b)) => a == b,
             _ => std::mem::discriminant(self) == std::mem::discriminant(other),
         }
     }
 }
 
+/// A row of what a network with an account wants.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Field {
+    User,
+    Password,
+    Way,
+    System,
+    File,
+    Unchecked,
+    Server,
+    Connect,
+}
+
 /// What the typed text is for.
 enum Typing {
+    Login(Field),
     /// The name of a network.
     Name,
     Net(Box<Net>),
@@ -164,6 +182,14 @@ struct Listing {
     finding: Option<String>,
 }
 
+impl Listing {
+    /// Asks what a network with an account wants: first the name.
+    fn account(&mut self, net: Box<Net>) {
+        (self.what, self.chosen, self.moved) = (What::Account(net), Act::Login(Field::User), true);
+        self.typing = Some((Typing::Login(Field::User), Entry::new()));
+    }
+}
+
 /// The list of what runs.
 #[derive(Default)]
 pub struct Tasks {
@@ -179,6 +205,7 @@ pub struct Tasks {
 #[derive(Default)]
 pub struct Lists {
     pub tasks: Tasks,
+    login: network::Login,
     open: Option<Listing>,
     pub tray: Option<Tray>,
     pub network: Option<Network>,
@@ -457,6 +484,7 @@ impl Shell {
     pub(super) fn close_list(&mut self) {
         self.lists.tasks.enough.store(true, Relaxed);
         (self.lists.tasks.sure, self.lists.tasks.all) = (None, Vec::new());
+        self.lists.login = network::Login::default();
         self.wallpapers.forget();
         (self.lists.open, self.lists.choice) = (None, None);
         if let Some(a) = self.lists.asked.take() {
@@ -519,6 +547,8 @@ impl Shell {
                     if net.known() || matches!(net.kind, network::Kind::Wifi { lock: Lock::Open, .. }) {
                         l.note = Some((t!("connecting to {}", net.name), false));
                         self.lists.network.iter().for_each(|n| n.ask(network::Do::Connect(net.clone(), None)));
+                    } else if matches!(net.kind, network::Kind::Wifi { lock: Lock::Account, .. }) {
+                        l.account(net);
                     } else {
                         l.note = (!heard).then(|| {
                             (t!("{} does not answer. Is the name right? Its password tries anyway.", net.name), true)
@@ -531,7 +561,9 @@ impl Shell {
                 Some(l) if l.what == What::Network && l.typing.is_none() => {
                     l.used = Instant::now();
                     l.note = Some((format!("{}: {why}", net.name), true));
-                    if password {
+                    if password && matches!(net.kind, network::Kind::Wifi { lock: Lock::Account, .. }) {
+                        (l.what, l.moved) = (What::Account(net), false);
+                    } else if password {
                         l.typing = Some((Typing::Net(net), Entry::new()));
                     }
                 }
@@ -637,6 +669,28 @@ impl Shell {
                     all.extend(part);
                 }
                 t!("Network").into()
+            }
+            What::Account(n) => {
+                let (i, check) = (&self.lists.login, &self.lists.login.check);
+                let or = |t: &str, or: &str| if t.is_empty() { or.to_string() } else { t.to_string() };
+                let mut add = |r: Row, f| all.push((r, Act::Login(f)));
+                let typed = if i.password.letters() > 0 { t!("typed") } else { t!("to be typed") };
+                add(Row { right: or(&i.user, t!("to be typed")), ..Row::new(t!("User name")) }, Field::User);
+                add(Row { right: typed.into(), ..Row::new(t!("Password")) }, Field::Password);
+                add(Row { right: i.way.name().into(), ..Row::new(t!("How it is sent")) }, Field::Way);
+                all.push(line());
+                let mut add = |r: Row, f| all.push((r, Act::Login(f)));
+                let file = if let Check::File(f) = check { f.clone() } else { String::new() };
+                add(mark(t!("A server that the system trusts"), *check == Check::System, String::new()), Field::System);
+                add(mark(t!("One with this certificate"), matches!(check, Check::File(_)), file), Field::File);
+                add(mark(t!("Any server: not safe"), *check == Check::Nothing, String::new()), Field::Unchecked);
+                if *check != Check::Nothing {
+                    let or = or(i.server(), if *check == Check::System { t!("to be typed") } else { t!("any") });
+                    add(Row { right: or, ..Row::new(t!("Name of the server")) }, Field::Server);
+                }
+                all.push(line());
+                all.push((Row::new(t!("Connect")), Act::Login(Field::Connect)));
+                n.name.clone()
             }
             What::Bluetooth => {
                 let Some(s) = &self.lists.blue else { return (String::new(), all) };
@@ -809,12 +863,17 @@ impl Shell {
         }
         let entry = l.typing.as_ref().map(|(t, e)| {
             let hint = match t {
+                Typing::Login(Field::User) => t!("your user name, like ann@school.example").into(),
+                Typing::Login(Field::File) => t!("the file with the certificate").into(),
+                Typing::Login(Field::Server) => t!("the name of the server, like school.example").into(),
+                Typing::Login(_) => t!("your password").into(),
                 Typing::Name => t!("the name of the network").into(),
                 Typing::Net(n) => t!("the password of {}", n.name),
                 Typing::Code => t!("the code").into(),
             };
             // (Whose it is stays there to read when something is typed.)
-            let mut look = if matches!(t, Typing::Name) { e.open_look() } else { e.look() };
+            let open = matches!(t, Typing::Name | Typing::Login(Field::User | Field::File | Field::Server));
+            let mut look = if open { e.open_look() } else { e.look() };
             if look.typed > 0 && look.note.is_empty() {
                 look.note.clone_from(&hint);
             }
@@ -835,7 +894,7 @@ impl Shell {
             _ => "",
         };
         let typed = l.what.typed().cloned();
-        let wide = matches!(l.what, What::Keys(_) | What::Tasks(_));
+        let wide = matches!(l.what, What::Keys(_) | What::Tasks(_) | What::Account(_));
         let view = View { title, typed, hint: hint.into(), rows, note, wide, entry };
         // (Not on the switch, so that Enter does not turn it off, and not on the way back.)
         if !l.moved {
@@ -871,7 +930,11 @@ impl Shell {
 
     /// The panel, if there should be one.
     pub(super) fn list_panel(&mut self, now: Instant, wake: &mut Wake) -> Option<(String, Place)> {
-        let reads = self.lists.open.as_ref().is_some_and(|l| matches!(l.what, What::Keys(_) | What::Tasks(_)));
+        let reads = self
+            .lists
+            .open
+            .as_ref()
+            .is_some_and(|l| matches!(l.what, What::Keys(_) | What::Tasks(_) | What::Account(_)));
         let timeout = self.config.lists.timeout.max(if reads { READING } else { Duration::ZERO });
         // (It says what it does, which can take longer than that.)
         if let Some(l) = self.lists.open.as_mut().filter(|l| l.finding.is_some()) {
@@ -953,6 +1016,28 @@ impl Shell {
                         n.ask(network::Do::Find(typed.text().into()));
                     }
                 }
+                Some((Typing::Login(f), _)) => {
+                    let i = &mut self.lists.login;
+                    let text = typed.text().trim().to_string();
+                    let mut next = Field::Connect;
+                    match f {
+                        Field::User => {
+                            i.user = text;
+                            if i.password.letters() == 0 {
+                                next = Field::Password;
+                                l.typing = Some((Typing::Login(next), Entry::new()));
+                            }
+                        }
+                        Field::File => {
+                            let home = std::env::var("HOME").unwrap_or_default();
+                            let file = text.strip_prefix("~/").map(|f| format!("{home}/{f}"));
+                            i.check = Check::File(file.unwrap_or(text));
+                        }
+                        Field::Server => i.server = Some(text),
+                        _ => i.password = typed,
+                    }
+                    (l.chosen, l.moved) = (Act::Login(next), true);
+                }
                 Some((Typing::Net(net), _)) => {
                     l.note = Some((t!("connecting to {}", net.name), false));
                     if let Some(n) = &self.lists.network {
@@ -1019,6 +1104,7 @@ impl Shell {
         let last = acts.len().saturating_sub(1);
         let lines = self.config.lists.lines;
         match k {
+            Some(Key::Close) if matches!(l.what, What::Account(_)) => self.list_back(),
             Some(Key::Close) => self.close_list(),
             Some(Key::Previous) => go(view.step(was, -1)),
             Some(Key::Next) => go(view.step(was, 1)),
@@ -1064,7 +1150,47 @@ impl Shell {
         } else if let What::Rules(app) = &l.what {
             (l.chosen, l.note) = (Act::Program(app.clone()), None);
             l.what = What::Programs;
+        } else if let What::Account(net) = &l.what {
+            (l.chosen, l.note) = (Act::Net(net.clone()), None);
+            l.what = What::Network;
+            self.lists.login = network::Login::default();
         }
+    }
+
+    /// Something of what a network with an account wants.
+    fn login(&mut self, f: Field) {
+        let (Some(l), i) = (&mut self.lists.open, &mut self.lists.login) else { return };
+        let What::Account(net) = &l.what else { return };
+        let text = match f {
+            Field::Way => return i.way = i.way.next(),
+            Field::System => return i.check = Check::System,
+            Field::Unchecked => {
+                let text = t!("whoever calls a network {} can get your password then", net.name);
+                (i.check, l.note) = (Check::Nothing, Some((text, true)));
+                return;
+            }
+            Field::Connect => {
+                if let Some(why) = i.lacks() {
+                    l.note = Some((why, true));
+                } else if let Some(t) = &self.lists.network {
+                    t.ask(network::Do::Login(net.clone(), Box::new(i.copy())));
+                    l.note = Some((t!("connecting to {}", net.name), false));
+                    (l.chosen, l.what) = (Act::Net(net.clone()), What::Network);
+                }
+                return;
+            }
+            Field::User => i.user.clone(),
+            Field::Server => i.server().into(),
+            Field::File => {
+                if let Check::File(f) = &i.check {
+                    f.clone()
+                } else {
+                    String::new()
+                }
+            }
+            Field::Password => String::new(),
+        };
+        l.typing = Some((Typing::Login(f), Entry::with(&text)));
     }
 
     fn list_forget(&mut self) {
@@ -1214,6 +1340,7 @@ impl Shell {
                 }
                 self.close_list();
             }
+            Act::Login(f) => self.login(f),
             Act::Wifi(on) => self.lists.network.iter().for_each(|t| t.ask(network::Do::Wifi(!on))),
             Act::Power(on) => self.lists.bluetooth.iter().for_each(|t| t.ask(bluetooth::Do::Power(!on))),
             Act::Hidden => l.typing = Some((Typing::Name, Entry::new())),
@@ -1226,7 +1353,8 @@ impl Shell {
                 } else if !n.ready() {
                     l.note = Some((t!("there is no cable in it").into(), true));
                 } else if account && !n.known() {
-                    l.note = Some((t!("it wants an account too: nmtui, in a terminal, sets that up").into(), true));
+                    self.lists.login = network::Login::default();
+                    l.account(n);
                 } else if locked && !n.known() {
                     l.typing = Some((Typing::Net(n), Entry::new()));
                 } else {

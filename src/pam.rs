@@ -85,7 +85,13 @@ impl Secret {
     }
 
     pub fn take(&mut self) -> Self {
-        std::mem::replace(self, Self::new())
+        std::mem::take(self)
+    }
+}
+
+impl Default for Secret {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
