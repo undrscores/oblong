@@ -13,7 +13,7 @@ use crate::reminders::Reminder;
 use crate::shell::Of;
 
 /// Every command, for `--help`.
-pub const COMMANDS: [(&str, &str); 42] = [
+pub const COMMANDS: [(&str, &str); 43] = [
     ("bar [show|hide]", "have the bar on the screen always, or not (without a word: the other of the two)"),
     ("launcher", "start an application, or put the launcher away"),
     ("controls", "volume, speakers, microphone, brightness, HDR and night light, or put them away"),
@@ -50,8 +50,9 @@ pub const COMMANDS: [(&str, &str); 42] = [
     ("keys", "what every key does: type to search"),
     ("wallpaper [next|previous|random]", "the pictures of your wallpaper folder; or another one at once"),
     ("rules", "a program of a window that is open: on which tag it opens, whether it floats and so on, from now on"),
-    ("preset [NAME]", "bring back the windows that were saved under this name; alone it lists the presets"),
-    ("preset save NAME", "remember which windows are open, and where"),
+    ("presets", "the list of what was saved with `preset save`, to bring one back"),
+    ("preset [NAME]", "bring back the windows, zones, bookmarks and view that were saved under this name; alone it prints the presets"),
+    ("preset save NAME", "remember which windows are open and where, and the places on the canvas"),
     ("preset forget NAME", "take that away"),
     ("choose [TITLE]", "a list of the lines that it reads; prints the one you choose: ls | oblong choose File"),
     ("share", "the same for xdg-desktop-portal-wlr, which asks what a program may see of the screen"),
@@ -136,6 +137,7 @@ pub enum Request {
     Screenshot(Of, Duration),
     ReadText,
     Rules,
+    Presets,
     Preset(presets::Do),
     /// Of a part that is chosen first; None: end it, or of the monitor.
     Record(Option<Of>),
@@ -190,6 +192,7 @@ impl Request {
             ("wallpaper", _) => return Err("`wallpaper` takes next, previous, random or nothing".into()),
             ("screenshot", "text") => Self::ReadText,
             ("rules", "") => Self::Rules,
+            ("presets", "") => Self::Presets,
             ("preset", "") => Self::Preset(presets::Do::List),
             ("preset", words) => {
                 let (what, name) = words.split_once(char::is_whitespace).unwrap_or((words, ""));

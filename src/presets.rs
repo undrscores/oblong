@@ -1,11 +1,12 @@
-//! Presets: which windows are open and where, under a name, to bring them back later. In a file in the state directory.
+//! Presets: which windows are open and where, with the zones and bookmarks of the canvas and what the screen shows of it,
+//! under a name, to bring them back later. In a file in the state directory.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::uwc::{State, Viewport, Window};
+use crate::uwc::{State, Viewport, Window, Zone};
 
 /// What `oblong preset` is asked.
 #[derive(Clone, PartialEq, Debug)]
@@ -40,7 +41,53 @@ pub struct Placed {
     pub minimized: bool,
 }
 
-pub type Presets = BTreeMap<String, Vec<Placed>>;
+/// A bookmark of uwc, or what the screen showed.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct Mark {
+    pub tag: u32,
+    /// Its number; 0 for the screen.
+    #[serde(default)]
+    pub n: u32,
+    pub x: f32,
+    pub y: f32,
+    pub zoom: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(from = "Stored")]
+pub struct Preset {
+    pub windows: Vec<Placed>,
+    /// Those that were made while uwc ran. (The others are in its config anyway.)
+    pub zones: Vec<Zone>,
+    pub bookmarks: Vec<Mark>,
+    pub view: Option<Mark>,
+}
+
+/// As it is in the file: once it was only the windows.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Stored {
+    Windows(Vec<Placed>),
+    All {
+        windows: Vec<Placed>,
+        #[serde(default)]
+        zones: Vec<Zone>,
+        #[serde(default)]
+        bookmarks: Vec<Mark>,
+        view: Option<Mark>,
+    },
+}
+
+impl From<Stored> for Preset {
+    fn from(s: Stored) -> Self {
+        match s {
+            Stored::Windows(windows) => Self { windows, ..Self::default() },
+            Stored::All { windows, zones, bookmarks, view } => Self { windows, zones, bookmarks, view },
+        }
+    }
+}
+
+pub type Presets = BTreeMap<String, Preset>;
 
 pub fn file() -> Option<PathBuf> {
     crate::apps::dir("XDG_STATE_HOME", ".local/state").map(|d| d.join("oblong/presets.json"))
@@ -61,8 +108,44 @@ fn view(s: &State, monitor: &str) -> Viewport {
     s.monitor(monitor).map(|m| m.viewport).filter(|v| v.zoom > 0.0).unwrap_or(Viewport { x: 0.0, y: 0.0, zoom: 1.0 })
 }
 
+/// How everything is now.
+pub fn now(s: &State, app: impl Fn(&str) -> Option<String>) -> Preset {
+    let m = s.monitor(&s.selmon);
+    let mark = |tag, n, v: Viewport| Mark { tag, n, x: v.x, y: v.y, zoom: v.zoom };
+    let tags = m.map(|m| &m.tags[..]).unwrap_or_default();
+    Preset {
+        windows: windows(s, app),
+        zones: s.zones.iter().filter(|z| z.saved).cloned().collect(),
+        bookmarks: tags.iter().flat_map(|t| t.bookmarks.iter().map(|b| mark(t.n, b.n, b.view))).collect(),
+        view: m.zip(tags.iter().find(|t| t.active)).map(|(m, t)| mark(t.n, 0, m.viewport)).filter(|v| v.zoom > 0.0),
+    }
+}
+
+impl Preset {
+    pub fn is_empty(&self) -> bool {
+        self.windows.is_empty() && self.zones.is_empty() && self.bookmarks.is_empty()
+    }
+
+    /// What uwc is told to have the zones and bookmarks. (Others that are there stay.)
+    pub fn places(&self, protocol: u32) -> Vec<String> {
+        let zone = |z: &Zone| format!("zone set {} {} {} {} {} {}", z.tag, z.x, z.y, z.width, z.height, z.name);
+        let mark = |b: &Mark| format!("bookmark set {} {} {} {} {}", b.tag, b.n, b.x, b.y, b.zoom);
+        let marks = self.bookmarks.iter().filter(|_| protocol >= 9).map(mark);
+        self.zones.iter().map(zone).chain(marks).collect()
+    }
+
+    /// And for the screen to show what it did.
+    pub fn look(&self, protocol: u32) -> Vec<String> {
+        let to = |v: &Mark| {
+            let zoom = if protocol >= 9 { format!(" {}", v.zoom) } else { String::new() };
+            [format!("view {}", v.tag), format!("panto {} {}{zoom}", v.x, v.y)]
+        };
+        self.view.iter().flat_map(to).collect()
+    }
+}
+
 /// The windows that are open now. `app`: the `.desktop` file for an app-id.
-pub fn now(s: &State, app: impl Fn(&str) -> Option<String>) -> Vec<Placed> {
+fn windows(s: &State, app: impl Fn(&str) -> Option<String>) -> Vec<Placed> {
     let ours = |w: &&Window| !w.app_id.is_empty() && w.tags != 0 && !w.widget && w.swallowed_by.is_none();
     let one = |w: &Window| {
         let v = view(s, &w.monitor);
@@ -166,7 +249,7 @@ mod tests {
     #[test]
     fn who_takes_which_place() {
         let was = [window(1, "foot", "a"), window(2, "foot", "b"), window(3, "mpv", "film")];
-        let was = now(&state(was.into(), Viewport::default()), |_| None);
+        let was = windows(&state(was.into(), Viewport::default()), |_| None);
         let is = [window(7, "foot", "b"), window(8, "foot", "other"), window(9, "foot", "c")];
         assert_eq!(assign(&was, &is), [Some(8), Some(7), None]);
     }
@@ -175,7 +258,7 @@ mod tests {
     fn a_pinned_one_keeps_its_place_on_the_screen() {
         let at = |x, y, zoom| Viewport { x, y, zoom };
         let w = Window { pinned: true, x: 150.0, y: 100.0, ..window(1, "mpv", "film") };
-        let was = now(&state(vec![w], at(100.0, 100.0, 2.0)), |_| None);
+        let was = windows(&state(vec![w], at(100.0, 100.0, 2.0)), |_| None);
         assert_eq!((was[0].x, was[0].y), (100.0, 0.0));
         let w = window(5, "mpv", "film");
         let to = was[0].commands(&w, &state(vec![w.clone()], at(0.0, 0.0, 1.0)));
@@ -183,8 +266,26 @@ mod tests {
     }
 
     #[test]
+    fn the_canvas_too() {
+        let text = r#"{"selmon": "A", "monitors": [{"name": "A", "viewport": {"x": 10, "y": -20, "zoom": 0.5},
+                "tags": [{"n": 1}, {"n": 2, "active": true, "bookmarks": [{"n": 3, "x": 1, "y": 2, "zoom": 1.5}]}]}],
+            "zones": [{"name": "my mail", "tag": 2, "x": 0, "y": 5, "width": 800, "height": 600, "saved": true},
+                {"name": "fixed", "tag": 1, "x": 0, "y": 0, "width": 8, "height": 6, "saved": false}]}"#;
+        let was = now(&serde_json::from_str(text).unwrap(), |_| None);
+        assert!(!was.is_empty() && was.windows.is_empty());
+        assert_eq!(was.places(9), ["zone set 2 0 5 800 600 my mail", "bookmark set 2 3 1 2 1.5"]);
+        assert_eq!(was.look(9), ["view 2", "panto 10 -20 0.5"]);
+        assert_eq!((was.places(8).len(), was.look(8)[1].as_str()), (1, "panto 10 -20"));
+        let file = serde_json::to_string(&BTreeMap::from([("a", &was)])).unwrap();
+        assert_eq!(serde_json::from_str::<Presets>(&file).unwrap()["a"], was);
+        // From before there was more than windows.
+        let old: Presets = serde_json::from_str(r#"{"b": [{"app_id": "foot", "tag": 2}]}"#).unwrap();
+        assert_eq!((old["b"].windows.len(), old["b"].view), (1, None));
+    }
+
+    #[test]
     fn a_tiled_one_goes_back_into_the_layout() {
-        let was = now(
+        let was = windows(
             &state(vec![Window { floating: false, tags: 4, ..window(1, "foot", "") }], Viewport::default()),
             |_| None,
         );

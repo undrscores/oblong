@@ -484,6 +484,7 @@ impl Shell {
             Request::Remind(r) => return Ok(self.remind(r)),
             Request::StopReminder => self.forget_reminder(None)?,
             Request::Preset(what) => return self.preset(what),
+            Request::Presets => self.toggle_presets(&self.state.selmon.clone()),
             Request::Rules => self.toggle_rules(&self.state.selmon.clone())?,
             Request::ReadText => self.shoot(Of::Part, shots::For::Text)?,
             Request::StopTimer => self.stop_timer()?,

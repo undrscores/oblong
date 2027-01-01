@@ -13,14 +13,29 @@ struct Drag {
     moved: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Naming {
+    Zone,
+    Preset,
+}
+
+impl Naming {
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Zone => t!("Name of what the screen shows now: "),
+            Self::Preset => t!("Save all windows and places as: "),
+        }
+    }
+}
+
 pub(super) struct Map {
     pub output: String,
     pub used: Instant,
     drag: Option<Drag>,
     /// With the keyboard.
     chosen: Option<Hit>,
-    /// The name of a new zone, while it is typed.
-    naming: Option<String>,
+    /// The name of a new zone or preset, while it is typed.
+    naming: Option<(Naming, String)>,
 }
 
 impl Map {
@@ -38,7 +53,7 @@ impl Map {
             Some(_) => None,
             None => self.chosen.clone().or(under),
         };
-        Look { fit, chosen, naming: self.naming.as_deref() }
+        Look { fit, chosen, naming: self.naming.as_ref().map(|n| (n.0.hint(), &*n.1)) }
     }
 }
 
@@ -135,14 +150,21 @@ impl Shell {
         let Some(map) = &mut self.map else { return };
         map.used = Instant::now();
         self.panels.iter_mut().filter(|p| p.kind == Kind::Canvas).for_each(|p| p.dirty = true);
-        if let Some(name) = &mut map.naming {
+        if let Some((what, name)) = &mut map.naming {
             match e.keysym {
                 Keysym::Escape => map.naming = None,
                 Keysym::BackSpace => drop(name.pop()),
                 Keysym::Return | Keysym::KP_Enter => {
-                    let name = map.naming.take().unwrap_or_default();
-                    if !name.trim().is_empty() {
-                        self.uwc.send(&format!("zone save {}", name.trim()));
+                    let (what, name) = (*what, name.trim().to_string());
+                    map.naming = None;
+                    match what {
+                        _ if name.is_empty() => (),
+                        Naming::Zone => self.uwc.send(&format!("zone save {name}")),
+                        Naming::Preset => {
+                            if let Err(e) = self.preset(crate::presets::Do::Save(name)) {
+                                self.say(e);
+                            }
+                        }
                     }
                 }
                 _ if held.ctrl || held.alt || held.logo => (),
@@ -182,8 +204,16 @@ impl Shell {
             },
             _ if e.keysym == Keysym::a => Some("overview".into()),
             _ if e.keysym == Keysym::z => {
-                map.naming = Some(String::new());
+                map.naming = Some((Naming::Zone, String::new()));
                 None
+            }
+            _ if e.keysym == Keysym::s => {
+                map.naming = Some((Naming::Preset, String::new()));
+                None
+            }
+            _ if e.keysym == Keysym::p => {
+                let output = map.output.clone();
+                return self.toggle_presets(&output);
             }
             // (With Alt a bookmark, as in uwc itself.)
             _ => {
@@ -203,7 +233,7 @@ impl Shell {
         let windows = self.state.windows_on(m, m.shown()).map(|w| (w.id.to_string(), l.fit.middle(map::window(w))));
         let tags = l.tags.iter().map(|(n, r)| (n.to_string(), (r.x + r.w / 2.0, r.y + r.h / 2.0)));
         let places: Vec<_> = map::places(&self.state, m).iter().map(|h| format!("{h:?}")).collect();
-        serde_json::json!({ "chosen": map.chosen.as_ref().map(|h| format!("{h:?}")), "naming": map.naming,
+        serde_json::json!({ "chosen": map.chosen.as_ref().map(|h| format!("{h:?}")), "naming": map.naming.as_ref().map(|n| &n.1),
             "places": places,
             "windows": windows.collect::<HashMap<_, _>>(), "tags": tags.collect::<HashMap<_, _>>() })
     }
