@@ -176,6 +176,8 @@ pub struct Notifications {
     pub history: usize,
     /// The programs whose notifications never show, and are not counted.
     pub mute: Vec<String>,
+    /// Out of pictures, films and shared screens.
+    pub private: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -441,6 +443,7 @@ impl Default for Config {
                 most: 4,
                 history: 50,
                 mute: Vec::new(),
+                private: true,
             },
             lock: Lock {
                 clock: "%H:%M".into(),
@@ -822,6 +825,7 @@ impl Config {
                         "most" => c.most = s.number(1.0, 50.0)? as usize,
                         "history" => c.history = s.number(1.0, 1000.0)? as usize,
                         "mute" => c.mute = s.list()?,
+                        "private" => c.private = s.flag()?,
                         _ => return s.unknown("notifications"),
                     }
                 }
@@ -1110,10 +1114,10 @@ pub fn under(file: Option<&Path>) -> R<Config> {
     text.map_or(Ok(Config::default()), |t| Config::default().with(&t).map_err(named))
 }
 
-/// Everything together. A file that is not there is as good as an empty one.
+/// Everything together, with the changes that are in a file of our own (files.rs). A file that is not there is as good as an empty one.
 pub fn read(file: Option<&Path>) -> R<Config> {
     let Some(file) = file else { return under(None) };
-    over(&under(Some(file))?, file)
+    crate::files::over(&over(&under(Some(file))?, file)?, file)
 }
 
 /// What a file says, on top of this.

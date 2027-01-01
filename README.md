@@ -140,8 +140,15 @@ and the rest stay as you wrote them, and what you write there shows in the windo
 would not take. After another resolution or scale it asks whether the picture is right, and goes back when nobody says
 so.
 
-If something else makes those files (Home Manager), it cannot write them: a change is only for now then, and the window
-says which line to put there. Window rules, your own bar items and settings for one input device are only in the files.
+If something else makes those files (Home Manager, the Nix store), your changes go into a file of oblong's own that is read
+after yours, `~/.local/state/oblong/changes.kdl`: they stay, and your config is not touched. Delete makes one as your config
+says again. For changes to uwc this line has to be at the end of uwc's config, once:
+
+```kdl
+include "~/.local/state/oblong/uwc.kdl" optional=true
+```
+
+Window rules, your own bar items and settings for one input device are only in the files.
 
 The page "Keys" has every key that uwc has something on. Enter on one, and the next key you press is it; Delete instead
 of a key leaves it without one, and Delete on its line makes it as it comes. A key that is taken already is only given
@@ -242,11 +249,12 @@ When a browser, a call or OBS wants to see the screen, oblong shows a list of th
 is no. For as long as a program looks, the bar says "sharing", and what; a click goes to the window. Chromium asks twice,
 the second time when you press "Share" in its own dialog: the list then starts at what you chose, so Enter does.
 
-Others then see your notifications too. This in uwc's config keeps them on your screen and out of every picture of it,
-your own screenshots as well (`oblong-inbox` are the missed ones, `oblong-list` is the clipboard):
+Your notifications, and the list of the missed ones, stay on your screen and out of every picture of it, your own
+screenshots as well; `notifications { private false; }` changes that. For the lists of oblong, such as the clipboard, this in
+uwc's config does the same:
 
 ```kdl
-rule { match namespace="oblong-notifications"; hide-from-capture true; }
+rule { match namespace="oblong-list"; hide-from-capture true; }
 ```
 
 On NixOS the list is set up. Elsewhere tell the portal, in `~/.config/xdg-desktop-portal-wlr/config` (0.8 or newer for

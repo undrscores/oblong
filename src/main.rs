@@ -18,6 +18,7 @@ mod doctor;
 mod draw;
 mod edit;
 mod entry;
+mod files;
 mod greet;
 mod icon;
 mod ipc;

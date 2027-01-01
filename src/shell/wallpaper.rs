@@ -13,6 +13,7 @@ use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options:
 
 use super::*;
 use crate::edit::{self, way};
+use crate::files::Files;
 use crate::settings::Described;
 use crate::shot::Picture;
 
@@ -379,17 +380,9 @@ impl Shell {
 
     /// One setting in oblong's config; None: as it comes.
     pub(super) fn write_own(&self, setting: &[&str], value: Option<&str>) -> Result<(), String> {
-        let file = self.file.as_ref().ok_or(t!("oblong has no config file"))?;
-        let was = crate::config::read_text(file)?.unwrap_or_default();
-        let new = match value {
-            Some(v) => edit::set(&was, &way(setting), v)?,
-            None => edit::unset(&was, &way(setting))?,
-        };
-        let check = |f: &Path| {
-            let text = crate::config::read_text(f)?.unwrap_or_default();
-            Config::default().with(&text).map(drop)
-        };
-        edit::write(file, &new, check).map_err(|w| w.what)
+        let files = Files::oblong(self.file.as_ref().ok_or(t!("oblong has no config file"))?);
+        let (file, new) = files.changed(&way(setting), value, "\"\"")?;
+        edit::write(&file, &new, |_| files.check(&file, &new)).map_err(|w| w.what)
     }
 
     fn tag_shown(&self) -> u32 {
@@ -427,7 +420,7 @@ impl Shell {
         self.wallpapers.file.clone_from(&d.config);
         // (Again: a change of tag just before it was asked may only have been heard of now.)
         self.wallpapers.tag = self.tag_shown();
-        let config = d.config.as_ref().and_then(|f| crate::config::read_text(f).ok().flatten());
+        let config = d.config.as_ref().map(|f| Files::uwc(f).text());
         self.wallpapers.own = config.and_then(|c| own_of(&c, self.wallpapers.tag));
         if let Some(expected) = self.wallpapers.expect.take() {
             if expected != self.wallpapers.current {
@@ -507,7 +500,12 @@ impl Shell {
 
     /// `tag`: for this one only, and whether it is to have its own.
     fn write_wallpaper(&self, value: &str, tag: Option<(u32, bool)>) -> Result<(), String> {
-        let file = self.wallpapers.file.as_ref().ok_or(t!("uwc has no config file"))?;
+        let files = Files::uwc(self.wallpapers.file.as_ref().ok_or(t!("uwc has no config file"))?);
+        let setting = match tag {
+            None => way(&["options", "background-image"]),
+            Some((n, _)) => way(&[&format!("tag {n}"), "background-image"]),
+        };
+        let file = files.target(|t| edit::get(t, &setting).is_some());
         let was = crate::config::read_text(file)?.unwrap_or_default();
         let mut new = match tag {
             None => edit::set(&was, &way(&["options", "background-image"]), &edit::quoted(value))?,

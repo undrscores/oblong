@@ -314,16 +314,28 @@ impl Shell {
             items.get(name).is_some_and(|i| i.run.as_ref() == Some(&was.run) || (own && i.run.is_none()))
         });
         if c != self.config {
+            let private = c.notifications.private != self.config.notifications.private;
             if c.bar.show != self.config.bar.show {
                 self.kept = None;
             }
             self.config = c;
+            if private {
+                self.hide_notes();
+            }
             // They are made again: their size and place may be others.
             self.panels.clear();
             self.contents.clear();
         }
         self.fonts.set(&self.config.font);
         self.tell_looks();
+    }
+
+    /// Whether notifications are in pictures of the screen. (Not where there are none: uwc leaves them out.)
+    fn hide_notes(&mut self) {
+        for name in ["oblong-notifications", "oblong-inbox"] {
+            let hide = self.config.notifications.private;
+            self.uwc.send(&format!("rule {{ match namespace=\"{name}\"; hide-from-capture {hide}; }}"));
+        }
     }
 
     /// Writes down the font for the login screen.
@@ -369,6 +381,7 @@ impl Shell {
                     self.uwc.send("get focus-color");
                     // (It is gone when uwc has read its config again. An older uwc does not know it, and says no.)
                     self.uwc.send(FROZEN);
+                    self.hide_notes();
                     self.wallpapers_again();
                     self.ask_keys();
                 }

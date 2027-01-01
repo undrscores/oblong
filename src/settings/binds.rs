@@ -120,6 +120,16 @@ fn only_these(nodes: &[Node]) -> bool {
     sections(nodes).next().is_some() && !sections(nodes).any(over)
 }
 
+/// Whether a file has keys at all.
+pub fn any_in(text: &str) -> bool {
+    sections(&kdl::parse(text).unwrap_or_default()).next().is_some()
+}
+
+/// Whether the keys in a file are the only ones.
+pub fn only_in(text: &str) -> bool {
+    only_these(&kdl::parse(text).unwrap_or_default())
+}
+
 impl Binds {
     /// Those that always work, with their key and the rest of them.
     fn read<'a>(&self, all: &'a [One]) -> Vec<(Trigger, Node, String, &'a One)> {

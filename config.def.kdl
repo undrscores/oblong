@@ -100,6 +100,7 @@ notifications {                 // those you missed: `oblong notifications`, or 
     most 4                      // how many show at once
     history 50                  // how many are kept
     mute                        // programs whose notifications only go into the list, without a sign: mute "Discord". M in the list does it too
+    private true                // nobody sees them, or the list, in a shared screen, a film or a screenshot, yours neither
 }
 
 lock {                          // the lock screen: `oblong lock`. It is somewhere else every minute

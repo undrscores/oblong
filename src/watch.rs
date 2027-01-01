@@ -1,4 +1,4 @@
-//! Tells when the config was saved, or that of the system under it. Editors write a new file and give it the name of the
+//! Tells when the config was saved, that of the system under it, or our changes over it. Editors write a new file and give it the name of the
 //! old one, and a system changes a link somewhere on the way to it: so it is the directories that are watched, and
 //! whether something happened to the files is seen from the files. (uwc's config/watch.rs does the same.)
 
@@ -35,8 +35,8 @@ impl Watch {
     }
 
     fn look(&mut self, fd: &OwnedFd) -> bool {
-        let files: Vec<_> =
-            [Some(self.file.clone()), crate::config::system(&self.file)].into_iter().flatten().collect();
+        let files = [Some(self.file.clone()), crate::config::system(&self.file), crate::files::changes(&self.file)];
+        let files: Vec<_> = files.into_iter().flatten().collect();
         let itself = WatchFlags::DELETE_SELF | WatchFlags::MOVE_SELF;
         let inside = WatchFlags::CREATE
             | WatchFlags::DELETE
