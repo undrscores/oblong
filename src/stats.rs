@@ -52,6 +52,11 @@ fn times(stat: &str) -> Option<(u64, u64)> {
     Some((all.checked_sub(n.get(3)? + n.get(4)?)?, all))
 }
 
+/// All that the processors had, worked or not.
+pub fn ticks() -> Option<u64> {
+    read("/proc/stat").and_then(|t| times(&t)).map(|t| t.1)
+}
+
 fn share(before: (u64, u64), after: (u64, u64)) -> Option<u64> {
     let all = after.1.checked_sub(before.1).filter(|a| *a > 0)?;
     Some((after.0.saturating_sub(before.0) * 100 + all / 2) / all)

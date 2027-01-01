@@ -14,6 +14,7 @@ binds defaults=true {
     Mod+W title="Networks" { spawn "oblong" "network"; }
     Mod+Shift+B title="Bluetooth" { spawn "oblong" "bluetooth"; }
     Mod+Shift+T title="The tray" { spawn "oblong" "tray"; }
+    Ctrl+Shift+Escape title="Programs that run" { spawn "oblong" "tasks"; }
     Mod+V title="What you copied" { spawn "oblong" "clipboard"; }
     // (In place of uwc's own two, which need grim and slurp.)
     Print title="Screenshot of a part, a window or all" { spawn "oblong" "screenshot"; }

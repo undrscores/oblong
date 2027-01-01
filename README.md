@@ -101,6 +101,7 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | Mod+Shift+B | Bluetooth: Enter connects, or pairs what is new; Delete forgets it |
 | Mod+Shift+T, or a click on a program in the bar | the tray: Enter does what a click does, Right opens the menu (so does a right click in the bar) |
 | "cpu", "mem" and "gpu" in the bar | how busy the processor is, the memory in use and how warm the video card is. Leave them out of `bar { right ... }` if you do not want them |
+| a click on "cpu", "mem" or "gpu", or Ctrl+Shift+Escape | the programs that run, those first that take most of the processor; Right is by memory, and typing finds one. Enter goes to its window. Delete twice asks it to stop, Shift+Delete twice ends it without asking. It is measured only while this is open |
 | Mod+Shift+W, or "Wallpaper" in the launcher | the pictures of your wallpaper folder: Enter puts one behind everything. See [below](#wallpaper) |
 | Mod+V | what you copied: type to find it, Enter copies it again. Right (or a right click) pins one: it stays on top, also after a restart. Shift+Enter (or a middle click) opens an address or a file, and saves a picture. Delete forgets one, Shift+Delete all that is not pinned |
 | Print | a screenshot: click a window, draw a part, or Enter for the whole monitor. It is saved and copied; a click on the line that says so opens it |

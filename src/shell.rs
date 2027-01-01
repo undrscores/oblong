@@ -484,6 +484,7 @@ impl Shell {
             Request::Remind(r) => return Ok(self.remind(r)),
             Request::StopReminder => self.forget_reminder(None)?,
             Request::Preset(what) => return self.preset(what),
+            Request::Tasks { by_memory } => self.toggle_tasks(&self.state.selmon.clone(), by_memory),
             Request::Presets => self.toggle_presets(&self.state.selmon.clone()),
             Request::Rules => self.toggle_rules(&self.state.selmon.clone())?,
             Request::ReadText => self.shoot(Of::Part, shots::For::Text)?,
@@ -553,6 +554,10 @@ impl Shell {
             Action::Tray(item, click) => self.tray_click(item, click, output),
             Action::Oblong(r) => {
                 let done = match r {
+                    Request::Tasks { by_memory } => {
+                        self.toggle_tasks(output, by_memory);
+                        Ok(())
+                    }
                     Request::Network => self.toggle_network(output),
                     Request::Bluetooth => self.toggle_bluetooth(output),
                     r => self.request(r).map(drop),

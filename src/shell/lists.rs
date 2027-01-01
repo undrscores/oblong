@@ -1,5 +1,6 @@
 //! The lists: the tray and its menus, networks, Bluetooth, and what a program lets you choose from. What is in them, and what keys and clicks do there.
 
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 
 use super::*;
@@ -10,6 +11,7 @@ use crate::ipc::Choice;
 use crate::list::{Row, View};
 use crate::network::{self, Is, Lock, Net, Network};
 use crate::rules;
+use crate::tasks::{pad, size, Task};
 use crate::tray::{self, Item, Tray};
 use crate::uwc::Bind;
 use crate::words;
@@ -52,12 +54,14 @@ enum What {
     Rules(String),
     /// Windows that were saved.
     Presets,
+    /// What runs. What was typed: only what matches shows.
+    Tasks(String),
 }
 
 impl What {
     fn typed(&self) -> Option<&String> {
         match self {
-            Self::Clipboard(t) | Self::Keys(t) | Self::Choice(t) => Some(t),
+            Self::Clipboard(t) | Self::Keys(t) | Self::Choice(t) | Self::Tasks(t) => Some(t),
             _ => None,
         }
     }
@@ -103,6 +107,8 @@ enum Act {
     /// Its place in [`rules::SWITCHES`].
     RuleSwitch(usize),
     Preset(String),
+    /// Its name, and whether it is ours.
+    Task(String, bool),
     /// (There is nothing to do with it.)
     Key(String),
 }
@@ -124,6 +130,7 @@ impl Act {
             | (Self::Preset(a), Self::Preset(b)) => a == b,
             (Self::RuleTag(a), Self::RuleTag(b)) => a == b,
             (Self::RuleSwitch(a), Self::RuleSwitch(b)) => a == b,
+            (Self::Task(a, ours), Self::Task(b, of)) => a == b && ours == of,
             _ => std::mem::discriminant(self) == std::mem::discriminant(other),
         }
     }
@@ -157,8 +164,21 @@ struct Listing {
     finding: Option<String>,
 }
 
+/// The list of what runs.
+#[derive(Default)]
+pub struct Tasks {
+    pub to: Option<Sender<Vec<Task>>>,
+    all: Vec<Task>,
+    by_memory: bool,
+    /// The one that is to be ended if the same is pressed again, and whether it is asked.
+    sure: Option<(Act, bool)>,
+    /// Nobody looks any more.
+    enough: Arc<AtomicBool>,
+}
+
 #[derive(Default)]
 pub struct Lists {
+    pub tasks: Tasks,
     open: Option<Listing>,
     pub tray: Option<Tray>,
     pub network: Option<Network>,
@@ -315,6 +335,55 @@ impl Shell {
         Ok(())
     }
 
+    /// What runs, and how much it takes. With the other order it stays open.
+    pub(super) fn toggle_tasks(&mut self, output: &str, by_memory: bool) {
+        let open = self.lists.open.as_ref().is_some_and(|l| matches!(l.what, What::Tasks(_)));
+        let other = std::mem::replace(&mut self.lists.tasks.by_memory, by_memory) != by_memory;
+        if open && other {
+            return self.dirty(Kind::List);
+        }
+        self.toggle_list(What::Tasks(String::new()), output);
+        if open {
+            return;
+        }
+        self.lists.tasks.enough = Arc::default();
+        if let Some(to) = self.lists.tasks.to.clone() {
+            crate::tasks::watch(self.lists.tasks.enough.clone(), move |all| drop(to.send(all)));
+        }
+    }
+
+    pub fn tasks_are(&mut self, all: Vec<Task>) {
+        if self.lists.open.as_ref().is_some_and(|l| matches!(l.what, What::Tasks(_))) {
+            self.lists.tasks.all = all;
+            self.dirty(Kind::List);
+        } else {
+            self.lists.tasks.enough.store(true, Relaxed);
+        }
+    }
+
+    /// The first time it only asks: what is not saved in it is lost.
+    fn end_task(&mut self, force: bool) {
+        let Some(l) = &mut self.lists.open else { return };
+        let Act::Task(name, ours) = l.chosen.clone() else { return };
+        let tasks = &mut self.lists.tasks;
+        let Some(t) = tasks.all.iter().find(|t| t.name == name && t.ours == ours) else { return };
+        let this = (l.chosen.clone(), force);
+        l.note = Some(if tasks.sure.take().as_ref() == Some(&this) {
+            match t.end(force) {
+                Ok(()) if force => (t!("{} is ended", name), false),
+                Ok(()) => (t!("{} was asked to stop. If it does not: Shift+Delete", name), false),
+                Err(e) => (e, true),
+            }
+        } else {
+            tasks.sure = Some(this);
+            if t.is_vital() {
+                (t!("Your session may need {}. Once more ends it all the same", name), true)
+            } else {
+                (t!("Once more ends {}: what is not saved in it is lost", name), true)
+            }
+        });
+    }
+
     /// The list of the presets.
     pub(super) fn toggle_presets(&mut self, output: &str) {
         self.toggle_list(What::Presets, output);
@@ -386,6 +455,8 @@ impl Shell {
 
     /// (Whoever waits for a choice hears that there is none.)
     pub(super) fn close_list(&mut self) {
+        self.lists.tasks.enough.store(true, Relaxed);
+        (self.lists.tasks.sure, self.lists.tasks.all) = (None, Vec::new());
         self.wallpapers.forget();
         (self.lists.open, self.lists.choice) = (None, None);
         if let Some(a) = self.lists.asked.take() {
@@ -663,6 +734,28 @@ impl Shell {
                 }));
                 app.clone()
             }
+            What::Tasks(typed) => {
+                let tasks = &self.lists.tasks;
+                let typed = typed.to_lowercase();
+                let fits = |t: &&Task| typed.split_whitespace().all(|w| t.name.to_lowercase().contains(w));
+                let mut some: Vec<&Task> = tasks.all.iter().filter(fits).collect();
+                let by = |t: &Task| {
+                    let memory = t.memory as f64;
+                    if tasks.by_memory {
+                        (memory, 0.0)
+                    } else {
+                        (f64::from(t.busy.round()), memory)
+                    }
+                };
+                some.sort_by(|a, b| by(b).partial_cmp(&by(a)).unwrap_or(std::cmp::Ordering::Equal));
+                all.extend(some.into_iter().map(|t| {
+                    let many = if t.many() > 1 { format!(" ({})", t.many()) } else { String::new() };
+                    let busy = pad(&format!("{:.0}%", t.busy), 4);
+                    let right = format!("{busy}\u{2007}\u{2007}{}", size(t.memory));
+                    (Row { right, dim: !t.ours, ..Row::new(t.name.clone() + &many) }, Act::Task(t.name.clone(), t.ours))
+                }));
+                if tasks.by_memory { t!("Programs, by memory") } else { t!("Programs, by processor") }.into()
+            }
             What::Presets => {
                 all.extend(crate::presets::read().into_iter().map(|(name, p)| {
                     let right = t!("{} windows", p.windows.len());
@@ -701,10 +794,11 @@ impl Shell {
                     Some((t!("put pictures in {}", self.config.wallpaper.folder), false))
                 }
                 What::Programs if rows.is_empty() => Some((t!("no window is open").into(), false)),
+                What::Tasks(ref t) if rows.is_empty() && t.is_empty() => Some((t!("one moment").into(), false)),
                 What::Presets if rows.is_empty() => Some((t!("none yet: S on the map saves one").into(), false)),
                 What::Rules(_) => Some((t!("for windows that open from now on").into(), false)),
                 What::Keys(_) if self.lists.keys.is_empty() => Some((t!("one moment").into(), false)),
-                What::Clipboard(_) | What::Keys(_) | What::Choice(_) if rows.is_empty() => {
+                What::Clipboard(_) | What::Keys(_) | What::Choice(_) | What::Tasks(_) if rows.is_empty() => {
                     Some((t!("nothing like that").into(), false))
                 }
                 What::Bluetooth if rows.len() == 1 && self.lists.blue.as_ref().is_some_and(|b| b.on) => {
@@ -735,11 +829,13 @@ impl Shell {
             Act::Clip(ref c) if c.image().is_some() => t!("Right: pin it, Shift+Enter: save it"),
             Act::Clip(_) => t!("Right: pin it, Delete: forget it, with Shift: all"),
             Act::Preset(_) => t!("Enter: bring it back, Delete: forget it"),
+            Act::Task(..) if self.lists.tasks.by_memory => t!("Delete: end it, Right: by processor"),
+            Act::Task(..) => t!("Delete: end it, Right: by memory"),
             Act::Key(_) => t!("Escape: away with it"),
             _ => "",
         };
         let typed = l.what.typed().cloned();
-        let wide = matches!(l.what, What::Keys(_));
+        let wide = matches!(l.what, What::Keys(_) | What::Tasks(_));
         let view = View { title, typed, hint: hint.into(), rows, note, wide, entry };
         // (Not on the switch, so that Enter does not turn it off, and not on the way back.)
         if !l.moved {
@@ -775,7 +871,7 @@ impl Shell {
 
     /// The panel, if there should be one.
     pub(super) fn list_panel(&mut self, now: Instant, wake: &mut Wake) -> Option<(String, Place)> {
-        let reads = self.lists.open.as_ref().is_some_and(|l| matches!(l.what, What::Keys(_)));
+        let reads = self.lists.open.as_ref().is_some_and(|l| matches!(l.what, What::Keys(_) | What::Tasks(_)));
         let timeout = self.config.lists.timeout.max(if reads { READING } else { Duration::ZERO });
         // (It says what it does, which can take longer than that.)
         if let Some(l) = self.lists.open.as_mut().filter(|l| l.finding.is_some()) {
@@ -892,7 +988,18 @@ impl Shell {
         }
         let typing = l.what.typed().is_some();
         let k = key(e.keysym, held, typing);
-        if let (What::Clipboard(typed) | What::Keys(typed) | What::Choice(typed), None) = (&mut l.what, k) {
+        let other = k != Some(Key::Remove) && !e.keysym.is_modifier_key();
+        if other && self.lists.tasks.sure.take().is_some() {
+            l.note = None;
+        }
+        let sides = [Keysym::Left, Keysym::Right, Keysym::KP_Left, Keysym::KP_Right];
+        if matches!(l.what, What::Tasks(_)) && sides.contains(&e.keysym) {
+            self.lists.tasks.by_memory ^= true;
+            return;
+        }
+        if let (What::Clipboard(typed) | What::Keys(typed) | What::Choice(typed) | What::Tasks(typed), None) =
+            (&mut l.what, k)
+        {
             let was = typed.clone();
             match e.keysym {
                 Keysym::BackSpace => drop(typed.pop()),
@@ -925,6 +1032,7 @@ impl Shell {
             Some(Key::Right) => self.list_choose(true),
             Some(Key::Left) => self.list_back(),
             Some(Key::Remove) if held.shift && matches!(l.what, What::Clipboard(_)) => self.clips.clear(),
+            Some(Key::Remove) if matches!(l.what, What::Tasks(_)) => self.end_task(held.shift),
             Some(Key::Remove) => self.list_forget(),
             // (Where text is typed Left and Right are nothing else.)
             None if e.keysym == Keysym::Right && matches!(l.what, What::Clipboard(_)) => self.list_choose(true),
@@ -1056,6 +1164,21 @@ impl Shell {
             Act::Program(app) => {
                 l.what = What::Rules(app);
                 (l.from, l.moved) = (0, false);
+            }
+            Act::Task(..) if more => self.end_task(false),
+            Act::Task(name, _) => {
+                let is = |w: &&crate::uwc::Window| {
+                    let id = w.app_id.to_lowercase();
+                    let name = name.to_lowercase();
+                    id == name || id.rsplit('.').next() == Some(&name)
+                };
+                let window = self.state.windows.iter().filter(|w| w.tags != 0).find(is).map(|w| w.id);
+                let Some(id) = window else {
+                    l.note = Some((t!("{} has no window that is known", name), true));
+                    return;
+                };
+                self.close_list();
+                self.uwc.send(&format!("focus {id}"));
             }
             _ if more => (),
             Act::RuleTag(tag) => self.change_rule("tag", tag.map(|n| n.to_string()).as_deref(), ""),
