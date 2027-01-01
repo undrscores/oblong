@@ -40,6 +40,30 @@ pub enum Kind {
     Message,
 }
 
+impl Kind {
+    /// What uwc knows it by.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Bar => "oblong-bar",
+            Self::Edge => "oblong-edge",
+            Self::Canvas => "oblong-canvas",
+            Self::Launcher => "oblong-launcher",
+            Self::Controls => "oblong-controls",
+            Self::Level => "oblong-level",
+            Self::Notes => "oblong-notifications",
+            Self::Inbox => "oblong-inbox",
+            Self::Calendar => "oblong-calendar",
+            Self::Power => "oblong-power",
+            Self::List => "oblong-list",
+            Self::Shot => "oblong-screenshot",
+            Self::Outside => "oblong-outside",
+            Self::Password => "oblong-password",
+            Self::Dim => "oblong-dim",
+            Self::Message => "oblong-message",
+        }
+    }
+}
+
 /// What makes surfaces.
 pub struct Maker {
     pub compositor: CompositorState,
@@ -88,24 +112,7 @@ pub struct Panel {
 
 impl Panel {
     pub fn new(make: &Maker, qh: &QueueHandle<Shell>, kind: Kind, output: &str, on: &WlOutput, p: &Place) -> Self {
-        let name = match kind {
-            Kind::Bar => "oblong-bar",
-            Kind::Edge => "oblong-edge",
-            Kind::Canvas => "oblong-canvas",
-            Kind::Launcher => "oblong-launcher",
-            Kind::Controls => "oblong-controls",
-            Kind::Level => "oblong-level",
-            Kind::Notes => "oblong-notifications",
-            Kind::Inbox => "oblong-inbox",
-            Kind::Calendar => "oblong-calendar",
-            Kind::Power => "oblong-power",
-            Kind::List => "oblong-list",
-            Kind::Shot => "oblong-screenshot",
-            Kind::Outside => "oblong-outside",
-            Kind::Password => "oblong-password",
-            Kind::Dim => "oblong-dim",
-            Kind::Message => "oblong-message",
-        };
+        let name = kind.name();
         let surface = make.compositor.create_surface(qh);
         // Without both, it is drawn at a whole scale and uwc makes it fit.
         let viewport = make.fractional.as_ref().and(make.viewporter.as_ref()).map(|v| v.get_viewport(&surface, qh, ()));
