@@ -190,6 +190,11 @@ def window(title, x, y, w, h):
     return i
 
 
+def choosing():
+    """Whether there is a part of the screen to choose, also for uwc: before that a click goes to what is below."""
+    return len(panels("shot")) == 1 and "oblong-screenshot" in str(uwc("state")["keyboard_focus"])
+
+
 def settled(fn):
     """What it is once it stays the same."""
     was, now = None, fn()
@@ -421,7 +426,7 @@ def launcher():
     def press(name):
         subprocess.run(["xdotool", "key", name], env=env, check=True)
     move(W / 2, H / 2)   # on the list, where it must not be in the way of the keys
-    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
     oblong("launcher")
     ready()
     check("the applications", lambda: l().get("applications"), ["Alpha Editor", "Beta Browser", "Delta"])
@@ -545,7 +550,7 @@ def controls():
     click(left + 200, at(2))
     check("a click on other speakers", lambda: pactl("get-default-sink").strip(), "Two")
     check("and the panel knows", lambda: row("Two").get("on"))
-    focus = lambda: subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
+    focus = lambda: subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
     focus()
     for k in ("Up", "Up", "Left"):
         subprocess.run(["xdotool", "key", k], env=env)
@@ -820,7 +825,7 @@ def tools():
         oblong("launcher")
         poll(lambda: "oblong-launcher" in str(uwc("state")["keyboard_focus"]))
         typed(text)
-    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
     launch("12.5 * 3")
     check("a calculation", names, ["37.5"])
     enter()
@@ -857,7 +862,7 @@ def tools():
 
     move(640, 400)
     oblong("color")
-    check("the screen stands still", lambda: len(panels("shot")), 1)
+    check("the screen stands still", choosing)
     picture("color")
     poll(lambda: "oblong-screenshot" in str(uwc("state")["keyboard_focus"]))
     move(641, 420)
@@ -876,7 +881,7 @@ def tools():
         was = set(films())
         oblong("record", *how)
         if how:
-            check("to choose", lambda: len(panels("shot")), 1)
+            check("to choose", choosing)
             poll(lambda: "oblong-screenshot" in str(uwc("state")["keyboard_focus"]))
             move(100, 100)
             subprocess.run(["xdotool", "mousedown", "1"], env=env)
@@ -1060,7 +1065,7 @@ def lists():
     check("away with it", lambda: "forget Cellar" in said())
     # A network that wants more than a password.
     written = lambda text: subprocess.run(["xdotool", "type", text], env=env, check=True)
-    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
     choose("School"), press(enter)
     check("a school: who you are", lambda: (state()["title"], state()["letters"]), ("School", 0))
     written("ann@uni.example"), press(enter)
@@ -1236,7 +1241,7 @@ def shots():
     move(900, 600)
     check("the window is where it will be", lambda: (px(98, 200) == WINDOW, px(103, 200) == BACK), (False, False))
     oblong("screenshot")
-    check("it covers the screen", lambda: len(panels("shot")), 1)
+    check("it covers the screen", choosing)
     move(905, 600)
     check("beside a window: all of it", lambda: (px(600, 50), px(200, 200)), (BACK, WINDOW))
     move(200, 200)
@@ -1248,7 +1253,7 @@ def shots():
     check("it says so", lambda: len(panels("message")), 1)
     check("the screen goes on", lambda: (panels("shot"), px(600, 50)), ([], BACK))
     oblong("screenshot")
-    check("again", lambda: len(panels("shot")), 1)
+    check("again", choosing)
     move(50, 50)
     subprocess.run(["xdotool", "mousedown", "1"], env=env)
     move(120, 140)
@@ -1301,7 +1306,7 @@ def marks():
     """Drawing on a screenshot before it is saved."""
     start('bar { show "hold-mod"; }\nscreenshot { mark-color "#ff0000"; mark-width 4; }\ncolors { background "#010203"; }')
     uwc("rule { match namespace=\"oblong-*\"; layer-ms 0 }")
-    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
     window("One", 100, 100, 300, 200)
     BACK, WINDOW, RED, GONE = (0x40, 0x60, 0x40), (0x88, 0x44, 0x22), (255, 0, 0), (1, 2, 3)
     half = lambda c: tuple(v // 2 for v in c)
@@ -1362,7 +1367,7 @@ def marks():
     press("Escape")
     check("Escape: nothing", lambda: (panels("shot"), names()), ([], []))
     oblong("screenshot", "screen", "edit")
-    check("the screen", lambda: len(panels("shot")), 1)
+    check("the screen", choosing)
     ready()
     drag((600, 400), (700, 500))
     check("a box on it", lambda: px(601, 450), RED)
@@ -1378,7 +1383,7 @@ def reading():
     check("a window", lambda: px(200, 200), (0x88, 0x44, 0x22))
     copied = lambda: (json.loads(oblong("state").stdout)["list"] or {}).get("rows", [{}])[0].get("text")
     check("it answers", lambda: oblong("screenshot", "text").returncode, 0)
-    check("a part to choose", lambda: len(panels("shot")), 1)
+    check("a part to choose", choosing)
     move(200, 200)
     click(200, 200)
     check("it says what it copied", lambda: len(panels("message")), 1)
@@ -1392,7 +1397,7 @@ def reading():
     # Its own launcher is something to read: light on dark.
     write("config/oblong/config.kdl", "")
     uwc("rule { match namespace=\"oblong-*\"; layer-ms 0 }")
-    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
     oblong("launcher")
     poll(lambda: "oblong-launcher" in str(uwc("state")["keyboard_focus"]))
     subprocess.run(["xdotool", "type", "note Hello from oblong"], env=env)
@@ -1401,7 +1406,7 @@ def reading():
     settled(lambda: shot().crop((W // 2 - 295, 250, W // 2 + 295, 420)).tobytes())
     picture("reading")
     oblong("screenshot", "text")
-    check("again", lambda: len(panels("shot")), 1)
+    check("again", choosing)
     move(W // 2 - 295, 250)
     subprocess.run(["xdotool", "mousedown", "1"], env=env)
     move(W // 2 + 295, 420)
@@ -1427,9 +1432,10 @@ def reminders():
     with open(DIR + "/state/oblong/reminders", "a") as f:
         f.write(f"{int(time.time() * 1000) - 3600_000} call mom\n")
     spawn([OBLONG], env={k: v for k, v in env.items() if k != "DISPLAY"})
+    poll(lambda: oblong("state").returncode == 0)
     check("missed ones are said at the start", lambda: ("Reminder", "call mom") in said())
     check("once", lambda: "call mom" in open(DIR + "/state/oblong/reminders").read(), False)
-    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
     l = lambda: (panels("launcher") or [{}])[0]
     def ask(text):
         oblong("launcher")
@@ -1521,7 +1527,7 @@ def presets():
     uwc(f"unpin {two}"), uwc(f"send {two} 5"), uwc(f"move {two} 10 10")
     uwc("zone remove the mail"), uwc("bookmark set 2 3 0 0 1"), uwc("panto 0 0 1")
     check("all is different", lambda: (at("One"), at("Two")), (None, (10, 10, 200, 150, 16, False)))
-    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
     oblong("launcher")
     poll(lambda: "oblong-launcher" in str(uwc("state")["keyboard_focus"]))
     subprocess.run(["xdotool", "type", "my work"], env=env)
@@ -2400,7 +2406,7 @@ def extras():
     uwc("panto 0 0"), uwc("zone save the desk")
     uwc("panto 5000 0")
     press = lambda c: (key(c, True), key(c, False))
-    focus = "xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus"
+    focus = "xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync"
     def search(text):
         subprocess.run(focus, shell=True, env=env)
         oblong("launcher")
@@ -2471,7 +2477,7 @@ def replaced():
 def settings():
     """The window with all settings: it changes both config files, and only what it should."""
     start("// Mine.\nbar {\n    height 30 // px\n}\n")
-    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
     move(640, 5)
     of = lambda: next((w for w in uwc("state")["windows"] if w["app_id"] == "oblong-settings"), None)
     def open_(*words):
@@ -2586,7 +2592,7 @@ def tasks():
         write("stubborn.py", "import signal, time\nsignal.signal(signal.SIGTERM, lambda *a: None)\nx = bytearray(200 << 20)\nprint('on', flush=True)\nwhile True: time.sleep(60)\n")
         shutil.copy(shutil.which("sleep"), DIR + "/busybee")
     start("", before=files)
-    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
     press = lambda *names: subprocess.run(["xdotool", "key", *names], env=env, check=True)
     typed = lambda text: subprocess.run(["xdotool", "type", text], env=env, check=True)
     state = lambda: json.loads(oblong("state").stdout)["list"] or {"rows": [], "title": None}
@@ -2657,7 +2663,7 @@ def fixed():
     start(None, links)
     if os.access(DIR + "/store", os.W_OK):
         return print("  (root can write everywhere: the read-only config is not tried)")
-    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env)
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
     move(640, 5)
     read = lambda name: open(f"{DIR}/{name}").read() if os.path.exists(f"{DIR}/{name}") else None
     config, theirs = read("config/oblong/config.kdl"), read("uwc.kdl")
@@ -2734,7 +2740,7 @@ def binds():
     at_first = theirs()
     keys = lambda what: [b["keys"] for b in uwc("binds")["binds"] if b["what"] == what]
     of = lambda: next((w for w in uwc("state")["windows"] if w["app_id"] == "oblong-settings"), None)
-    check("the display has the keyboard", lambda: subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env).returncode, 0)
+    check("the display has the keyboard", lambda: subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env).returncode, 0)
     spawn([OBLONG, "settings", "keys"])
     check("the window has the keyboard", lambda: (w := of()) and uwc("state")["keyboard_focus"] == {"window": w["id"]})
     move(640, 400)
@@ -2811,7 +2817,7 @@ def mousebinds():
     at_first = theirs()
     of = lambda action, mode=None: [b["keys"] for b in uwc("binds")["binds"] if b["action"] == action and b["mode"] == mode]
     me = lambda: next((w for w in uwc("state")["windows"] if w["app_id"] == "oblong-settings"), None)
-    check("the display has the keyboard", lambda: subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus", shell=True, env=env).returncode, 0)
+    check("the display has the keyboard", lambda: subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env).returncode, 0)
     spawn([OBLONG, "settings", "keys"])
     check("the window has the keyboard", lambda: (w := me()) and uwc("state")["keyboard_focus"] == {"window": w["id"]})
     move(640, 400)
