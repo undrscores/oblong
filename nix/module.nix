@@ -1,6 +1,6 @@
 # `programs.oblong.enable = true;` on NixOS: oblong in every uwc session.
-# `oblong` is this repository, as a flake input or from `builtins.fetchGit`.
-oblong:
+# `oblong` is this repository and `teken` that of teken, as flake inputs or from `builtins.fetchGit`.
+oblong: teken:
 {
   config,
   options,
@@ -102,6 +102,21 @@ in
     description = "What reads the text for `oblong screenshot text`, or null for nothing.";
   };
 
+  options.programs.oblong.drawer = lib.mkOption {
+    type = lib.types.nullOr lib.types.package;
+    # (What builds it is not in an older nixpkgs. Then oblong draws itself.)
+    default =
+      if lib.versionAtLeast pkgs.zig.version "0.17" then
+        pkgs.callPackage "${teken}/nix/package.nix" { commit = teken.shortRev or null; }
+      else
+        null;
+    defaultText = lib.literalMD "teken, if your nixpkgs has Zig 0.17";
+    description = ''
+      What draws on a screenshot for `oblong screenshot edit`, or null for oblong itself. With `programs.teken.enable`
+      it is that one.
+    '';
+  };
+
   options.programs.oblong.greeter = {
     enable = lib.mkEnableOption "the login screen of oblong. greetd shows it: turn off the one you have (SDDM, GDM)";
 
@@ -181,7 +196,9 @@ in
       environment.systemPackages = 
         [ cfg.package ]
         ++ lib.optional (cfg.recorder != null) cfg.recorder
-        ++ lib.optional (cfg.textReader != null) cfg.textReader;
+        ++ lib.optional (cfg.textReader != null) cfg.textReader
+        # (Its module may not be there.)
+        ++ lib.optional (cfg.drawer != null && !(config.programs.teken.enable or false)) cfg.drawer;
       hardware.i2c.enable = lib.mkIf cfg.monitorBrightness (lib.mkDefault true);
       # What a program may see of the screen is asked in a list of oblong. (Without it the portal looks for a menu
       # program, and refuses when it finds none.)

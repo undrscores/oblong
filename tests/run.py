@@ -1304,7 +1304,7 @@ def shots():
 
 def marks():
     """Drawing on a screenshot before it is saved."""
-    start('bar { show "hold-mod"; }\nscreenshot { mark-color "#ff0000"; mark-width 4; }\ncolors { background "#010203"; }')
+    start('bar { show "hold-mod"; }\nscreenshot { draw-program "own"; mark-color "#ff0000"; mark-width 4; }\ncolors { background "#010203"; }')
     uwc("rule { match namespace=\"oblong-*\"; layer-ms 0 }")
     subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
     window("One", 100, 100, 300, 200)
@@ -1374,6 +1374,91 @@ def marks():
     picture("marks-screen")
     press("Return")
     check("all of it", lambda: taken().size, (W, H))
+
+
+def drawing():
+    """Drawing on a screenshot in another program: one that pretends to be teken, and teken itself if it is there."""
+    real = shutil.which("teken")
+    def fake():
+        os.mkdir(DIR + "/bin")
+        write("bin/teken", '#!/bin/sh\nprintf "%s\\n" "$@" > $HOME/told\ncat > $HOME/got.png\nwhile [ ! -e $HOME/go ]; do sleep 0.03; done\n. $HOME/go\n')
+        os.chmod(DIR + "/bin/teken", 0o755)
+        env["PATH"] = DIR + "/bin:" + env["PATH"]
+    start('bar { show "hold-mod"; }\nscreenshot { mark-color "#ff0000"; mark-width 4; }\ncolors { background "#010203"; }', before=fake)
+    uwc("rule { match namespace=\"oblong-*\"; layer-ms 0 }")
+    subprocess.run("xdotool search --onlyvisible --name '' | tail -1 | xargs xdotool windowfocus --sync", shell=True, env=env)
+    window("One", 100, 100, 300, 200)
+    check("a window", lambda: px(200, 200), (0x88, 0x44, 0x22))
+    folder = DIR + "/Pictures/Screenshots"
+    names = lambda: os.listdir(folder) if os.path.isdir(folder) else []
+    kinds = lambda: subprocess.run(["wl-paste", "-l"], env=env, capture_output=True, text=True).stdout
+    def got():
+        """What the program was given, when it is all there."""
+        with Image.open(DIR + "/got.png") as im:
+            return im.size, im.convert("RGB").getpixel((im.width // 2, im.height // 2))
+    def safely(fn):
+        try:
+            return fn()
+        except OSError:
+            return None
+    def ends(how):
+        """The program goes on, and does this."""
+        write("go.new", how)
+        os.rename(DIR + "/go.new", DIR + "/go")
+    def again():
+        for f in ("go", "got.png", "told"):
+            os.path.exists(f"{DIR}/{f}") and os.remove(f"{DIR}/{f}")
+        poll(lambda: not panels("message"))
+    oblong("screenshot")
+    check("the choice", choosing)
+    subprocess.run(["xdotool", "key", "e"], env=env, check=True)
+    click(200, 200)
+    check("the program gets the window", lambda: safely(got), ((300, 200), (0x88, 0x44, 0x22)))
+    told = open(DIR + "/told").read().split("\n")
+    check("with our colors and sizes", lambda: [w in told for w in ("background = #010203", "mark = #ff0000", "width = 4", "text-size = 20")], [True] * 4)
+    check("the screen goes on", lambda: panels("shot"), [])
+    stays("nothing is saved or copied yet", lambda: (names(), "image/png" in kinds()), ([], False), 0.3)
+    oblong("screenshot")
+    check("another one can be taken meanwhile", choosing)
+    subprocess.run(["xdotool", "key", "Escape"], env=env, check=True)
+    Image.new("RGB", (20, 10), (1, 2, 3)).save(DIR + "/drawn.png")
+    ends("cat $HOME/drawn.png")
+    check("what comes back is saved", lambda: len(names()), 1)
+    check("as it is", lambda: open(f"{folder}/{names()[0]}", "rb").read() == open(DIR + "/drawn.png", "rb").read())
+    check("and copied", lambda: "image/png" in kinds())
+    check("it says so", lambda: len(panels("message")), 1)
+    again()
+    oblong("screenshot", "window", "edit")
+    check("the window, at once", lambda: (safely(got) or [0])[0], (300, 200))
+    ends("exit 1")
+    stays("closed: nothing", lambda: (len(names()), panels("message")), (1, []), 0.3)
+    again()
+    oblong("screenshot", "screen", "edit")
+    check("the screen", lambda: (safely(got) or [0])[0], (W, H))
+    ends("echo broken >&2; exit 1")
+    check("one that fails is heard", lambda: (len(panels("message")), len(names())), (1, 1))
+    if not real:
+        return print("  --   no teken: not tried")
+    os.remove(DIR + "/bin/teken")
+    os.symlink(real, DIR + "/bin/teken")
+    oblong("screenshot", "screen", "edit")
+    teken = lambda: next((w for w in uwc("state")["windows"] if w["app_id"] == "teken" and w["focused"] and w["width"]), None)
+    poll(teken)
+    settled(lambda: shot().tobytes())
+    w = teken()
+    subprocess.run(["xdotool", "key", "r"], env=env, check=True)
+    x, y = w["x"] + w["width"] / 2, w["y"] + w["height"] / 2
+    move(x - 50, y - 50)
+    subprocess.run(["xdotool", "mousedown", "1"], env=env)
+    move(x, y), move(x + 50, y + 50)
+    subprocess.run(["xdotool", "mouseup", "1"], env=env)
+    settled(lambda: shot().tobytes())
+    picture("drawing")
+    subprocess.run(["xdotool", "key", "Return"], env=env, check=True)
+    check("by teken", lambda: len(names()), 2)
+    with Image.open(max((f"{folder}/{n}" for n in names()), key=os.path.getsize)) as im:
+        check("all of it, with a part that is gone", lambda: (im.size, any(c == (0, 0, 0) for _, c in im.convert("RGB").getcolors(1 << 24))), ((W, H), True))
+    check("it is closed", teken, None)
 
 
 def reading():
@@ -2888,7 +2973,7 @@ def scale():
     picture("scale")
 
 
-ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, private, lists, tools, shots, reading, reminders, rules, presets, clipboard, choose, lock, monitors, plugging, greet, greetfont, idle, power, again, config, language, wallpaper, extras, game, marks, tasks, keys, replaced, settings, fixed, binds, mousebinds, scale]
+ALL = [shows, clicks, canvas, launcher, controls, media, light, notes, private, lists, tools, shots, reading, reminders, rules, presets, clipboard, choose, lock, monitors, plugging, greet, greetfont, idle, power, again, config, language, wallpaper, extras, game, marks, drawing, tasks, keys, replaced, settings, fixed, binds, mousebinds, scale]
 
 
 def one(name):

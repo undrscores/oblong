@@ -106,7 +106,7 @@ Volume needs PipeWire with `pipewire-pulse`, or PulseAudio.
 | Mod+V | what you copied: type to find it, Enter copies it again. Right (or a right click) pins one: it stays on top, also after a restart. Shift+Enter (or a middle click) opens an address or a file, and saves a picture. Delete forgets one, Shift+Delete all that is not pinned |
 | Print | a screenshot: click a window, draw a part, or Enter for the whole monitor. It is saved and copied; a click on the line that says so opens it |
 | Shift+Print, Mod+Print | of this monitor or of the window, at once |
-| Alt+Shift+Print, or E while you choose | to draw on it first: crop, box, arrow, text, or a part that is made unreadable (one color, not blurred); a letter or a click takes a tool, Z undoes. Enter saves and copies, Escape is nothing |
+| Alt+Shift+Print, or E while you choose | to draw on it first, in [teken](https://github.com/undrscores/teken): arrows, boxes, text, blur, or a part that is made unreadable. Enter saves and copies, Escape is nothing. Without teken oblong does it itself, with fewer tools |
 | Ctrl+Print, with Shift | a film of this monitor, or of a part that you draw: "rec" is in the bar, and the same key or a click on it ends it |
 | Alt+Print | copies the text in a part that you draw, or in a window that you click |
 | Mod+Shift+Print | copies the color of the point that you click |
@@ -242,6 +242,12 @@ text in one (Alt+Print) tesseract is needed: the NixOS module brings it (`progra
 you copy is kept in memory only, and is gone when oblong ends, except what you pin: that is written to
 `~/.local/state/oblong/pinned`, which only you can read. What a password manager marks as secret is not kept at all.
 A program that ends leaves what you copied from it behind.
+
+To draw on a screenshot first, oblong gives it to [teken](https://github.com/undrscores/teken), with its own colors, and
+saves and copies what comes back. Before that nothing is written or copied, so what you redact was never in a file. The
+NixOS module brings teken (`programs.oblong.drawer`, for a nixpkgs with Zig 0.17); elsewhere install it.
+`screenshot { draw-program "own"; }` draws in oblong itself, right on the screen; a command of your own gets a PNG and
+gives one back. If you have teken's own NixOS module too, update both together.
 
 Films need [wf-recorder](https://github.com/ammen99/wf-recorder) or
 [gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder/about/), which is lighter while a game runs;

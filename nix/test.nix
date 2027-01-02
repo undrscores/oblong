@@ -194,6 +194,18 @@ testers.runNixOSTest {
     machine.send_chars("secret\n", delay=0.1)
     machine.wait_until_succeeds("test \"$(cat /home/alice/who | xargs)\" = '0 0'", timeout=30)
 
+    # A screenshot to draw on: teken gets it, and what it gives back is saved.
+    teken = alice("uwc msg state") + " | jq -e '[.. | objects | select(.app_id? == \"teken\" and .focused and .width > 0)] | length > 0'"
+    machine.succeed(alice("oblong screenshot screen edit"))
+    machine.wait_until_succeeds(teken, timeout=60)
+    machine.sleep(2)
+    machine.screenshot("teken")
+    machine.succeed("test -z \"$(find /home/alice/Pictures -name '*.png')\"")
+    machine.send_key("ret")
+    machine.wait_until_succeeds("test \"$(find /home/alice/Pictures -name 'Screenshot*.png' | wc -l)\" = 1", timeout=30)
+    machine.wait_until_fails(teken, timeout=30)
+    oblong('.panels | all(.panel != "message")')
+
     # It is a service that ends with uwc's session, and says nothing but what uwc it found.
     print(machine.succeed("ps -eo rss,comm | grep oblong"))
     machine.succeed(alice("systemctl --user restart oblong"))

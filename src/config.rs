@@ -222,6 +222,8 @@ pub struct Screenshot {
     pub text_program: String,
     /// "auto", or as tesseract calls them.
     pub text_language: String,
+    /// What draws on one: "auto", "own" or a command.
+    pub draw_program: String,
     /// What is drawn on one.
     pub mark_color: Color,
     pub mark_width: f32,
@@ -471,6 +473,7 @@ impl Default for Config {
                 copy: true,
                 text_program: "auto".into(),
                 text_language: "auto".into(),
+                draw_program: "auto".into(),
                 mark_color: Color::Urgent,
                 mark_width: 3.0,
                 mark_font_size: 20.0,
@@ -885,6 +888,7 @@ impl Config {
                         "copy" => self.screenshot.copy = s.flag()?,
                         "text-program" => self.screenshot.text_program = s.text()?,
                         "text-language" => self.screenshot.text_language = s.text()?,
+                        "draw-program" => self.screenshot.draw_program = s.text()?,
                         "mark-color" => self.screenshot.mark_color = s.color()?,
                         "mark-width" => self.screenshot.mark_width = s.number(1.0, 100.0)?,
                         "mark-font-size" => self.screenshot.mark_font_size = s.number(4.0, 200.0)?,

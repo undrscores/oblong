@@ -16,6 +16,7 @@ mod config;
 mod controls;
 mod doctor;
 mod draw;
+mod drawer;
 mod edit;
 mod entry;
 mod files;

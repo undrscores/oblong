@@ -147,7 +147,9 @@ screenshot {                    // `oblong screenshot`
     // `oblong screenshot text` copies the text in a part that you choose:
     text-program "auto"         // tesseract; or a command that gets a PNG and prints the text
     text-language "auto"        // yours and English; or as tesseract calls them: "eng+nld"
-    // `oblong screenshot edit`: what you draw on it.
+    // `oblong screenshot edit`, to draw on it first:
+    draw-program "auto"         // teken, or oblong itself without it; "own": always oblong itself; or a command that
+                                // gets a PNG and gives one back, or nothing
     mark-color "urgent"         // or "accent", "text", "#ff3030"
     mark-width 3                // of boxes and arrows, in px
     mark-font-size 20

@@ -3,12 +3,16 @@
 
   inputs.uwc.url = "github:undrscores/uwc"; # only the test uses it
   inputs.nixpkgs.follows = "uwc/nixpkgs";
+  inputs.teken.url = "github:undrscores/teken"; # draws on screenshots: the NixOS module brings it
+  inputs.teken.inputs.uwc.follows = "uwc";
+  inputs.teken.inputs.nixpkgs.follows = "nixpkgs";
 
   outputs =
     {
       self,
       nixpkgs,
       uwc,
+      teken,
     }:
     let
       each = nixpkgs.lib.genAttrs [
@@ -32,7 +36,7 @@
       packages = each (system: {
         default = nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix { inherit commit; };
       });
-      nixosModules.default = import ./nix/module.nix self;
+      nixosModules.default = import ./nix/module.nix self teken;
       checks = each (system: {
         session = test ./nix/test.nix { share = "${uwc}/nix/share.py"; } system;
         devices = test ./nix/devices.nix { } system;

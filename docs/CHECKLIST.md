@@ -23,6 +23,7 @@ First `oblong doctor`: everything there, or a word about what does not work with
 | Lock, turn the monitor off and on, or pull its cable | still be locked, and take your password | |
 | A game in fullscreen for longer than `idle` | not dim or lock | `idle { fullscreen false; }` is the default |
 | `systemctl --user restart oblong` with a timer, a notification and a film | go on with all three | |
+| Alt+Shift+Print, choose a part, draw on it in teken, Enter | be sharp, with the marks in the right size; one file in `Screenshots`, and on the clipboard | `oblong doctor`, "drawing" |
 | Share the screen from a browser: a call, or any "share screen" test page | ask which monitor or window; the others see it, and the bar says "sharing", and what, until you stop | `journalctl --user -u xdg-desktop-portal-wlr -b` |
 | `uwc msg timing`, drag a window about for ten seconds, `uwc msg timing` again | say `missed` 0 or a few, and `shown` less than two frames (at 280 Hz: 7 ms) | send both answers: which part is slow is in them |
 | The same during a game in fullscreen, with and without the bar | say the same; `uwc msg state` has `direct` true for the monitor | |

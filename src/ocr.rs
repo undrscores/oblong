@@ -1,7 +1,7 @@
 //! The text in a picture of the screen, read by tesseract or by a command from the config.
 
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use crate::shot::Picture;
 
@@ -80,6 +80,16 @@ fn grey(p: &Picture) -> Vec<u8> {
 }
 
 fn run(c: &mut Command, input: Vec<u8>) -> Result<String, String> {
+    let out = pipe(c, input)?;
+    if !out.status.success() {
+        let (name, said) = (c.get_program().to_string_lossy(), String::from_utf8_lossy(&out.stderr));
+        return Err(format!("{name}: {}", said.lines().last().unwrap_or("failed")));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Runs it with this as its input, and waits until it ends.
+pub fn pipe(c: &mut Command, input: Vec<u8>) -> Result<Output, String> {
     let name = c.get_program().to_string_lossy().into_owned();
     let wrong = |e: std::io::Error| format!("{name}: {e}");
     let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(wrong)?;
@@ -88,11 +98,7 @@ fn run(c: &mut Command, input: Vec<u8>) -> Result<String, String> {
     let writes = std::thread::spawn(move || stdin.map(|mut s| s.write_all(&input)));
     let out = child.wait_with_output().map_err(wrong)?;
     let _ = writes.join();
-    if !out.status.success() {
-        let said = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("{name}: {}", said.lines().last().unwrap_or("failed")));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(out)
 }
 
 /// Without spaces at the ends of lines, and with one empty line where there are more.

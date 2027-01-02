@@ -19,7 +19,31 @@
           "uwc",
           "nixpkgs"
         ],
+        "teken": "teken",
         "uwc": "uwc"
+      }
+    },
+    "teken": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "uwc": [
+          "uwc"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798907705,
+        "narHash": "sha256-Uk8IZhFtJK4cqYX87q3qXsLNfRfE5QRcSPs6AN62PWU=",
+        "owner": "undrscores",
+        "repo": "teken",
+        "rev": "48259447b4be9c034bdbd18f69350ad60742a538",
+        "type": "github"
+      },
+      "original": {
+        "owner": "undrscores",
+        "repo": "teken",
+        "type": "github"
       }
     },
     "uwc": {

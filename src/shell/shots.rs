@@ -7,6 +7,7 @@ use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_frame_v1::{se
 use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1;
 
 use super::*;
+use crate::config::Screenshot;
 use crate::marks::{self, Marks};
 use crate::shot::{self, Choice, Picture};
 
@@ -235,9 +236,13 @@ impl Shell {
         }
     }
 
-    /// Opens a picture of a monitor to draw on this part of it.
+    /// Opens a picture of a monitor to draw on this part of it, in a program for that or here.
     fn edit(&mut self, output: String, bright: Picture, part: Rect) {
         self.shots.open = None;
+        if let Some(words) = crate::drawer::command(&self.config, self.accent) {
+            let size = self.state.monitor(&output).map(|m| (m.width, m.height));
+            return size.map_or((), |size| self.hand_over(bright.cut(part, size), words));
+        }
         let Ok(pool) = SlotPool::new(4096, &self.shm) else { return };
         let of = Taken { output, dark: bright.dark(), bright };
         self.shots.editing = Some(Editing { of, marks: Marks::new(part), used: Instant::now(), pool });
@@ -395,6 +400,22 @@ impl Shell {
         }
     }
 
+    /// Nothing is written or copied before it comes back: what is made unreadable on it was never anywhere.
+    fn hand_over(&mut self, p: Picture, words: Vec<String>) {
+        if p.px.is_empty() {
+            return;
+        }
+        let (c, done) = (self.config.screenshot.clone(), self.shots.done.clone());
+        std::thread::spawn(move || {
+            let drawn = match crate::drawer::draw(&p, &words) {
+                Ok(Some(png)) => finish(&c, png),
+                Ok(None) => return,
+                Err(e) => (None, Err(e)),
+            };
+            let _ = done.map(|d| d.send(drawn));
+        });
+    }
+
     /// Saves and copies it, as the config says; in a thread, because a large one takes a moment.
     fn keep(&mut self, p: Picture, what: For) {
         self.shots.open = None;
@@ -408,8 +429,7 @@ impl Shell {
                 Ok(_) => return,
                 Err(e) => return drop(done.map(|d| d.send((None, Err(e))))),
             };
-            let saved = if c.save { save(&c.folder, t!("Screenshot"), "png", &png).map(Some) } else { Ok(None) };
-            let _ = done.map(|d| d.send((c.copy.then_some(png), saved)));
+            let _ = done.map(|d| d.send(finish(&c, png)));
         });
     }
 
@@ -459,6 +479,11 @@ impl Shell {
         };
         self.tell(text, saved.ok().flatten());
     }
+}
+
+fn finish(c: &Screenshot, png: Vec<u8>) -> Done {
+    let saved = if c.save { save(&c.folder, t!("Screenshot"), "png", &png).map(Some) } else { Ok(None) };
+    (c.copy.then_some(png), saved)
 }
 
 /// `$PICTURES` is the folder for pictures, `$VIDEOS` that for films, `$DOCUMENTS` that for documents, `~` is home.
